@@ -186,3 +186,12 @@ Workflow `.github/workflows/build-golden-dialogue-library.yml` скачивае�
 Первый dataset artifact успешно сформировал 500k+500k, но проверка top-100 обнаружила profanity, сексуальные темы, оружие, политические конфликты и контекстные обрывки. Первый artifact не считать готовой «золотой» базой и не встраивать. В скрипт добавлен более строгий фильтр; требуется новый Actions run и повторная проверка выборки.
 
 Критично: для встраивания 500k подготовить chunked JSON/NDJSON-пакеты и последовательную пакетную запись в IndexedDB; не включать единый огромный JSON в JS и не держать все записи в React RAM. APK выдавать только после успешных typecheck/build и проверки размера. SQLite/FTS5 не внедрять; текущий план — IndexedDB index.
+
+
+## Семантический поиск (RuBERT Tiny2) — этап запущен 2026-12-24
+
+Отобранный корпус 500k/500k создан, но реальный просмотр top-20 показал грубую лексику, конфликтные реплики и контекстные фрагменты. Не считать файл «золотым» и не встраивать в APK до улучшения качества. Из 3 644 041 уникальных соседних пар экспортированы 500k основных и 500k дополнительных; ещё 2 644 041 кандидата остаются неэкспортированными.
+
+Выбран экспериментальный encoder `cointegrated/rubert-tiny2`: русскоязычная модель с sentence embeddings; модельная карточка показывает CLS-вектор 312 измерений и L2-нормализацию. Исходные веса около 118 MB, реальный INT8 ONNX размер должен быть измерен. Добавлены `tools/benchmark_rubert_tiny2.py` и `.github/workflows/benchmark-semantic-search.yml`: export ONNX, dynamic INT8 quantization, embeddings до 20k примеров, HNSW прототип, latency/size report и nearest-neighbour sample. Подробности: `reports/semantic-search-rubert-tiny2-stage-2026-12-24.md`.
+
+Это пока benchmark pipeline, не интеграция в APK. Не обещать 5 ms. 500k × 312 × 1 byte = около 156 MB только для INT8 векторов, не считая ANN index, текстов и модели. Перед интеграцией требуется Android ANN implementation and device benchmark. Существующий IndexedDB keyword search остаётся резервом.
