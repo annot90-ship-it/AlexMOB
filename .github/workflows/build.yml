@@ -1,0 +1,178 @@
+name: Автосборка веб-версии и Android APK (с офлайн-голосами)
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+    branches: [main, master]
+  workflow_dispatch:
+
+jobs:
+  web-build:
+    name: Проверка типов и сборка веб-версии (dist)
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Получение кода репозитория
+        uses: actions/checkout@v4
+
+      - name: Настройка Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Установка зависимостей
+        run: npm install
+
+      - name: Проверка типов TypeScript
+        run: npm run lint
+
+      - name: Сборка веб-версии
+        run: npm run build
+
+      - name: Сохранение собранной веб-версии (dist)
+        uses: actions/upload-artifact@v4
+        with:
+          name: alexmob-web-dist
+          path: dist
+          retention-days: 14
+
+  android-apk:
+    name: Сборка Android APK с вшитыми офлайн-голосами
+    needs: web-build
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Получение кода репозитория
+        uses: actions/checkout@v4
+
+      - name: Настройка Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - name: Настройка Java 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Настройка Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Установка зависимостей и сборка веб-оболочки
+        run: |
+          npm install
+          npm run build
+
+      - name: Подготовка Android-проекта (Capacitor)
+        run: |
+          npm install --no-save @capacitor/core@7 @capacitor/cli@7 @capacitor/android@7
+          npx cap add android
+          npx cap sync android
+
+      - name: Загрузка офлайн-движка sherpa-onnx и вшивание русских голосов в APK
+        run: |
+          set -e
+          mkdir -p android/app/libs
+          mkdir -p android/app/src/main/assets/tts-models
+          mkdir -p /tmp/tts-dl
+
+          echo "Скачиваем библиотеку sherpa-onnx Android AAR..."
+          curl -fSL "https://huggingface.co/csukuangfj/sherpa-onnx-libs/resolve/main/android/aar/sherpa-onnx-1.12.29.aar" \
+            -o android/app/libs/sherpa-onnx.aar || \
+          curl -fSL "https://huggingface.co/csukuangfj2/sherpa-onnx-libs/resolve/main/android/aar/sherpa-onnx-1.12.29.aar" \
+            -o android/app/libs/sherpa-onnx.aar
+
+          for VOICE in dmitri ruslan irina; do
+            echo "Скачиваем русскую офлайн-модель: $VOICE..."
+            ARCHIVE="/tmp/tts-dl/vits-piper-ru_RU-${VOICE}-medium.tar.bz2"
+            curl -fSL "https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-piper-ru_RU-${VOICE}-medium.tar.bz2" \
+              -o "$ARCHIVE"
+            tar -xjf "$ARCHIVE" -C /tmp/tts-dl
+
+            DIR="/tmp/tts-dl/vits-piper-ru_RU-${VOICE}-medium"
+            cp "$DIR/ru_RU-${VOICE}-medium.onnx" "android/app/src/main/assets/tts-models/ru_RU-${VOICE}-medium.onnx"
+            cp "$DIR/tokens.txt" "android/app/src/main/assets/tts-models/${VOICE}.tokens.txt"
+
+            if [ ! -d "android/app/src/main/assets/tts-models/espeak-ng-data" ] && [ -d "$DIR/espeak-ng-data" ]; then
+              cp -r "$DIR/espeak-ng-data" "android/app/src/main/assets/tts-models/espeak-ng-data"
+            fi
+          done
+
+          ls -lh android/app/libs/
+          ls -lh android/app/src/main/assets/tts-models/
+
+      - name: Подключение нативного офлайн-моста TTS в Android
+        run: |
+          set -e
+          JAVA_DIR="android/app/src/main/java/com/alexmob/assistant"
+          mkdir -p "$JAVA_DIR"
+          cp android-native/AlexNativeTtsBridge.java "$JAVA_DIR/AlexNativeTtsBridge.java"
+          cp android-native/MainActivity.java "$JAVA_DIR/MainActivity.java"
+
+          python3 - << 'PY'
+          from pathlib import Path
+
+          p = Path("android/app/build.gradle")
+          text = p.read_text(encoding="utf-8")
+
+          if "libs/sherpa-onnx.aar" not in text:
+              marker = "dependencies {"
+              idx = text.find(marker)
+              if idx != -1:
+                  insert_pos = idx + len(marker)
+                  addition = (
+                      "\n    implementation files('libs/sherpa-onnx.aar')"
+                      "\n    implementation 'org.jetbrains.kotlin:kotlin-stdlib:2.0.21'"
+                  )
+                  text = text[:insert_pos] + addition + text[insert_pos:]
+
+          if "noCompress" not in text:
+              marker = "android {"
+              idx = text.find(marker)
+              if idx != -1:
+                  insert_pos = idx + len(marker)
+                  addition = "\n    androidResources {\n        noCompress 'onnx'\n    }"
+                  text = text[:insert_pos] + addition + text[insert_pos:]
+
+          if "abiFilters" not in text:
+              marker = "defaultConfig {"
+              idx = text.find(marker)
+              if idx != -1:
+                  insert_pos = idx + len(marker)
+                  addition = "\n        ndk {\n            abiFilters 'arm64-v8a', 'armeabi-v7a'\n        }"
+                  text = text[:insert_pos] + addition + text[insert_pos:]
+
+          p.write_text(text, encoding="utf-8")
+          PY
+
+      - name: Установка иконок робота для APK и рабочего стола
+        run: |
+          cp -r android-icons/mipmap-* android/app/src/main/res/
+          cat << 'EOF' > android/app/src/main/res/values/ic_launcher_background.xml
+          <?xml version="1.0" encoding="utf-8"?>
+          <resources>
+              <color name="ic_launcher_background">#EAF3FF</color>
+          </resources>
+          EOF
+
+      - name: Добавление разрешений микрофона, камеры и Wi-Fi
+        run: |
+          MANIFEST="android/app/src/main/AndroidManifest.xml"
+          if ! grep -q "android.permission.RECORD_AUDIO" "$MANIFEST"; then
+            sed -i 's|<uses-permission android:name="android.permission.INTERNET" />|<uses-permission android:name="android.permission.INTERNET" />\n    <uses-permission android:name="android.permission.RECORD_AUDIO" />\n    <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />\n    <uses-permission android:name="android.permission.CAMERA" />\n    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />\n    <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />\n    <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE" />|' "$MANIFEST"
+          fi
+
+      - name: Сборка файла app-debug.apk с вшитыми голосами
+        working-directory: android
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleDebug --no-daemon
+
+      - name: Выгрузка готового APK в артефакты
+        uses: actions/upload-artifact@v4
+        with:
+          name: alexmob-android-apk
+          path: android/app/build/outputs/apk/debug/app-debug.apk
+          retention-days: 30

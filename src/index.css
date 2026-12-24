@@ -1,0 +1,64 @@
+@import "tailwindcss";
+
+@theme {
+  --font-sans: "Plus Jakarta Sans", system-ui, -apple-system, "Segoe UI", Arial, sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+@layer base {
+  html,
+  body,
+  #root {
+    min-height: 100%;
+    margin: 0;
+  }
+
+  body {
+    background-color: #f4f8ff;
+    color: #0f2137;
+    font-family: var(--font-sans);
+  }
+
+  button,
+  input,
+  select,
+  textarea {
+    font-family: inherit;
+  }
+}
+
+.pb-safe {
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+
+.hero-wave-bg {
+  background:
+    radial-gradient(circle at 12% 20%, rgba(186, 219, 255, 0.72) 0%, transparent 48%),
+    radial-gradient(circle at 90% 10%, rgba(206, 231, 255, 0.78) 0%, transparent 45%),
+    linear-gradient(180deg, #e5f1ff 0%, #f1f7ff 78%, #ffffff 100%);
+}
+
+.big-mic-orb {
+  background: radial-gradient(circle at 35% 28%, #47a6ff 0%, #0d7dff 55%, #005ce6 100%);
+  box-shadow:
+    0 18px 42px rgba(0, 112, 243, 0.34),
+    inset 0 6px 14px rgba(255, 255, 255, 0.4),
+    inset 0 -8px 18px rgba(0, 62, 168, 0.35);
+}
+
+.big-mic-orb-active {
+  background: radial-gradient(circle at 35% 28%, #34d399 0%, #007aff 52%, #004ec4 100%);
+  box-shadow:
+    0 0 0 12px rgba(14, 132, 255, 0.16),
+    0 20px 46px rgba(0, 102, 230, 0.42),
+    inset 0 6px 14px rgba(255, 255, 255, 0.4);
+}
+
+.telegram-chat-bg {
+  background-color: #eef5ff;
+  background-image:
+    radial-gradient(rgba(30, 110, 220, 0.08) 1.5px, transparent 1.5px),
+    radial-gradient(rgba(30, 110, 220, 0.05) 1.5px, transparent 1.5px);
+  background-size: 28px 28px;
+  background-position: 0 0, 14px 14px;
+}

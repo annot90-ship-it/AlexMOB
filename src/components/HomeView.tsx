@@ -1,0 +1,285 @@
+import { useState, type FormEvent } from 'react';
+import {
+  Check,
+  Info,
+  Mic,
+  MicOff,
+  Send,
+  Volume2,
+  VolumeX,
+} from 'lucide-react';
+import type {
+  ActivationMode,
+  ConversationEntry,
+  DeviceProfile,
+  TimerItem,
+} from '../types';
+import { RobotMascot } from './RobotMascot';
+
+interface HomeViewProps {
+  activeDevice: DeviceProfile;
+  activationMode: ActivationMode;
+  listeningEnabled: boolean;
+  isRecognizing: boolean;
+  isDictatingInput: boolean;
+  lastAssistantEntry?: ConversationEntry;
+  timers: TimerItem[];
+  onChangeActivationMode: (mode: ActivationMode) => void;
+  onStartVoice: () => void;
+  onStopVoice: () => void;
+  onStartDictation: (onResult: (text: string) => void) => void;
+  onStopDictation: () => void;
+  onSubmitCommand: (text: string) => void;
+  onAckTimer: (timerId: string) => void;
+  onSpeakText: (text: string) => void;
+  onStopSpeak: () => void;
+  onOpenInfo: () => void;
+}
+
+export function HomeView({
+  activeDevice,
+  activationMode,
+  listeningEnabled,
+  isRecognizing,
+  isDictatingInput,
+  lastAssistantEntry,
+  timers,
+  onChangeActivationMode,
+  onStartVoice,
+  onStopVoice,
+  onStartDictation,
+  onStopDictation,
+  onSubmitCommand,
+  onAckTimer,
+  onSpeakText,
+  onStopSpeak,
+  onOpenInfo,
+}: HomeViewProps) {
+  const [command, setCommand] = useState('');
+
+  const ringingTimers = timers.filter((t) => t.status === 'ringing');
+
+  const handleSubmit = (e: FormEvent) => {
+    e.preventDefault();
+    const trimmed = command.trim();
+    if (!trimmed) return;
+    onSubmitCommand(trimmed);
+    setCommand('');
+  };
+
+  const handleDictateClick = () => {
+    if (isDictatingInput) {
+      onStopDictation();
+      return;
+    }
+    onStartDictation((spokenText) => {
+      setCommand((prev) => (prev.trim() ? `${prev.trim()} ${spokenText}` : spokenText));
+    });
+  };
+
+  return (
+    <div className="mx-auto flex max-w-2xl flex-col overflow-hidden rounded-[2rem] border border-[#DCEBFF] bg-white shadow-[0_12px_40px_rgba(14,96,204,0.08)]">
+      {/* Светло-голубая шапка с роботом и кнопкой «i» */}
+      <header className="hero-wave-bg relative flex items-center justify-between gap-4 rounded-b-[2rem] px-5 pt-6 pb-6 sm:px-8">
+        <div className="flex min-w-0 items-center gap-3 sm:gap-4">
+          <RobotMascot size="lg" />
+          <div className="min-w-0">
+            <h1 className="truncate text-2xl font-bold tracking-tight text-[#0B2242] sm:text-3xl">
+              Ваш Помощник
+            </h1>
+            <p className="mt-0.5 text-base font-medium text-[#4A6B94] sm:text-lg">
+              Всегда рядом!
+            </p>
+          </div>
+        </div>
+
+        <button
+          type="button"
+          onClick={onOpenInfo}
+          aria-label="Справка и подсказки"
+          className="flex h-12 w-12 shrink-0 items-center justify-center rounded-full border-2 border-[#A8CEFF] bg-white/85 text-[#0E7BFF] transition-colors hover:border-[#0E7BFF] hover:bg-white"
+        >
+          <Info className="h-6 w-6" />
+        </button>
+      </header>
+
+      <div className="flex flex-col items-center px-5 pt-5 pb-7 sm:px-8">
+        {/* Подсказка-кнопка */}
+        <button
+          type="button"
+          onClick={() =>
+            onSpeakText(
+              activationMode === 'auto'
+                ? `Нажмите и говорите, или скажите ${activeDevice.assistantName}.`
+                : 'Ручной режим включён. Нажмите на большую кнопку и говорите.'
+            )
+          }
+          className="flex w-full items-center gap-3.5 rounded-[1.5rem] border border-[#D4E6FF] bg-[#F5F9FF] px-5 py-4 text-left shadow-[0_6px_20px_rgba(14,96,204,0.06)] transition-colors hover:bg-[#EAF3FF]"
+        >
+          <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-[#E2F0FF] text-[#0E7BFF]">
+            <Volume2 className="h-6 w-6" />
+          </span>
+          <span className="text-base leading-snug font-semibold text-[#0B2242] sm:text-lg">
+            {activationMode === 'auto'
+              ? 'Нажмите и говорите, или скажите имя помощника'
+              : 'Нажмите и говорите (ручной режим)'}
+          </span>
+        </button>
+
+        {/* Два понятных режима работы */}
+        <div className="mt-4 flex w-full max-w-md rounded-2xl bg-[#EAF2FD] p-1">
+          <button
+            type="button"
+            onClick={() => onChangeActivationMode('manual')}
+            className={`min-h-[42px] flex-1 whitespace-nowrap rounded-xl px-2 text-xs font-semibold transition-all sm:text-sm ${
+              activationMode === 'manual'
+                ? 'bg-white text-[#0E7BFF] shadow-xs'
+                : 'text-[#4A6B94] hover:text-[#0B2242]'
+            }`}
+          >
+            По нажатию кнопки
+          </button>
+          <button
+            type="button"
+            onClick={() => onChangeActivationMode('auto')}
+            className={`min-h-[42px] flex-1 whitespace-nowrap rounded-xl px-2 text-xs font-semibold transition-all sm:text-sm ${
+              activationMode === 'auto'
+                ? 'bg-white text-[#0E7BFF] shadow-xs'
+                : 'text-[#4A6B94] hover:text-[#0B2242]'
+            }`}
+          >
+            По имени помощника
+          </button>
+        </div>
+
+        {/* Срабатывающий таймер — только если реально сработал (без пищалки!) */}
+        {ringingTimers.length > 0 && (
+          <div className="mt-4 w-full space-y-3 rounded-2xl border border-[#8FC2FF] bg-[#EAF3FF] p-4">
+            {ringingTimers.map((timer) => {
+              const interval =
+                timer.repeatStep === 0 ? 10 : timer.repeatStep === 1 ? 20 : 30;
+              return (
+                <div
+                  key={timer.id}
+                  className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center"
+                >
+                  <div>
+                    <p className="text-xs font-medium text-[#005CE6]">
+                      Повтор голосом каждые {interval} сек
+                    </p>
+                    <p className="text-base font-bold text-[#0B2242]">
+                      {timer.label}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => onAckTimer(timer.id)}
+                    className="inline-flex min-h-[46px] shrink-0 items-center justify-center gap-2 whitespace-nowrap rounded-xl bg-[#0E7BFF] px-5 text-sm font-semibold text-white hover:bg-[#0066E6]"
+                  >
+                    <Check className="h-4 w-4" />
+                    Услышал
+                  </button>
+                </div>
+              );
+            })}
+          </div>
+        )}
+
+        {/* Крупная центральная кнопка микрофона */}
+        <div className="my-7 flex flex-col items-center sm:my-9">
+          <div className="flex h-60 w-60 items-center justify-center rounded-full bg-[#F1F7FF] p-4 sm:h-68 sm:w-68">
+            <div className="flex h-full w-full items-center justify-center rounded-full bg-[#E3F0FF] p-4">
+              <button
+                type="button"
+                disabled={!listeningEnabled}
+                onClick={isRecognizing ? onStopVoice : onStartVoice}
+                aria-label={isRecognizing ? 'Остановить запись' : 'Нажмите и говорите'}
+                className={`flex h-full w-full items-center justify-center rounded-full border-[5px] border-white text-white transition-transform active:scale-95 ${
+                  !listeningEnabled
+                    ? 'cursor-not-allowed bg-[#9BB6D9]'
+                    : isRecognizing
+                      ? 'big-mic-orb-active'
+                      : 'big-mic-orb hover:brightness-105'
+                }`}
+              >
+                {listeningEnabled ? (
+                  <Mic className="h-20 w-20 sm:h-24 sm:w-24" strokeWidth={2.2} />
+                ) : (
+                  <MicOff className="h-20 w-20 sm:h-24 sm:w-24" strokeWidth={2.2} />
+                )}
+              </button>
+            </div>
+          </div>
+
+          <p className="mt-3 text-base font-semibold text-[#0B2242]">
+            {!listeningEnabled
+              ? 'Микрофон выключен'
+              : isRecognizing
+                ? 'Слушаю вашу команду…'
+                : 'Нажмите и говорите'}
+          </p>
+        </div>
+
+        {/* Поле ввода команды/вопроса со встроенной кнопкой микрофона */}
+        <form onSubmit={handleSubmit} className="w-full">
+          <div className="flex items-center gap-2 rounded-2xl border border-[#C9E0FF] bg-[#F8FBFF] p-1.5 focus-within:border-[#0E7BFF] focus-within:bg-white">
+            <input
+              type="text"
+              value={command}
+              onChange={(e) => setCommand(e.target.value)}
+              placeholder="Напишите или надиктуйте…"
+              className="min-h-[46px] min-w-0 flex-1 bg-transparent px-3 text-base text-[#0B2242] placeholder:text-[#6B85A6] focus:outline-none"
+            />
+            <button
+              type="button"
+              onClick={handleDictateClick}
+              aria-label={isDictatingInput ? 'Остановить диктовку' : 'Надиктовать текст в поле'}
+              title="Надиктовать текст голосом"
+              className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-xl transition-colors ${
+                isDictatingInput
+                  ? 'bg-[#DC2626] text-white'
+                  : 'bg-[#E5F1FF] text-[#0E7BFF] hover:bg-[#D0E6FF]'
+              }`}
+            >
+              <Mic className="h-5 w-5" />
+            </button>
+            <button
+              type="submit"
+              aria-label="Отправить команду"
+              className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-[#0E7BFF] text-white transition-colors hover:bg-[#0066E6]"
+            >
+              <Send className="h-5 w-5" />
+            </button>
+          </div>
+        </form>
+
+        {/* Последний ответ помощника (если есть) */}
+        {lastAssistantEntry && (
+          <div className="mt-4 flex w-full items-start justify-between gap-3 rounded-2xl border border-[#DCEBFF] bg-[#F5F9FF] px-4 py-3.5">
+            <p className="text-sm leading-relaxed text-[#0B2242]">
+              {lastAssistantEntry.text}
+            </p>
+            <div className="flex shrink-0 items-center gap-1">
+              <button
+                type="button"
+                onClick={() => onSpeakText(lastAssistantEntry.text)}
+                aria-label="Озвучить ответ"
+                className="flex h-10 w-10 items-center justify-center rounded-xl text-[#0E7BFF] hover:bg-[#E2F0FF]"
+              >
+                <Volume2 className="h-4.5 w-4.5" />
+              </button>
+              <button
+                type="button"
+                onClick={onStopSpeak}
+                aria-label="Остановить озвучку"
+                className="flex h-10 w-10 items-center justify-center rounded-xl text-[#4A6B94] hover:bg-[#E2F0FF]"
+              >
+                <VolumeX className="h-4.5 w-4.5" />
+              </button>
+            </div>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}

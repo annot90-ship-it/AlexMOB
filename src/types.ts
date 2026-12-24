@@ -1,0 +1,169 @@
+export type TabId = 'home' | 'chat' | 'settings';
+
+export type ActivationMode = 'manual' | 'auto';
+
+export type PolitenessLevel = 'short' | 'polite' | 'formal';
+
+export type VoicePresetId =
+  | 'male_young'
+  | 'male_mid'
+  | 'female_young'
+  | 'female_mid';
+
+export type MessageKind =
+  | 'text'
+  | 'image'
+  | 'video'
+  | 'audio'
+  | 'voice_note'
+  | 'video_circle'
+  | 'call_event';
+
+export type AudioOutputRoute = 'earpiece' | 'speaker';
+
+export type OfflineSpeakerId = 'dmitri' | 'ruslan' | 'irina';
+
+export interface VoicePreset {
+  id: VoicePresetId;
+  offlineSpeaker: OfflineSpeakerId;
+  label: string;
+  gender: 'male' | 'female';
+  ageLabel: string;
+  pitch: number;
+  rate: number;
+}
+
+export interface VoiceConfig {
+  presetId: VoicePresetId;
+  pitch: number;
+  rate: number;
+  dayVolume: number;
+  nightFirstVolume: number;
+  nightActiveVolume: number;
+  voiceURI: string;
+}
+
+export interface DeviceProfile {
+  id: string;
+  assistantName: string;
+  ownerName: string;
+  ownerGreeting: string;
+  online: boolean;
+  allowed: boolean;
+  avatarKind: 'robot' | 'home';
+  voice: VoiceConfig;
+}
+
+export interface MediaAttachment {
+  name: string;
+  mimeType: string;
+  url: string;
+  sizeBytes: number;
+  durationSec?: number;
+}
+
+export interface ChatMessage {
+  id: string;
+  fromDeviceId: string;
+  toDeviceId: string;
+  kind: MessageKind;
+  rawText: string;
+  spokenText: string;
+  politeness: PolitenessLevel;
+  timestamp: number;
+  delivered: boolean;
+  announced: boolean;
+  protocolVersion?: number;
+  attachment?: MediaAttachment;
+}
+
+export interface TimerItem {
+  id: string;
+  label: string;
+  durationSec: number;
+  remainingSec: number;
+  status: 'running' | 'paused' | 'ringing' | 'done';
+  repeatStep: number;
+  nextRepeatInSec: number;
+  createdAt: number;
+}
+
+export interface NoteItem {
+  id: string;
+  text: string;
+  kind: 'note' | 'shopping';
+  done: boolean;
+  createdAt: number;
+}
+
+export interface ConversationEntry {
+  id: string;
+  role: 'user' | 'assistant';
+  speakerName: string;
+  text: string;
+  timestamp: number;
+  source?: 'local' | 'tool' | 'network' | 'web_hint';
+  nightPhase?: 'day' | 'whisper_first' | 'quiet_reply';
+}
+
+export interface OfflineGuide {
+  id: string;
+  title: string;
+  category: string;
+  keywords: string[];
+  summary: string;
+  steps: string[];
+  officialUrl?: string;
+  officialDomain?: string;
+}
+
+export type CallType = 'audio' | 'video';
+
+export type CallStatus =
+  | 'idle'
+  | 'ringing_incoming'
+  | 'outgoing'
+  | 'connected'
+  | 'declined'
+  | 'ended';
+
+export interface ActiveCall {
+  id: string;
+  fromDeviceId: string;
+  toDeviceId: string;
+  type: CallType;
+  status: CallStatus;
+  startedAt: number;
+  connectedAt?: number;
+  micMuted: boolean;
+  speakerMuted: boolean;
+  audioOutput: AudioOutputRoute; // громкая связь по умолчанию или внутренний динамик
+  cameraFacing: 'user' | 'environment'; // фронтальная или тыловая камера
+  videoEnabled: boolean;
+  declineReason?: string;
+}
+
+export interface AppSettings {
+  activeDeviceId: string;
+  activationMode: ActivationMode;
+  listeningEnabled: boolean;
+  speakerEnabled: boolean;
+  micEnabled: boolean;
+  wakeSensitivity: number;
+  nightMode: boolean;
+  nightReplied: boolean;
+  wifiListening: boolean;
+  politenessDefault: PolitenessLevel;
+  trustedDomains: string[];
+  selectedVpnApp: string; // Одно выбранное установленное VPN-приложение (для Android)
+}
+
+export interface PersistedState {
+  devices: DeviceProfile[];
+  peers: DeviceProfile[]; // Реально найденные или вручную открытые контакты в Wi-Fi
+  messages: ChatMessage[];
+  timers: TimerItem[];
+  notes: NoteItem[];
+  history: ConversationEntry[];
+  settings: AppSettings;
+}

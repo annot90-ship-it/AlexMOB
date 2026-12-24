@@ -1,0 +1,319 @@
+package com.alexmob.assistant;
+
+import android.content.Context;
+import android.content.res.AssetManager;
+import android.media.AudioAttributes;
+import android.media.AudioFormat;
+import android.media.AudioTrack;
+import android.util.Log;
+import android.webkit.JavascriptInterface;
+
+import com.k2fsa.sherpa.onnx.GeneratedAudio;
+import com.k2fsa.sherpa.onnx.OfflineTts;
+import com.k2fsa.sherpa.onnx.OfflineTtsConfig;
+import com.k2fsa.sherpa.onnx.OfflineTtsModelConfig;
+import com.k2fsa.sherpa.onnx.OfflineTtsVitsModelConfig;
+
+import org.json.JSONObject;
+
+import java.io.File;
+import java.io.FileOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicLong;
+
+/**
+ * Полностью офлайн-мост нейросетевого синтеза речи (sherpa-onnx + русские модели Piper VITS).
+ * Все файлы голосов упакованы внутрь APK (assets/tts-models/), интернет не используется никогда.
+ */
+public class AlexNativeTtsBridge {
+    private static final String TAG = "AlexNativeTTS";
+    private static final String ASSETS_ROOT = "tts-models";
+
+    private final Context appContext;
+    private final ExecutorService executor = Executors.newSingleThreadExecutor();
+    private final AtomicLong requestSeq = new AtomicLong(0);
+
+    private OfflineTts currentTts = null;
+    private String currentModelKey = "";
+    private volatile AudioTrack currentTrack = null;
+
+    public AlexNativeTtsBridge(Context context) {
+        this.appContext = context.getApplicationContext();
+    }
+
+    @JavascriptInterface
+    public boolean isAvailable() {
+        try {
+            String[] list = appContext.getAssets().list(ASSETS_ROOT);
+            if (list == null) return false;
+            for (String item : list) {
+                if (item.endsWith(".onnx")) {
+                    return true;
+                }
+            }
+            return false;
+        } catch (IOException e) {
+            return false;
+        }
+    }
+
+    @JavascriptInterface
+    public String getEngineName() {
+        return "sherpa-onnx-offline";
+    }
+
+    @JavascriptInterface
+    public boolean speak(String text, String speakerId, String optionsJson) {
+        if (text == null || text.trim().isEmpty()) {
+            return false;
+        }
+        if (!isAvailable()) {
+            return false;
+        }
+
+        final long seq = requestSeq.incrementAndGet();
+        stopCurrentTrack();
+
+        double parsedVolume = 0.9;
+        double parsedSpeed = 1.0;
+        if (optionsJson != null && !optionsJson.isEmpty()) {
+            try {
+                JSONObject opts = new JSONObject(optionsJson);
+                parsedVolume = opts.optDouble("volume", 0.9);
+                parsedSpeed = opts.optDouble("speed", 1.0);
+            } catch (Exception ignored) {
+            }
+        }
+
+        final float volume = (float) Math.max(0.08, Math.min(1.0, parsedVolume));
+        final float speed = (float) Math.max(0.7, Math.min(1.3, parsedSpeed));
+        final String modelKey = mapSpeakerToModelKey(speakerId);
+
+        executor.execute(() -> {
+            if (requestSeq.get() != seq) return;
+            try {
+                OfflineTts tts = ensureEngineLoaded(modelKey);
+                if (tts == null || requestSeq.get() != seq) return;
+
+                GeneratedAudio audio = tts.generate(text.trim(), 0, speed);
+                if (audio == null || requestSeq.get() != seq) return;
+
+                float[] samples = audio.getSamples();
+                int sampleRate = audio.getSampleRate();
+                if (samples == null || samples.length == 0 || sampleRate <= 0) return;
+
+                playPcm(samples, sampleRate, volume, seq);
+            } catch (Throwable t) {
+                Log.e(TAG, "Ошибка офлайн-синтеза речи", t);
+            }
+        });
+
+        return true;
+    }
+
+    @JavascriptInterface
+    public void stop() {
+        requestSeq.incrementAndGet();
+        stopCurrentTrack();
+    }
+
+    public void release() {
+        requestSeq.incrementAndGet();
+        stopCurrentTrack();
+        executor.execute(() -> {
+            if (currentTts != null) {
+                try {
+                    currentTts.release();
+                } catch (Throwable ignored) {
+                }
+                currentTts = null;
+                currentModelKey = "";
+            }
+        });
+        executor.shutdown();
+    }
+
+    private String mapSpeakerToModelKey(String speakerId) {
+        if (speakerId == null) return "dmitri";
+        String key = speakerId.toLowerCase();
+        if (key.contains("ruslan") || key.contains("eugene") || key.contains("male_mid")) {
+            return "ruslan";
+        }
+        if (key.contains("irina") || key.contains("baya") || key.contains("kseniya") || key.contains("female")) {
+            return "irina";
+        }
+        return "dmitri";
+    }
+
+    private OfflineTts ensureEngineLoaded(String modelKey) throws IOException {
+        if (currentTts != null && modelKey.equals(currentModelKey)) {
+            return currentTts;
+        }
+
+        if (currentTts != null) {
+            try {
+                currentTts.release();
+            } catch (Throwable ignored) {
+            }
+            currentTts = null;
+            currentModelKey = "";
+        }
+
+        String onnxAsset = "ru_RU-" + modelKey + "-medium.onnx";
+        String tokensAsset = modelKey + ".tokens.txt";
+
+        File outDir = new File(appContext.getFilesDir(), ASSETS_ROOT);
+        if (!outDir.exists() && !outDir.mkdirs()) {
+            throw new IOException("Не удалось создать папку моделей: " + outDir.getAbsolutePath());
+        }
+
+        File espeakOut = new File(outDir, "espeak-ng-data");
+        String[] espeakFiles = espeakOut.list();
+        if (!espeakOut.exists() || espeakFiles == null || espeakFiles.length == 0) {
+            copyAssetDir(appContext.getAssets(), ASSETS_ROOT + "/espeak-ng-data", espeakOut);
+        }
+
+        File onnxFile = new File(outDir, onnxAsset);
+        if (!onnxFile.exists() || onnxFile.length() == 0) {
+            copyAssetFile(appContext.getAssets(), ASSETS_ROOT + "/" + onnxAsset, onnxFile);
+        }
+
+        File tokensFile = new File(outDir, tokensAsset);
+        if (!tokensFile.exists() || tokensFile.length() == 0) {
+            copyAssetFile(appContext.getAssets(), ASSETS_ROOT + "/" + tokensAsset, tokensFile);
+        }
+
+        OfflineTtsVitsModelConfig vits = new OfflineTtsVitsModelConfig();
+        vits.setModel(onnxFile.getAbsolutePath());
+        vits.setTokens(tokensFile.getAbsolutePath());
+        vits.setDataDir(espeakOut.getAbsolutePath());
+        vits.setNoiseScale(0.667f);
+        vits.setNoiseScaleW(0.8f);
+        vits.setLengthScale(1.0f);
+
+        OfflineTtsModelConfig modelConfig = new OfflineTtsModelConfig();
+        modelConfig.setVits(vits);
+        modelConfig.setNumThreads(2);
+        modelConfig.setDebug(false);
+        modelConfig.setProvider("cpu");
+
+        OfflineTtsConfig config = new OfflineTtsConfig();
+        config.setModel(modelConfig);
+        config.setMaxNumSentences(1);
+        config.setSilenceScale(0.2f);
+
+        currentTts = new OfflineTts(null, config);
+        currentModelKey = modelKey;
+        return currentTts;
+    }
+
+    private void playPcm(float[] samples, int sampleRate, float volume, long seq) {
+        short[] pcm = new short[samples.length];
+        for (int i = 0; i < samples.length; i++) {
+            float v = samples[i] * volume;
+            if (v > 1.0f) v = 1.0f;
+            if (v < -1.0f) v = -1.0f;
+            pcm[i] = (short) (v * Short.MAX_VALUE);
+        }
+
+        int minBuf = AudioTrack.getMinBufferSize(
+                sampleRate,
+                AudioFormat.CHANNEL_OUT_MONO,
+                AudioFormat.ENCODING_PCM_16BIT
+        );
+        int bufSize = Math.max(minBuf, pcm.length * 2);
+
+        AudioTrack track = new AudioTrack.Builder()
+                .setAudioAttributes(new AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_MEDIA)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                        .build())
+                .setAudioFormat(new AudioFormat.Builder()
+                        .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                        .setSampleRate(sampleRate)
+                        .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
+                        .build())
+                .setBufferSizeInBytes(bufSize)
+                .setTransferMode(AudioTrack.MODE_STATIC)
+                .build();
+
+        if (requestSeq.get() != seq) {
+            track.release();
+            return;
+        }
+
+        currentTrack = track;
+        track.write(pcm, 0, pcm.length);
+        track.play();
+
+        long durationMs = (long) ((pcm.length * 1000.0) / sampleRate) + 120;
+        long waited = 0;
+        while (waited < durationMs && requestSeq.get() == seq) {
+            try {
+                Thread.sleep(60);
+            } catch (InterruptedException ignored) {
+                break;
+            }
+            waited += 60;
+        }
+
+        if (currentTrack == track) {
+            currentTrack = null;
+        }
+        try {
+            track.stop();
+        } catch (Throwable ignored) {
+        }
+        try {
+            track.release();
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private void stopCurrentTrack() {
+        AudioTrack track = currentTrack;
+        currentTrack = null;
+        if (track != null) {
+            try {
+                track.pause();
+                track.flush();
+                track.stop();
+                track.release();
+            } catch (Throwable ignored) {
+            }
+        }
+    }
+
+    private void copyAssetDir(AssetManager am, String assetPath, File outDir) throws IOException {
+        String[] children = am.list(assetPath);
+        if (children == null || children.length == 0) {
+            copyAssetFile(am, assetPath, outDir);
+            return;
+        }
+        if (!outDir.exists() && !outDir.mkdirs()) {
+            throw new IOException("Не удалось создать папку: " + outDir.getAbsolutePath());
+        }
+        for (String child : children) {
+            copyAssetDir(am, assetPath + "/" + child, new File(outDir, child));
+        }
+    }
+
+    private void copyAssetFile(AssetManager am, String assetPath, File outFile) throws IOException {
+        File parent = outFile.getParentFile();
+        if (parent != null && !parent.exists() && !parent.mkdirs()) {
+            throw new IOException("Не удалось создать папку: " + parent.getAbsolutePath());
+        }
+        try (InputStream in = am.open(assetPath);
+             OutputStream out = new FileOutputStream(outFile)) {
+            byte[] buffer = new byte[16384];
+            int read;
+            while ((read = in.read(buffer)) != -1) {
+                out.write(buffer, 0, read);
+            }
+        }
+    }
+}
