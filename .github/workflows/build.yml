@@ -87,8 +87,8 @@ jobs:
           version, code = sys.argv[1], sys.argv[2]
           p = Path("android/app/build.gradle")
           content = p.read_text(encoding="utf-8")
-          content, n1 = re.subn(r'versionCode\\s+\\d+', f'versionCode {code}', content, count=1)
-          content, n2 = re.subn(r'versionName\\s+"[^"]+"', f'versionName "{version}"', content, count=1)
+          content, n1 = re.subn(r'versionCode\s+\d+', f'versionCode {code}', content, count=1)
+          content, n2 = re.subn(r'versionName\s+"[^"]+"', f'versionName "{version}"', content, count=1)
           if n1 != 1 or n2 != 1:
               raise SystemExit("Не удалось безопасно обновить versionCode/versionName в app/build.gradle")
           p.write_text(content, encoding="utf-8")
