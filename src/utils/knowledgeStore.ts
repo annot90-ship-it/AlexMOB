@@ -221,6 +221,30 @@ export async function ensureKnowledgeInitialized(): Promise<KnowledgeEntry[]> {
   return all;
 }
 
+async function backfillSearchTokens(): Promise<void> {
+  const db = await openDb();
+  await new Promise<void>((resolve, reject) => {
+    const tx = db.transaction(STORE_ENTRIES, 'readwrite');
+    const store = tx.objectStore(STORE_ENTRIES);
+    const request = store.openCursor();
+    request.onsuccess = () => {
+      const cursor = request.result;
+      if (!cursor) { resolve(); return; }
+      const entry = cursor.value as KnowledgeEntry & { searchTokens?: string[] };
+      if (!Array.isArray(entry.searchTokens)) {
+        const searchTokens = Array.from(new Set([
+          ...extractStems(entry.query),
+          ...entry.triggers.flatMap((trigger) => Array.from(extractStems(trigger))),
+        ]));
+        cursor.update({ ...entry, searchTokens });
+      }
+      cursor.continue();
+    };
+    request.onerror = () => reject(request.error);
+    tx.onerror = () => reject(tx.error);
+  });
+}
+
 export async function initializeKnowledgeStore(): Promise<void> {
   const db = await openDb();
   const existing = await new Promise<Set<string>>((resolve, reject) => {
@@ -242,6 +266,7 @@ export async function initializeKnowledgeStore(): Promise<void> {
   });
   const missing = STARTER_KNOWLEDGE.filter((entry) => !existing.has(entry.id));
   if (missing.length) await idbPutEntries(missing);
+  await backfillSearchTokens();
 }
 
 export async function getAllKnowledgeEntries(): Promise<KnowledgeEntry[]> {
