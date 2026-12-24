@@ -14,11 +14,10 @@ import argparse
 import hashlib
 import json
 import re
-import sys
 import unicodedata
 from collections import Counter
 from pathlib import Path
-from typing import Any, Iterable, Iterator
+from typing import Any, Iterator
 
 QUESTION_KEYS = ("input", "instruction", "question", "prompt", "user", "query")
 ANSWER_KEYS = ("output", "response", "answer", "completion", "assistant", "target")
@@ -80,18 +79,8 @@ def records(path: Path) -> Iterator[Any]:
             if not char.isspace():
                 first = char
         handle.seek(0)
-        if first == "[" or first == "{":
-            try:
-                data = json.load(handle)
-            except json.JSONDecodeError:
-                handle.seek(0)
-                for line_no, line in enumerate(handle, 1):
-                    if line.strip():
-                        try:
-                            yield json.loads(line)
-                        except json.JSONDecodeError:
-                            yield {"__invalid_json_line__": line_no}
-                return
+        if first == "[":
+            data = json.load(handle)
             if isinstance(data, list):
                 yield from data
             elif isinstance(data, dict):
@@ -100,6 +89,30 @@ def records(path: Path) -> Iterator[Any]:
                         yield from data[key]
                         return
                 yield data
+            return
+        if first == "{":
+            first_line = handle.readline()
+            try:
+                json.loads(first_line)
+            except json.JSONDecodeError:
+                # Pretty-printed JSON object: parse as one document.
+                handle.seek(0)
+                data = json.load(handle)
+                if isinstance(data, dict):
+                    for key in ("data", "train", "records", "examples"):
+                        if isinstance(data.get(key), list):
+                            yield from data[key]
+                            return
+                yield data
+                return
+            # A valid object on the first line indicates JSONL; keep it streaming.
+            handle.seek(0)
+            for line_no, line in enumerate(handle, 1):
+                if line.strip():
+                    try:
+                        yield json.loads(line)
+                    except json.JSONDecodeError:
+                        yield {"__invalid_json_line__": line_no}
             return
         for line_no, line in enumerate(handle, 1):
             if line.strip():
@@ -135,7 +148,7 @@ def main() -> int:
     with candidate_path.open("w", encoding="utf-8") as output:
         for row in records(args.source):
             counts["source_rows"] += 1
-            if "__invalid_json_line__" in row if isinstance(row, dict) else False:
+            if isinstance(row, dict) and "__invalid_json_line__" in row:
                 counts["invalid_json_lines"] += 1
                 continue
             question, answer = extract_pair(row)
