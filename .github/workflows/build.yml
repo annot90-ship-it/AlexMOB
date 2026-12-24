@@ -71,6 +71,78 @@ jobs:
           npx cap add android
           npx cap sync android
 
+      - name: Настройка версии APK и постоянной подписи для обновлений
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          set -e
+          VERSION=$(node -p "require('./package.json').version")
+          VERSION_CODE=$(node -e "const [a,b,c]=process.argv[1].split('.').map(Number); console.log(a*1000000+b*1000+c)" "$VERSION")
+          python3 - "$VERSION" "$VERSION_CODE" <<'PY'
+          from pathlib import Path
+          import re, sys
+          version, code = sys.argv[1], sys.argv[2]
+          p = Path("android/app/build.gradle")
+          content = p.read_text(encoding="utf-8")
+          content, n1 = re.subn(r'versionCode\\s+\\d+', f'versionCode {code}', content, count=1)
+          content, n2 = re.subn(r'versionName\\s+"[^"]+"', f'versionName "{version}"', content, count=1)
+          if n1 != 1 or n2 != 1:
+              raise SystemExit("Не удалось безопасно обновить versionCode/versionName в app/build.gradle")
+          p.write_text(content, encoding="utf-8")
+          PY
+
+          if [ -n "$ANDROID_KEYSTORE_BASE64" ] && [ -n "$ANDROID_KEYSTORE_PASSWORD" ] && [ -n "$ANDROID_KEY_ALIAS" ] && [ -n "$ANDROID_KEY_PASSWORD" ]; then
+            echo "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/alexmob-upload.jks"
+            {
+              echo "ANDROID_KEYSTORE_PATH=$RUNNER_TEMP/alexmob-upload.jks"
+              echo "ANDROID_KEYSTORE_PASSWORD=$ANDROID_KEYSTORE_PASSWORD"
+              echo "ANDROID_KEY_ALIAS=$ANDROID_KEY_ALIAS"
+              echo "ANDROID_KEY_PASSWORD=$ANDROID_KEY_PASSWORD"
+            } >> "$GITHUB_ENV"
+            python3 - <<'PY'
+          from pathlib import Path
+          p = Path("android/app/build.gradle")
+          content = p.read_text(encoding="utf-8")
+          if "signingConfigs {" not in content:
+              marker = "    buildTypes {"
+              if marker not in content:
+                  raise SystemExit("Не найден блок buildTypes в app/build.gradle")
+              signing = """    signingConfigs {
+                  release {
+                      storeFile file(System.getenv("ANDROID_KEYSTORE_PATH"))
+                      storePassword System.getenv("ANDROID_KEYSTORE_PASSWORD")
+                      keyAlias System.getenv("ANDROID_KEY_ALIAS")
+                      keyPassword System.getenv("ANDROID_KEY_PASSWORD")
+                  }
+              }
+
+          """
+              content = content.replace(marker, signing + marker, 1)
+          marker = "    buildTypes {"
+          start = content.find(marker)
+          debug = content.find("        debug {", start)
+          release = content.find("        release {", start)
+          if debug != -1:
+              end = content.find("\n        }", debug)
+              if end == -1:
+                  raise SystemExit("Не удалось определить блок debug")
+              block = content[debug:end]
+              if "signingConfig" not in block:
+                  content = content[:end] + "\n            signingConfig signingConfigs.release" + content[end:]
+          elif release != -1:
+              content = content[:release] + "        debug { signingConfig signingConfigs.release }\n" + content[release:]
+          else:
+              raise SystemExit("Не найден блок debug/release в buildTypes")
+          p.write_text(content, encoding="utf-8")
+          PY
+            echo "Используется постоянный ключ подписи — обновление поверх установленной версии поддерживается."
+          else
+            echo "::warning::Секреты подписи не настроены. APK будет подписан временным debug-ключом; обновление поверх предыдущей сборки не гарантируется."
+          fi
+
       - name: Загрузка офлайн-движка sherpa-onnx и вшивание русских голосов в APK
         run: |
           set -e
