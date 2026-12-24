@@ -25,6 +25,8 @@ import {
   type InstalledAndroidApp,
   type NightSpeakMode,
 } from '../utils/speech';
+import type { KnowledgeEntry } from '../types';
+import { KnowledgeLibrarySection } from './KnowledgeLibrarySection';
 import { RobotMascot } from './RobotMascot';
 import sampleThreeImg from '../assets/images/telegram_chat_three_screens_1798133341067.jpg';
 
@@ -36,6 +38,7 @@ interface SettingsViewProps {
   onUpdateSettings: (patch: Partial<AppSettings>) => void;
   onTestVoice: (device: DeviceProfile, mode: NightSpeakMode, text: string) => void;
   onResetAllData: () => void;
+  onKnowledgeChanged?: (entries: KnowledgeEntry[]) => void;
 }
 
 const REFERENCE_SAMPLES = [
@@ -63,6 +66,7 @@ export function SettingsView({
   onUpdateSettings,
   onTestVoice,
   onResetAllData,
+  onKnowledgeChanged,
 }: SettingsViewProps) {
   const [showSamples, setShowSamples] = useState(false);
 
@@ -753,6 +757,9 @@ export function SettingsView({
           </div>
         </div>
       </section>
+
+      {/* Отдельный раздел: Библиотека знаний, обучение и кнопка «Передать библиотеку» */}
+      <KnowledgeLibrarySection onEntriesChanged={onKnowledgeChanged} />
 
       {/* Образцы внешнего вида + сброс */}
       <section className="rounded-[2rem] border border-[#DCEBFF] bg-white p-6 shadow-[0_8px_28px_rgba(14,96,204,0.05)]">

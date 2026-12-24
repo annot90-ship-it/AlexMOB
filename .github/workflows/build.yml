@@ -177,7 +177,7 @@ jobs:
           ls -lh android/app/libs/
           ls -lh android/app/src/main/assets/tts-models/
 
-      - name: Подключение офлайн-мостов (TTS, речь, список приложений) и автоматического versionCode
+      - name: Подключение офлайн-мостов (TTS, речь, приложения, библиотека знаний) и versionCode
         env:
           RUN_NUMBER: ${{ github.run_number }}
         run: |
@@ -187,6 +187,7 @@ jobs:
           cp android-native/AlexNativeTtsBridge.java "$JAVA_DIR/AlexNativeTtsBridge.java"
           cp android-native/AlexNativeSpeechBridge.java "$JAVA_DIR/AlexNativeSpeechBridge.java"
           cp android-native/AlexNativeAppsBridge.java "$JAVA_DIR/AlexNativeAppsBridge.java"
+          cp android-native/AlexNativeLibraryBridge.java "$JAVA_DIR/AlexNativeLibraryBridge.java"
           cp android-native/MainActivity.java "$JAVA_DIR/MainActivity.java"
 
           python3 - << 'PY'
@@ -196,7 +197,7 @@ jobs:
 
           run_num = int(os.environ.get("RUN_NUMBER", "1"))
           version_code = 100 + run_num
-          version_name = f"0.9.{run_num}"
+          version_name = f"0.10.{run_num}"
 
           p = Path("android/app/build.gradle")
           text = p.read_text(encoding="utf-8")
@@ -256,6 +257,26 @@ jobs:
           fi
           if ! grep -q "<queries>" "$MANIFEST"; then
             sed -i 's|</manifest>|    <queries>\n        <intent>\n            <action android:name="android.intent.action.MAIN" />\n            <category android:name="android.intent.category.LAUNCHER" />\n        </intent>\n    </queries>\n</manifest>|' "$MANIFEST"
+          fi
+          # Гарантируем доступ FileProvider к папке cache/shared-libraries для меню «Поделиться»
+          mkdir -p android/app/src/main/res/xml
+          FP_XML="android/app/src/main/res/xml/file_paths.xml"
+          if [ -f "$FP_XML" ]; then
+            if ! grep -q "shared-libraries" "$FP_XML"; then
+              sed -i 's|</paths>|    <cache-path name="shared_libraries" path="shared-libraries/" />\n</paths>|' "$FP_XML"
+            fi
+          else
+            cat << 'EOF' > "$FP_XML"
+          <?xml version="1.0" encoding="utf-8"?>
+          <paths xmlns:android="http://schemas.android.com/apk/res/android">
+              <cache-path name="shared_libraries" path="shared-libraries/" />
+              <external-path name="my_images" path="." />
+              <cache-path name="my_cache_images" path="." />
+          </paths>
+          EOF
+          fi
+          if ! grep -q "androidx.core.content.FileProvider" "$MANIFEST"; then
+            sed -i 's|</application>|        <provider android:name="androidx.core.content.FileProvider" android:authorities="${applicationId}.fileprovider" android:exported="false" android:grantUriPermissions="true"><meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/file_paths" /></provider>\n    </application>|' "$MANIFEST"
           fi
 
       - name: Сборка APK (с постоянной подписью, если заданы секреты)

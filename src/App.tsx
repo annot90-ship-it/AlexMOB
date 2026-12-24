@@ -17,12 +17,19 @@ import type {
   ChatMessage,
   ConversationEntry,
   DeviceProfile,
+  KnowledgeEntry,
+  KnowledgeScope,
   MediaAttachment,
   PersistedState,
   PolitenessLevel,
   TabId,
   TimerItem,
 } from './types';
+import {
+  ensureKnowledgeInitialized,
+  matchKnowledgeReply,
+  saveOwnerKnowledgePair,
+} from './utils/knowledgeStore';
 import { ALEX_WIFI_PROTOCOL_VERSION } from './utils/wifiProtocol';
 import {
   createAssistantRuntime,
@@ -61,6 +68,16 @@ export function App() {
   const [showInfo, setShowInfo] = useState(false);
   const [activeCall, setActiveCall] = useState<ActiveCall | null>(null);
   const [scanStatusText, setScanStatusText] = useState<string | null>(null);
+  const [knowledgeEntries, setKnowledgeEntries] = useState<KnowledgeEntry[]>([]);
+  const [lastUserQuery, setLastUserQuery] = useState<string>('');
+
+  useEffect(() => {
+    ensureKnowledgeInitialized()
+      .then((entries) => setKnowledgeEntries(entries))
+      .catch(() => {
+        // Остаёмся на безопасном наборе ответов без падения
+      });
+  }, []);
 
   const recognizerRef = useRef<SpeechRecognitionLike | null>(null);
   const dictRecognizerRef = useRef<SpeechRecognitionLike | null>(null);
@@ -513,6 +530,7 @@ export function App() {
     (rawInput: string) => {
       const trimmed = rawInput.trim();
       if (!trimmed) return;
+      setLastUserQuery(trimmed);
 
       const nextNightPhase: NightSpeakMode = state.settings.nightMode
         ? 'quiet_reply'
@@ -769,6 +787,13 @@ export function App() {
         }
       }
 
+      // Локальная обучаемая библиотека знаний (личная память имеет приоритет над общей)
+      const knowledgeMatch = matchKnowledgeReply(cleaned, knowledgeEntries);
+      if (knowledgeMatch) {
+        reply(knowledgeMatch.answer, 'local');
+        return;
+      }
+
       // Живые разговорные ответы на приветствия, благодарности и простые вопросы
       const smallTalk = matchSmallTalkReply(
         cleaned,
@@ -793,6 +818,7 @@ export function App() {
       state.timers,
       state.peers,
       state.messages,
+      knowledgeEntries,
       activeDevice,
       activeCall,
       appendHistory,
@@ -1002,10 +1028,20 @@ export function App() {
     }));
   }, []);
 
+  const handleSaveKnowledge = useCallback(
+    async (query: string, answer: string, scope: KnowledgeScope) => {
+      await saveOwnerKnowledgePair({ query, answer, scope });
+      const updated = await ensureKnowledgeInitialized();
+      setKnowledgeEntries(updated);
+    },
+    []
+  );
+
   const handleResetAllData = useCallback(() => {
     stopSpeaking();
     setActiveCall(null);
     setScanStatusText(null);
+    setLastUserQuery('');
     setState(createInitialState());
   }, []);
 
@@ -1073,6 +1109,7 @@ export function App() {
             isDictatingInput={isDictatingInput}
             speechNotice={speechNotice}
             lastAssistantEntry={lastAssistantEntry}
+            lastUserQuery={lastUserQuery}
             timers={state.timers}
             onChangeActivationMode={(mode) =>
               handleUpdateSettings({ activationMode: mode })
@@ -1086,6 +1123,7 @@ export function App() {
             onSpeakText={(text) => speakForDevice(activeDevice, text)}
             onStopSpeak={stopSpeaking}
             onOpenInfo={() => setShowInfo(true)}
+            onSaveKnowledge={handleSaveKnowledge}
           />
         )}
 
@@ -1133,6 +1171,7 @@ export function App() {
               speakRussian(text, device.voice, mode)
             }
             onResetAllData={handleResetAllData}
+            onKnowledgeChanged={(entries) => setKnowledgeEntries(entries)}
           />
         )}
       </main>

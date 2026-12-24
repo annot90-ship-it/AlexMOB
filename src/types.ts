@@ -177,3 +177,54 @@ export interface PersistedState {
   history: ConversationEntry[];
   settings: AppSettings;
 }
+
+export type KnowledgeScope = 'public' | 'private';
+
+export type KnowledgeSource = 'starter' | 'owner' | 'imported';
+
+export interface KnowledgeEntry {
+  id: string;
+  scope: KnowledgeScope;
+  category: string;
+  triggers: string[]; // Похожие формулировки и фразы пользователя
+  query: string; // Основной пример фразы
+  answer: string; // Ответ помощника
+  source: KnowledgeSource;
+  updatedAt: number;
+  checksum?: string;
+}
+
+export type KnowledgeImportMode = 'merge' | 'delta';
+
+export interface KnowledgeBundle {
+  format: 'alexmob-knowledge-library';
+  formatVersion: 1;
+  appVersion: string;
+  scope: 'public'; // В передаваемый файл всегда попадает ТОЛЬКО общая обезличенная библиотека
+  exportedAt: number;
+  entryCount: number;
+  sha256: string;
+  entries: Omit<KnowledgeEntry, 'scope'>[];
+}
+
+export interface KnowledgeImportReport {
+  totalInFile: number;
+  added: number;
+  updated: number;
+  skipped: number;
+  checksumValid: boolean;
+  mode: KnowledgeImportMode;
+  backupCreated: boolean;
+}
+
+export interface KnowledgeStats {
+  publicCount: number;
+  privateCount: number;
+  estimatedBytes: number;
+  budgetBytes: number; // Бюджет библиотеки на телефоне: 1 ГБ (1024 МБ)
+  hasBackup: boolean;
+  lastBackupAt: number | null;
+  phoneAvailableBytes: number | null;
+  phoneTotalBytes: number | null;
+}
+
