@@ -1,4 +1,4 @@
-name: Автосборка веб-версии и Android APK (с офлайн-голосами)
+name: Автосборка веб-версии и Android APK (обновление поверх старой версии)
 
 on:
   push:
@@ -38,7 +38,7 @@ jobs:
           retention-days: 14
 
   android-apk:
-    name: Сборка Android APK с вшитыми офлайн-голосами
+    name: Сборка Android APK с вшитыми офлайн-голосами и авто-версией
     needs: web-build
     runs-on: ubuntu-latest
 
@@ -175,7 +175,9 @@ jobs:
           ls -lh android/app/libs/
           ls -lh android/app/src/main/assets/tts-models/
 
-      - name: Подключение нативного офлайн-моста TTS в Android
+      - name: Подключение офлайн-моста TTS и автоматического versionCode
+        env:
+          RUN_NUMBER: ${{ github.run_number }}
         run: |
           set -e
           JAVA_DIR="android/app/src/main/java/com/alexmob/assistant"
@@ -184,10 +186,20 @@ jobs:
           cp android-native/MainActivity.java "$JAVA_DIR/MainActivity.java"
 
           python3 - << 'PY'
+          import os
+          import re
           from pathlib import Path
+
+          run_num = int(os.environ.get("RUN_NUMBER", "1"))
+          version_code = 100 + run_num
+          version_name = f"0.8.{run_num}"
 
           p = Path("android/app/build.gradle")
           text = p.read_text(encoding="utf-8")
+
+          # Автоматическое увеличение versionCode и versionName для установки поверх старой версии
+          text = re.sub(r"versionCode\s+\d+", f"versionCode {version_code}", text, count=1)
+          text = re.sub(r'versionName\s+"[^"]+"', f'versionName "{version_name}"', text, count=1)
 
           if "libs/sherpa-onnx.aar" not in text:
               marker = "dependencies {"
@@ -217,6 +229,7 @@ jobs:
                   text = text[:insert_pos] + addition + text[insert_pos:]
 
           p.write_text(text, encoding="utf-8")
+          print(f"Установлены versionCode={version_code}, versionName={version_name}")
           PY
 
       - name: Установка иконок робота для APK и рабочего стола
@@ -236,15 +249,35 @@ jobs:
             sed -i 's|<uses-permission android:name="android.permission.INTERNET" />|<uses-permission android:name="android.permission.INTERNET" />\n    <uses-permission android:name="android.permission.RECORD_AUDIO" />\n    <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />\n    <uses-permission android:name="android.permission.CAMERA" />\n    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />\n    <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />\n    <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE" />|' "$MANIFEST"
           fi
 
-      - name: Сборка файла app-debug.apk с вшитыми голосами
+      - name: Сборка APK (с постоянной подписью, если заданы секреты)
         working-directory: android
+        env:
+          KS_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KS_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
+          set -e
           chmod +x gradlew
-          ./gradlew assembleDebug --no-daemon
+          if [ -n "$KS_B64" ] && [ -n "$KS_PASSWORD" ] && [ -n "$KEY_ALIAS" ] && [ -n "$KEY_PASSWORD" ]; then
+            echo "Найдена постоянная подпись — собираем подписанный release APK для установки поверх старой версии."
+            echo "$KS_B64" | base64 --decode > "$GITHUB_WORKSPACE/android/app/release.keystore"
+            ./gradlew assembleRelease --no-daemon \
+              -Pandroid.injected.signing.store.file="$GITHUB_WORKSPACE/android/app/release.keystore" \
+              -Pandroid.injected.signing.store.password="$KS_PASSWORD" \
+              -Pandroid.injected.signing.key.alias="$KEY_ALIAS" \
+              -Pandroid.injected.signing.key.password="$KEY_PASSWORD"
+          else
+            echo "::warning::Секреты постоянной подписи не заданы (ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS, ANDROID_KEY_PASSWORD). Собираем debug APK — для обновления поверх старой версии без удаления добавьте эти 4 секрета в Settings → Secrets and variables → Actions."
+            ./gradlew assembleDebug --no-daemon
+          fi
 
       - name: Выгрузка готового APK в артефакты
         uses: actions/upload-artifact@v4
         with:
           name: alexmob-android-apk
-          path: android/app/build/outputs/apk/debug/app-debug.apk
+          path: |
+            android/app/build/outputs/apk/release/app-release.apk
+            android/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
           retention-days: 30
