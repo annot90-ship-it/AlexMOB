@@ -12,6 +12,7 @@ import json
 import time
 from pathlib import Path
 
+import faiss
 import hnswlib
 import numpy as np
 import onnxruntime as ort
@@ -82,6 +83,39 @@ def main() -> None:
     index_path = args.output_dir / "rubert_tiny2_sample_hnsw.bin"
     index.save_index(str(index_path))
 
+    # Compact IVF-PQ candidate: 24 bytes per vector before index overhead.
+    # For this 20k-scale benchmark use 256 coarse clusters; production sizing
+    # must be recalculated for the final corpus and Android device.
+    dimension = int(vectors.shape[1])
+    nlist = min(256, max(32, len(texts) // 100))
+    pq_subvectors = 24  # 312 dimensions / 24 = 13 dimensions per subvector
+    quantizer = faiss.IndexFlatIP(dimension)
+    compact_index = faiss.IndexIVFPQ(
+        quantizer, dimension, nlist, pq_subvectors, 8, faiss.METRIC_INNER_PRODUCT
+    )
+    train_count = min(len(vectors), max(5000, nlist * 40))
+    compact_index.train(vectors[:train_count])
+    compact_index.add(vectors)
+    compact_index.nprobe = min(16, nlist)
+    compact_path = args.output_dir / "rubert_tiny2_sample_ivfpq.faiss"
+    faiss.write_index(compact_index, str(compact_path))
+
+    exact_index = faiss.IndexFlatIP(dimension)
+    exact_index.add(vectors)
+    recall_queries = vectors[:min(100, len(vectors))]
+    exact_labels = exact_index.search(recall_queries, 5)[1]
+    compact_labels = compact_index.search(recall_queries, 5)[1]
+    recall_at_5 = float(np.mean([
+        len(set(exact_row.tolist()) & set(compact_row.tolist())) / 5
+        for exact_row, compact_row in zip(exact_labels, compact_labels)
+    ]))
+    compact_latencies = []
+    for vector in recall_queries:
+        t0 = time.perf_counter()
+        compact_index.search(vector.reshape(1, -1), 5)
+        compact_latencies.append((time.perf_counter() - t0) * 1000)
+    compact_lat = np.asarray(compact_latencies)
+
     semantic_probes = [
         "Привет, как твои дела?",
         "Доброе утро, рад тебя слышать.",
@@ -151,9 +185,22 @@ def main() -> None:
             "p95": round(float(np.percentile(lat, 95)), 3),
             "max": round(float(np.max(lat)), 3),
         },
+        "ivfpq": {
+            "index_file_bytes": compact_path.stat().st_size,
+            "pq_bytes_per_vector": pq_subvectors,
+            "nlist": nlist,
+            "nprobe": compact_index.nprobe,
+            "recall_at_5_vs_exact": round(recall_at_5, 4),
+            "query_latency_ms": {
+                "median": round(float(np.median(compact_lat)), 3),
+                "p95": round(float(np.percentile(compact_lat, 95)), 3),
+                "max": round(float(np.max(compact_lat)), 3),
+            },
+        },
         "important_limitations": [
             "Benchmark is on a GitHub runner, not the target Android phone.",
             "HNSW index is a prototype artifact; it is not yet wired into the Android app.",
+            "IVF-PQ is also a benchmark prototype; its recall/size must be measured at final corpus scale before Android integration.",
             "Top-neighbour examples require semantic/manual review before selecting a final mobile index.",
         ],
     }
