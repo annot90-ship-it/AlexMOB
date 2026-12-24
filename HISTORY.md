@@ -33,4 +33,4 @@
 - Известные проблемы: голосовое пробуждение, микрофон, распознавание и озвучивание речи, LLM и реальные инструменты ещё не реализованы. Сборка и тесты не запускались. Gradle Wrapper пока отсутствует.
 - Изменённые файлы: `settings.gradle.kts`, `build.gradle.kts`, `gradle.properties`, `app/build.gradle.kts`, `app/src/main/AndroidManifest.xml`, `app/src/main/java/com/annot90/alexmob/MainActivity.kt`, `AssistantEngine.kt`, `AssistantTool.kt`, `ToolRegistry.kt`, `AssistantState.kt`, `AI_PROMPT.md`, `HISTORY.md`.
 - Проверки и результат: содержимое созданных файлов отправлено в ветку `main`; автоматическая/локальная Gradle-сборка и тесты не выполнялись, поэтому работоспособность сборки пока не подтверждена.
-- Commit: серия коммитов в `main`; последний коммит этой записи будет указан после синхронизации документации.
+- Коммиты кода: последний коммит — `7ef6d611ce409697ff36fbf036c3ca2590f4b5bc`; синхронизация `AI_PROMPT.md` — `559b24f787fe2edf909a5e8ddad924b741dacb91`; запись истории включена в текущий коммит.
