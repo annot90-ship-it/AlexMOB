@@ -26,7 +26,7 @@ jobs:
       - name: Install model export and benchmark dependencies
         run: |
           python -m pip install --upgrade pip
-          python -m pip install 'optimum[onnxruntime]' transformers sentencepiece ijson hnswlib numpy
+          python -m pip install 'optimum[onnxruntime]' transformers sentencepiece ijson hnswlib faiss-cpu numpy
 
       - name: Download and prepare 500k dialogue shortlist
         run: |
