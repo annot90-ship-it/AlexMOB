@@ -201,3 +201,10 @@ Workflow `.github/workflows/build-golden-dialogue-library.yml` скачивае�
 
 
 В benchmark добавлены 20 фиксированных русскоязычных смысловых probe-запросов. Результаты top-5 сохраняются в `semantic_probe_results.json` для ручной оценки соответствия. Не считать cosine similarity доказательством корректности ответа; не включать случайный выбор без порога релевантности и fallback.
+
+
+## Компактный IVF-PQ benchmark — 2026-12-25
+
+Добавлено сравнение HNSW vs exact FAISS IndexFlatIP vs compact FAISS IndexIVFPQ в `tools/benchmark_rubert_tiny2.py`. Параметры теста: 312-dimensional embeddings, PQ M=24 (13 dims/subvector), 8-bit codes (24 bytes/vector), до 256 coarse clusters на sample до 20k; измеряются index bytes, p50/p95 latency и Recall@5 против exact baseline. Workflow устанавливает `faiss-cpu`. Подробности в `reports/semantic-search-ivfpq-stage-2026-12-25.md`.
+
+Не интегрировать FAISS Python в Android. Сначала дождаться артефакта и проверить Recall@5 и примеры. Для целевого 500k заново подобрать параметры и измерить индекс на телефоне. Текущая версия APK/логика приложения не менялась.
