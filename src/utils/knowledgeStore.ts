@@ -154,7 +154,11 @@ async function idbReplacePublicEntries(entries: KnowledgeEntry[]): Promise<void>
       const store = tx.objectStore(STORE_ENTRIES);
       store.clear();
       for (const e of [...privateOnly, ...entries]) {
-        store.put(e);
+        const searchTokens = Array.from(new Set([
+          ...extractStems(e.query),
+          ...e.triggers.flatMap((trigger) => Array.from(extractStems(trigger))),
+        ]));
+        store.put({ ...e, searchTokens });
       }
       tx.oncomplete = () => resolve();
       tx.onerror = () => reject(tx.error);
