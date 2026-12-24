@@ -1,0 +1,38 @@
+name: Audit Russian knowledge dataset
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  audit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Download SiberianDataset source
+        run: |
+          curl --fail --location --retry 3 --retry-delay 2 \
+            "https://huggingface.co/datasets/SiberiaSoft/SiberianDataset/resolve/main/dataset.jsonl" \
+            --output dataset.jsonl
+
+      - name: Run conservative audit
+        run: |
+          python tools/audit_knowledge_dataset.py dataset.jsonl --output-dir audit-output
+
+      - name: Upload audit results
+        uses: actions/upload-artifact@v4
+        with:
+          name: alexmob-siberiandataset-audit
+          path: audit-output/
+          if-no-files-found: error
+          retention-days: 14
