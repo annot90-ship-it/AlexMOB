@@ -5,6 +5,7 @@ on:
   push:
     paths:
       - 'tools/audit_knowledge_dataset.py'
+      - 'tools/audit_short_knowledge_replies.py'
       - '.github/workflows/audit-knowledge-dataset.yml'
 
 permissions:
@@ -33,10 +34,22 @@ jobs:
         run: |
           python tools/audit_knowledge_dataset.py dataset.jsonl --output-dir audit-output
 
-      - name: Upload audit results
+      - name: Run short-reply audit
+        run: |
+          python tools/audit_short_knowledge_replies.py dataset.jsonl --output-dir short-audit-output
+
+      - name: Upload long-answer audit results
         uses: actions/upload-artifact@v4
         with:
           name: alexmob-siberiandataset-audit
           path: audit-output/
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Upload short-reply audit results
+        uses: actions/upload-artifact@v4
+        with:
+          name: alexmob-siberiandataset-short-replies
+          path: short-audit-output/
           if-no-files-found: error
           retention-days: 14
