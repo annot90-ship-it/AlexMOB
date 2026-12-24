@@ -27,7 +27,8 @@ import type {
 } from './types';
 import {
   ensureKnowledgeInitialized,
-  matchKnowledgeReply,
+  findKnowledgeReply,
+  initializeKnowledgeStore,
   saveOwnerKnowledgePair,
 } from './utils/knowledgeStore';
 import { ALEX_WIFI_PROTOCOL_VERSION } from './utils/wifiProtocol';
@@ -72,8 +73,7 @@ export function App() {
   const [lastUserQuery, setLastUserQuery] = useState<string>('');
 
   useEffect(() => {
-    ensureKnowledgeInitialized()
-      .then((entries) => setKnowledgeEntries(entries))
+    initializeKnowledgeStore()
       .catch(() => {
         // Остаёмся на безопасном наборе ответов без падения
       });
@@ -527,7 +527,7 @@ export function App() {
 
   // Обработка команд голосом и текстом через AssistantEngine
   const handleCommand = useCallback(
-    (rawInput: string) => {
+    async (rawInput: string) => {
       const trimmed = rawInput.trim();
       if (!trimmed) return;
       setLastUserQuery(trimmed);
@@ -788,7 +788,7 @@ export function App() {
       }
 
       // Локальная обучаемая библиотека знаний (личная память имеет приоритет над общей)
-      const knowledgeMatch = matchKnowledgeReply(cleaned, knowledgeEntries);
+      const knowledgeMatch = await findKnowledgeReply(cleaned).catch(() => null);
       if (knowledgeMatch) {
         reply(knowledgeMatch.answer, 'local');
         return;
@@ -818,7 +818,6 @@ export function App() {
       state.timers,
       state.peers,
       state.messages,
-      knowledgeEntries,
       activeDevice,
       activeCall,
       appendHistory,
