@@ -1,0 +1,86 @@
+name: Benchmark Russian semantic search (RuBERT Tiny2)
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'tools/benchmark_rubert_tiny2.py'
+      - '.github/workflows/benchmark-semantic-search.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  semantic-benchmark:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+          cache: pip
+
+      - name: Install model export and benchmark dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install 'optimum[onnxruntime]' transformers sentencepiece ijson hnswlib numpy
+
+      - name: Download and prepare 500k dialogue shortlist
+        run: |
+          curl --fail --location --retry 4 --retry-delay 3 \
+            'https://huggingface.co/datasets/Den4ikAI/russian_dialogues_2/resolve/main/dataset.jsonl.gz' \
+            --output dataset.jsonl.gz
+          python tools/build_golden_dialogue_library.py dataset.jsonl.gz \
+            --output-dir alexmob-dialogue-output \
+            --target 500000 \
+            --additional-limit 500000
+
+      - name: Export Russian sentence encoder to ONNX
+        run: |
+          optimum-cli export onnx \
+            --model cointegrated/rubert-tiny2 \
+            --task feature-extraction \
+            --opset 17 \
+            semantic-model
+
+      - name: Quantize ONNX model to INT8
+        run: |
+          python - <<'PY'
+          from pathlib import Path
+          from onnxruntime.quantization import quantize_dynamic, QuantType
+          models = list(Path("semantic-model").glob("*.onnx"))
+          if not models:
+              raise SystemExit("ONNX export produced no model")
+          source = models[0]
+          quantize_dynamic(
+              model_input=str(source),
+              model_output="semantic-model/model_quantized.onnx",
+              weight_type=QuantType.QInt8,
+              per_channel=True,
+          )
+          print("Source model bytes:", source.stat().st_size)
+          print("INT8 model bytes:", Path("semantic-model/model_quantized.onnx").stat().st_size)
+          PY
+
+      - name: Benchmark embeddings and local nearest-neighbour retrieval
+        run: |
+          python tools/benchmark_rubert_tiny2.py \
+            alexmob-dialogue-output/alexmob-golden-500000.alexlib.json \
+            --model-dir semantic-model \
+            --limit 20000 \
+            --batch-size 64 \
+            --output-dir semantic-benchmark
+
+      - name: Upload semantic benchmark and model prototype
+        uses: actions/upload-artifact@v4
+        with:
+          name: alexmob-rubert-tiny2-semantic-benchmark
+          path: |
+            semantic-model/model_quantized.onnx
+            semantic-benchmark/
+          if-no-files-found: error
+          retention-days: 30
