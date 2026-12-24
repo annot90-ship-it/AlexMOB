@@ -82,6 +82,45 @@ def main() -> None:
     index_path = args.output_dir / "rubert_tiny2_sample_hnsw.bin"
     index.save_index(str(index_path))
 
+    semantic_probes = [
+        "Привет, как твои дела?",
+        "Доброе утро, рад тебя слышать.",
+        "Мне сегодня грустно и ничего не хочется.",
+        "Я очень устал после работы.",
+        "Помоги мне разобраться с этой проблемой.",
+        "Объясни, пожалуйста, простыми словами.",
+        "Я не понял, повтори ещё раз.",
+        "Спасибо тебе за помощь.",
+        "Извини, я случайно ошибся.",
+        "Что можно приготовить на ужин?",
+        "Как лучше спланировать свой день?",
+        "Напомни мне об этом позже.",
+        "Я хочу немного отдохнуть.",
+        "Расскажи что-нибудь интересное.",
+        "Мне скучно, давай поговорим.",
+        "Как поддержать человека, которому тяжело?",
+        "Я не согласен с твоим ответом.",
+        "Пожелай мне удачи.",
+        "Спокойной ночи, до завтра.",
+        "Что делать, если телефон быстро разряжается?",
+    ]
+    probe_vectors = embed_batch(session, tokenizer, semantic_probes, args.batch_size)
+    probe_labels, probe_distances = index.knn_query(probe_vectors, k=5)
+    probe_results = [
+        {
+            "probe": probe,
+            "matches": [
+                {"query": texts[int(label)], "answer_source_index": int(label),
+                 "similarity": round(1.0 - float(distance), 4)}
+                for label, distance in zip(labels, distances)
+            ],
+        }
+        for probe, labels, distances in zip(semantic_probes, probe_labels, probe_distances)
+    ]
+    (args.output_dir / "semantic_probe_results.json").write_text(
+        json.dumps(probe_results, ensure_ascii=False, indent=2), encoding="utf-8"
+    )
+
     latencies = []
     neighbours = []
     test_count = min(100, len(texts))
