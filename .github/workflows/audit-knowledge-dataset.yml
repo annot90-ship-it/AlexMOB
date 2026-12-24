@@ -2,6 +2,10 @@ name: Audit Russian knowledge dataset
 
 on:
   workflow_dispatch:
+  push:
+    paths:
+      - 'tools/audit_knowledge_dataset.py'
+      - '.github/workflows/audit-knowledge-dataset.yml'
 
 permissions:
   contents: read
