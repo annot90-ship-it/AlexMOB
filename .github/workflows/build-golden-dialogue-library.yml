@@ -1,0 +1,46 @@
+name: Prepare AlexMOB golden dialogue library
+
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - 'tools/build_golden_dialogue_library.py'
+      - '.github/workflows/build-golden-dialogue-library.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Download Den4ikAI dialogue corpus
+        run: |
+          curl --fail --location --retry 4 --retry-delay 3 \
+            'https://huggingface.co/datasets/Den4ikAI/russian_dialogues_2/resolve/main/dataset.jsonl.gz' \
+            --output dataset.jsonl.gz
+          sha256sum dataset.jsonl.gz
+
+      - name: Build ranked golden 500k and supplemental library
+        run: |
+          python tools/build_golden_dialogue_library.py dataset.jsonl.gz \
+            --output-dir alexmob-dialogue-output \
+            --target 500000 \
+            --additional-limit 500000
+
+      - name: Upload prepared libraries and quality report
+        uses: actions/upload-artifact@v4
+        with:
+          name: alexmob-golden-dialogue-libraries
+          path: alexmob-dialogue-output/
+          if-no-files-found: error
+          retention-days: 30
