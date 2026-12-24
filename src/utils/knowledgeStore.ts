@@ -223,6 +223,13 @@ export async function ensureKnowledgeInitialized(): Promise<KnowledgeEntry[]> {
 
 async function backfillSearchTokens(): Promise<void> {
   const db = await openDb();
+  const alreadyIndexed = await new Promise<boolean>((resolve, reject) => {
+    const tx = db.transaction(STORE_META, 'readonly');
+    const request = tx.objectStore(STORE_META).get('search_tokens_v1');
+    request.onsuccess = () => resolve(Boolean(request.result));
+    request.onerror = () => reject(request.error);
+  });
+  if (alreadyIndexed) return;
   await new Promise<void>((resolve, reject) => {
     const tx = db.transaction(STORE_ENTRIES, 'readwrite');
     const store = tx.objectStore(STORE_ENTRIES);
@@ -241,6 +248,12 @@ async function backfillSearchTokens(): Promise<void> {
       cursor.continue();
     };
     request.onerror = () => reject(request.error);
+    tx.onerror = () => reject(tx.error);
+  });
+  await new Promise<void>((resolve, reject) => {
+    const tx = db.transaction(STORE_META, 'readwrite');
+    tx.objectStore(STORE_META).put({ key: 'search_tokens_v1', ready: true });
+    tx.oncomplete = () => resolve();
     tx.onerror = () => reject(tx.error);
   });
 }
