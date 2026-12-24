@@ -119,6 +119,7 @@ def main() -> int:
     p.add_argument("source", type=Path)
     p.add_argument("--output-dir", type=Path, default=Path("alexmob-dialogue-output"))
     p.add_argument("--target", type=int, default=500_000)
+    p.add_argument("--additional-limit", type=int, default=500_000)
     args = p.parse_args()
     if not args.source.is_file():
         p.error(f"source not found: {args.source}")
@@ -155,7 +156,7 @@ def main() -> int:
 
     ranked.sort(key=lambda x: (-x[0], x[1], x[2]))
     selected_rows = ranked[:args.target]
-    remaining_rows = ranked[args.target:]
+    remaining_rows = ranked[args.target:args.target + args.additional_limit]
     selected = [make_entry(x[3], x[4], i) for i, x in enumerate(selected_rows)]
     remaining = [make_entry(x[3], x[4], i + args.target) for i, x in enumerate(remaining_rows)]
     write_bundle(out / "alexmob-golden-500000.alexlib.json", selected)
@@ -170,6 +171,7 @@ def main() -> int:
         "dialogues_target": args.target,
         "selected_count": len(selected),
         "additional_count": len(remaining),
+        "additional_pool_remaining_after_export": max(0, len(ranked) - args.target - len(remaining)),
         "stats": dict(stats),
         "selection_method": "heuristic ranking, adjacent turns, Russian ratio, length, PII/URL/control/repetition/meta filters, normalized exact-pair deduplication",
         "limitations": [
