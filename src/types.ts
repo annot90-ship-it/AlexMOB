@@ -192,6 +192,7 @@ export interface KnowledgeEntry {
   source: KnowledgeSource;
   updatedAt: number;
   checksum?: string;
+  searchTokens?: string[];
 }
 
 export type KnowledgeImportMode = 'merge' | 'delta';
