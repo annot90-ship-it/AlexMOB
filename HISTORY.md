@@ -173,3 +173,9 @@
 - Добавлен `.github/workflows/benchmark-semantic-search.yml`: export `cointegrated/rubert-tiny2` to ONNX, dynamic INT8 quantization, benchmark и артефакт.
 - Добавлен отчёт `reports/semantic-search-rubert-tiny2-stage-2026-12-24.md`.
 - Модель/векторы не добавлены в APK. Следующий шаг — проверить benchmark, качество nearest neighbours, затем спроектировать мобильный ANN и пакетное хранение. Не заявлять 5 ms без теста на Android. Версия приложения не менялась.
+
+
+### Исправление запуска benchmark workflow — 2026-12-24
+- Первый запуск `51666038657` остановился на setup-python: включён pip cache, но в репозитории нет requirements.txt/pyproject.toml для cache-dependency-path.
+- Удалён необязательный `cache: pip` из `.github/workflows/benchmark-semantic-search.yml`.
+- Повторный запуск `51666103261` создан; ожидается выполнение export ONNX, INT8 и benchmark.
