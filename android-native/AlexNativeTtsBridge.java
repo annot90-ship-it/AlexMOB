@@ -23,11 +23,12 @@ import java.io.InputStream;
 import java.io.OutputStream;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
 
 /**
  * Полностью офлайн-мост нейросетевого синтеза речи (sherpa-onnx + русские модели Piper VITS).
- * Все файлы голосов упакованы внутрь APK (assets/tts-models/), интернет не используется никогда.
+ * Предзагружает модель в фоне и мгновенно отменяет генерацию/воспроизведение при stop().
  */
 public class AlexNativeTtsBridge {
     private static final String TAG = "AlexNativeTTS";
@@ -36,6 +37,7 @@ public class AlexNativeTtsBridge {
     private final Context appContext;
     private final ExecutorService executor = Executors.newSingleThreadExecutor();
     private final AtomicLong requestSeq = new AtomicLong(0);
+    private final AtomicBoolean speaking = new AtomicBoolean(false);
 
     private OfflineTts currentTts = null;
     private String currentModelKey = "";
@@ -43,6 +45,16 @@ public class AlexNativeTtsBridge {
 
     public AlexNativeTtsBridge(Context context) {
         this.appContext = context.getApplicationContext();
+        // Мягкий прогрев модели в фоне, чтобы первое нажатие динамика не имело долгой задержки
+        if (isAvailable()) {
+            executor.execute(() -> {
+                try {
+                    ensureEngineLoaded("dmitri");
+                } catch (Throwable t) {
+                    Log.w(TAG, "Предзагрузка модели отложена", t);
+                }
+            });
+        }
     }
 
     @JavascriptInterface
@@ -62,6 +74,11 @@ public class AlexNativeTtsBridge {
     }
 
     @JavascriptInterface
+    public boolean isSpeaking() {
+        return speaking.get();
+    }
+
+    @JavascriptInterface
     public String getEngineName() {
         return "sherpa-onnx-offline";
     }
@@ -77,6 +94,7 @@ public class AlexNativeTtsBridge {
 
         final long seq = requestSeq.incrementAndGet();
         stopCurrentTrack();
+        speaking.set(true);
 
         double parsedVolume = 0.9;
         double parsedSpeed = 1.0;
@@ -92,6 +110,8 @@ public class AlexNativeTtsBridge {
         final float volume = (float) Math.max(0.08, Math.min(1.0, parsedVolume));
         final float speed = (float) Math.max(0.7, Math.min(1.3, parsedSpeed));
         final String modelKey = mapSpeakerToModelKey(speakerId);
+        // Ограничиваем длину одной озвучки, чтобы длинные подсказки не задерживали старт
+        final String safeText = trimForFastStart(text.trim(), 480);
 
         executor.execute(() -> {
             if (requestSeq.get() != seq) return;
@@ -99,16 +119,21 @@ public class AlexNativeTtsBridge {
                 OfflineTts tts = ensureEngineLoaded(modelKey);
                 if (tts == null || requestSeq.get() != seq) return;
 
-                GeneratedAudio audio = tts.generate(text.trim(), 0, speed);
+                GeneratedAudio audio = tts.generate(safeText, 0, speed);
                 if (audio == null || requestSeq.get() != seq) return;
 
                 float[] samples = audio.getSamples();
                 int sampleRate = audio.getSampleRate();
                 if (samples == null || samples.length == 0 || sampleRate <= 0) return;
+                if (requestSeq.get() != seq) return;
 
                 playPcm(samples, sampleRate, volume, seq);
             } catch (Throwable t) {
                 Log.e(TAG, "Ошибка офлайн-синтеза речи", t);
+            } finally {
+                if (requestSeq.get() == seq) {
+                    speaking.set(false);
+                }
             }
         });
 
@@ -118,11 +143,13 @@ public class AlexNativeTtsBridge {
     @JavascriptInterface
     public void stop() {
         requestSeq.incrementAndGet();
+        speaking.set(false);
         stopCurrentTrack();
     }
 
     public void release() {
         requestSeq.incrementAndGet();
+        speaking.set(false);
         stopCurrentTrack();
         executor.execute(() -> {
             if (currentTts != null) {
@@ -135,6 +162,13 @@ public class AlexNativeTtsBridge {
             }
         });
         executor.shutdown();
+    }
+
+    private String trimForFastStart(String s, int maxLen) {
+        if (s.length() <= maxLen) return s;
+        int cut = s.lastIndexOf('.', maxLen);
+        if (cut < maxLen / 2) cut = s.lastIndexOf(' ', maxLen);
+        return cut > 0 ? s.substring(0, cut + 1).trim() : s.substring(0, maxLen).trim();
     }
 
     private String mapSpeakerToModelKey(String speakerId) {
@@ -197,14 +231,14 @@ public class AlexNativeTtsBridge {
 
         OfflineTtsModelConfig modelConfig = new OfflineTtsModelConfig();
         modelConfig.setVits(vits);
-        modelConfig.setNumThreads(2);
+        modelConfig.setNumThreads(3);
         modelConfig.setDebug(false);
         modelConfig.setProvider("cpu");
 
         OfflineTtsConfig config = new OfflineTtsConfig();
         config.setModel(modelConfig);
         config.setMaxNumSentences(1);
-        config.setSilenceScale(0.2f);
+        config.setSilenceScale(0.18f);
 
         currentTts = new OfflineTts(null, config);
         currentModelKey = modelKey;
@@ -212,6 +246,8 @@ public class AlexNativeTtsBridge {
     }
 
     private void playPcm(float[] samples, int sampleRate, float volume, long seq) {
+        if (requestSeq.get() != seq) return;
+
         short[] pcm = new short[samples.length];
         for (int i = 0; i < samples.length; i++) {
             float v = samples[i] * volume;
@@ -254,11 +290,11 @@ public class AlexNativeTtsBridge {
         long waited = 0;
         while (waited < durationMs && requestSeq.get() == seq) {
             try {
-                Thread.sleep(60);
+                Thread.sleep(40);
             } catch (InterruptedException ignored) {
                 break;
             }
-            waited += 60;
+            waited += 40;
         }
 
         if (currentTrack == track) {

@@ -1,8 +1,30 @@
-import { useState } from 'react';
-import { Shield, Volume2 } from 'lucide-react';
+import { useEffect, useRef, useState } from 'react';
+import {
+  Check,
+  Mic,
+  Play,
+  Search,
+  Shield,
+  Square,
+  Trash2,
+  Volume2,
+  X,
+} from 'lucide-react';
 import { VOICE_PRESETS } from '../data/defaults';
-import type { AppSettings, DeviceProfile, VoicePresetId } from '../types';
-import { getRussianVoices, isNativeOfflineTtsReady, type NightSpeakMode } from '../utils/speech';
+import type {
+  AppSettings,
+  DeviceProfile,
+  VoiceNameSample,
+  VoicePresetId,
+} from '../types';
+import {
+  getRussianVoices,
+  isNativeAppsReady,
+  isNativeOfflineTtsReady,
+  listInstalledAndroidApps,
+  type InstalledAndroidApp,
+  type NightSpeakMode,
+} from '../utils/speech';
 import { RobotMascot } from './RobotMascot';
 import sampleThreeImg from '../assets/images/telegram_chat_three_screens_1798133341067.jpg';
 
@@ -31,6 +53,9 @@ const REFERENCE_SAMPLES = [
   },
 ];
 
+const MAX_VOICE_SAMPLES = 8;
+const MAX_SAMPLE_MS = 4000;
+
 export function SettingsView({
   devices,
   settings,
@@ -41,9 +66,38 @@ export function SettingsView({
 }: SettingsViewProps) {
   const [showSamples, setShowSamples] = useState(false);
 
+  // Состояние окна выбора установленного VPN-приложения
+  const [showVpnPicker, setShowVpnPicker] = useState(false);
+  const [vpnSearch, setVpnSearch] = useState('');
+  const [installedApps, setInstalledApps] = useState<InstalledAndroidApp[]>([]);
+  const [manualVpnDraft, setManualVpnDraft] = useState('');
+
+  // Запись голосовых образцов имени помощника
+  const [isRecordingSample, setIsRecordingSample] = useState(false);
+  const [sampleError, setSampleError] = useState<string | null>(null);
+  const [playingSampleId, setPlayingSampleId] = useState<string | null>(null);
+  const mediaRecorderRef = useRef<MediaRecorder | null>(null);
+  const sampleTimerRef = useRef<number | null>(null);
+  const sampleStreamRef = useRef<MediaStream | null>(null);
+  const audioPlayerRef = useRef<HTMLAudioElement | null>(null);
+  const sampleStartedAtRef = useRef<number>(0);
+
   const device =
     devices.find((d) => d.id === settings.activeDeviceId) ?? devices[0];
   const voices = getRussianVoices();
+  const voiceSamples = device.voiceSamples ?? [];
+  const nativeAppsAvailable = isNativeAppsReady();
+
+  useEffect(() => {
+    return () => {
+      if (sampleTimerRef.current) window.clearTimeout(sampleTimerRef.current);
+      if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
+        mediaRecorderRef.current.stop();
+      }
+      sampleStreamRef.current?.getTracks().forEach((t) => t.stop());
+      audioPlayerRef.current?.pause();
+    };
+  }, []);
 
   const handleSelectPreset = (presetId: VoicePresetId) => {
     const preset = VOICE_PRESETS.find((p) => p.id === presetId);
@@ -58,6 +112,163 @@ export function SettingsView({
     });
   };
 
+  const openVpnPicker = () => {
+    setVpnSearch('');
+    setManualVpnDraft(settings.selectedVpnApp);
+    if (isNativeAppsReady()) {
+      setInstalledApps(listInstalledAndroidApps());
+    } else {
+      setInstalledApps([]);
+    }
+    setShowVpnPicker(true);
+  };
+
+  const filteredApps = installedApps.filter((app) => {
+    const q = vpnSearch.trim().toLowerCase();
+    if (!q) return true;
+    return (
+      app.label.toLowerCase().includes(q) ||
+      app.packageName.toLowerCase().includes(q)
+    );
+  });
+
+  const selectedAppLabel = (() => {
+    if (!settings.selectedVpnApp) return '';
+    const match = installedApps.find((a) => a.packageName === settings.selectedVpnApp);
+    return match ? match.label : settings.selectedVpnApp;
+  })();
+
+  const stopSampleRecording = () => {
+    if (sampleTimerRef.current) {
+      window.clearTimeout(sampleTimerRef.current);
+      sampleTimerRef.current = null;
+    }
+    const recorder = mediaRecorderRef.current;
+    if (recorder && recorder.state !== 'inactive') {
+      try {
+        recorder.stop();
+      } catch {
+        // уже остановлен
+      }
+    }
+    setIsRecordingSample(false);
+  };
+
+  const handleToggleRecordSample = async () => {
+    setSampleError(null);
+    if (isRecordingSample) {
+      stopSampleRecording();
+      return;
+    }
+    if (voiceSamples.length >= MAX_VOICE_SAMPLES) {
+      setSampleError(`Можно сохранить не более ${MAX_VOICE_SAMPLES} вариантов. Удалите лишний.`);
+      return;
+    }
+    if (
+      typeof navigator === 'undefined' ||
+      !navigator.mediaDevices?.getUserMedia ||
+      typeof MediaRecorder === 'undefined'
+    ) {
+      setSampleError('Запись образца недоступна в этом режиме. Попробуйте в установленном APK.');
+      return;
+    }
+
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      sampleStreamRef.current = stream;
+      const chunks: BlobPart[] = [];
+      const mimeType = MediaRecorder.isTypeSupported('audio/webm;codecs=opus')
+        ? 'audio/webm;codecs=opus'
+        : MediaRecorder.isTypeSupported('audio/webm')
+          ? 'audio/webm'
+          : '';
+      const recorder = mimeType
+        ? new MediaRecorder(stream, { mimeType })
+        : new MediaRecorder(stream);
+
+      mediaRecorderRef.current = recorder;
+      sampleStartedAtRef.current = Date.now();
+
+      recorder.ondataavailable = (e) => {
+        if (e.data && e.data.size > 0) chunks.push(e.data);
+      };
+
+      recorder.onstop = () => {
+        stream.getTracks().forEach((t) => t.stop());
+        sampleStreamRef.current = null;
+        setIsRecordingSample(false);
+        const durationSec = Math.max(
+          0.3,
+          Math.min(4, (Date.now() - sampleStartedAtRef.current) / 1000)
+        );
+        const blob = new Blob(chunks, {
+          type: recorder.mimeType || 'audio/webm',
+        });
+        if (blob.size === 0) return;
+
+        const reader = new FileReader();
+        reader.onloadend = () => {
+          const dataUrl = typeof reader.result === 'string' ? reader.result : '';
+          if (!dataUrl || dataUrl.length > 260_000) {
+            setSampleError('Запись получилась слишком длинной — произнесите только имя (1–2 сек).');
+            return;
+          }
+          const nextSample: VoiceNameSample = {
+            id: `vs-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+            label: `Вариант ${voiceSamples.length + 1}`,
+            dataUrl,
+            durationSec: Number(durationSec.toFixed(1)),
+            createdAt: Date.now(),
+          };
+          onUpdateDevice(device.id, {
+            voiceSamples: [...voiceSamples, nextSample],
+          });
+        };
+        reader.readAsDataURL(blob);
+      };
+
+      recorder.start();
+      setIsRecordingSample(true);
+      sampleTimerRef.current = window.setTimeout(() => {
+        stopSampleRecording();
+      }, MAX_SAMPLE_MS);
+    } catch {
+      setIsRecordingSample(false);
+      setSampleError('Нет доступа к микрофону. Разрешите доступ в настройках телефона.');
+    }
+  };
+
+  const handlePlaySample = (sample: VoiceNameSample) => {
+    if (playingSampleId === sample.id) {
+      audioPlayerRef.current?.pause();
+      setPlayingSampleId(null);
+      return;
+    }
+    audioPlayerRef.current?.pause();
+    const audio = new Audio(sample.dataUrl);
+    audioPlayerRef.current = audio;
+    setPlayingSampleId(sample.id);
+    audio.onended = () => setPlayingSampleId(null);
+    audio.onerror = () => {
+      setPlayingSampleId(null);
+      setSampleError('Не удалось воспроизвести эту запись.');
+    };
+    audio.play().catch(() => {
+      setPlayingSampleId(null);
+    });
+  };
+
+  const handleDeleteSample = (sampleId: string) => {
+    if (playingSampleId === sampleId) {
+      audioPlayerRef.current?.pause();
+      setPlayingSampleId(null);
+    }
+    const next = voiceSamples
+      .filter((s) => s.id !== sampleId)
+      .map((s, idx) => ({ ...s, label: `Вариант ${idx + 1}` }));
+    onUpdateDevice(device.id, { voiceSamples: next });
+  };
+
   return (
     <div className="mx-auto max-w-4xl space-y-5">
       <div className="hero-wave-bg flex items-center gap-4 rounded-[2rem] border border-[#DCEBFF] px-6 py-5">
@@ -67,12 +278,12 @@ export function SettingsView({
             Настройки
           </h1>
           <p className="mt-1 text-sm text-[#4A6B94]">
-            Имя вызова, голос, режим включения и выбор установленного VPN.
+            Имя вызова, образцы вашего голоса, тембр, режим включения и выбор VPN.
           </p>
         </div>
       </div>
 
-      {/* Имя помощника и пустые поля владельца */}
+      {/* Имя помощника, образцы произношения и поля владельца */}
       <section className="rounded-[2rem] border border-[#DCEBFF] bg-white p-6 shadow-[0_8px_28px_rgba(14,96,204,0.05)]">
         <h2 className="text-base font-bold text-[#0B2242]">
           Имя помощника
@@ -110,6 +321,100 @@ export function SettingsView({
                 Проверить отклик
               </button>
             </div>
+          </div>
+
+          {/* Запись нескольких вариантов произношения имени голосом владельца */}
+          <div className="rounded-2xl border border-[#DCEBFF] bg-[#F5F9FF] p-4 sm:col-span-2">
+            <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
+              <div>
+                <p className="text-sm font-bold text-[#0B2242]">
+                  Варианты произношения имени (ваш голос)
+                </p>
+                <p className="mt-0.5 text-xs leading-relaxed text-[#4A6B94]">
+                  Запишите «{device.assistantName.trim() || 'имя помощника'}» 3–5 раз с разной интонацией. Образцы сохраняются локально на телефоне для будущей офлайн-модели распознавания вашего голоса.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={handleToggleRecordSample}
+                className={`inline-flex min-h-[42px] shrink-0 items-center justify-center gap-2 whitespace-nowrap rounded-2xl px-4 text-xs font-semibold transition-colors ${
+                  isRecordingSample
+                    ? 'animate-pulse bg-[#DC2626] text-white'
+                    : 'bg-[#0E7BFF] text-white hover:bg-[#0066E6]'
+                }`}
+              >
+                {isRecordingSample ? (
+                  <>
+                    <Square className="h-3.5 w-3.5 fill-current" />
+                    Остановить запись
+                  </>
+                ) : (
+                  <>
+                    <Mic className="h-4 w-4" />
+                    Записать вариант
+                  </>
+                )}
+              </button>
+            </div>
+
+            {sampleError && (
+              <p className="mt-2.5 rounded-xl bg-[#FEF3C7] px-3 py-2 text-xs font-medium text-[#92400E]">
+                {sampleError}
+              </p>
+            )}
+
+            {voiceSamples.length > 0 ? (
+              <div className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-2">
+                {voiceSamples.map((sample) => {
+                  const isPlaying = playingSampleId === sample.id;
+                  return (
+                    <div
+                      key={sample.id}
+                      className="flex items-center justify-between gap-2 rounded-xl border border-[#DCEBFF] bg-white px-3 py-2"
+                    >
+                      <div className="min-w-0">
+                        <p className="truncate text-xs font-bold text-[#0B2242]">
+                          {sample.label}
+                        </p>
+                        <p className="text-[11px] text-[#6B85A6]">
+                          {sample.durationSec.toFixed(1)} сек
+                        </p>
+                      </div>
+                      <div className="flex shrink-0 items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => handlePlaySample(sample)}
+                          aria-label={isPlaying ? 'Остановить' : 'Прослушать'}
+                          className={`flex h-9 w-9 items-center justify-center rounded-xl transition-colors ${
+                            isPlaying
+                              ? 'bg-[#0E7BFF] text-white'
+                              : 'bg-[#EAF3FF] text-[#0E7BFF] hover:bg-[#D5E9FF]'
+                          }`}
+                        >
+                          {isPlaying ? (
+                            <Square className="h-3.5 w-3.5 fill-current" />
+                          ) : (
+                            <Play className="h-3.5 w-3.5 fill-current" />
+                          )}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteSample(sample.id)}
+                          aria-label="Удалить образец"
+                          className="flex h-9 w-9 items-center justify-center rounded-xl bg-[#FEF2F2] text-[#DC2626] hover:bg-[#FEE2E2]"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            ) : (
+              <p className="mt-3 text-xs text-[#6B85A6]">
+                Пока нет записей. Нажмите «Записать вариант» и произнесите имя спокойно (1–2 секунды).
+              </p>
+            )}
           </div>
 
           <div>
@@ -409,7 +714,7 @@ export function SettingsView({
         </div>
       </section>
 
-      {/* Упрощённый выбор одного установленного VPN-приложения */}
+      {/* Выбор реально установленного VPN-приложения */}
       <section className="rounded-[2rem] border border-[#DCEBFF] bg-white p-6 shadow-[0_8px_28px_rgba(14,96,204,0.05)]">
         <div className="flex items-center gap-2">
           <Shield className="h-5 w-5 text-[#0E7BFF]" />
@@ -418,21 +723,34 @@ export function SettingsView({
           </h2>
         </div>
         <p className="mt-1 text-xs leading-relaxed text-[#4A6B94]">
-          В Android-версии здесь выбирается уже установленная на телефоне VPN-программа — помощник запускает только её. В браузере список установленных программ телефона недоступен.
+          {nativeAppsAvailable
+            ? 'Нажмите «Выбрать VPN», чтобы открыть список реально установленных программ на этом телефоне.'
+            : 'В браузере список программ телефона недоступен — реальный список откроется в установленном Android APK.'}
         </p>
-        <div className="mt-3">
-          <label className="text-xs font-semibold text-[#4A6B94]">
-            Выбранное VPN-приложение
-          </label>
-          <input
-            type="text"
-            value={settings.selectedVpnApp}
-            onChange={(e) =>
-              onUpdateSettings({ selectedVpnApp: e.target.value })
-            }
-            placeholder="Не выбрано"
-            className="mt-1.5 min-h-[46px] w-full rounded-2xl border border-[#C9E0FF] bg-[#F8FBFF] px-4 text-sm text-[#0B2242] focus:border-[#0E7BFF] focus:bg-white focus:outline-none"
-          />
+        <div className="mt-3 flex flex-col gap-2 sm:flex-row sm:items-center">
+          <div className="flex min-h-[46px] flex-1 items-center rounded-2xl border border-[#C9E0FF] bg-[#F8FBFF] px-4 text-sm text-[#0B2242]">
+            {selectedAppLabel || (
+              <span className="text-[#6B85A6]">Не выбрано</span>
+            )}
+          </div>
+          <div className="flex gap-2">
+            <button
+              type="button"
+              onClick={openVpnPicker}
+              className="inline-flex min-h-[46px] shrink-0 items-center justify-center rounded-2xl bg-[#0E7BFF] px-5 text-sm font-semibold text-white hover:bg-[#0066E6]"
+            >
+              Выбрать VPN
+            </button>
+            {settings.selectedVpnApp && (
+              <button
+                type="button"
+                onClick={() => onUpdateSettings({ selectedVpnApp: '' })}
+                className="inline-flex min-h-[46px] shrink-0 items-center justify-center rounded-2xl border border-[#C9E0FF] bg-[#F5F9FF] px-4 text-sm font-semibold text-[#4A6B94] hover:bg-[#EAF3FF]"
+              >
+                Сбросить
+              </button>
+            )}
+          </div>
         </div>
       </section>
 
@@ -481,6 +799,133 @@ export function SettingsView({
           </div>
         )}
       </section>
+
+      {/* Модальное окно выбора установленного VPN-приложения */}
+      {showVpnPicker && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-[#0B2242]/45 p-4 backdrop-blur-xs"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Выбор VPN-приложения"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setShowVpnPicker(false);
+          }}
+        >
+          <div className="flex max-h-[84vh] w-full max-w-lg flex-col overflow-hidden rounded-[2rem] border border-[#DCEBFF] bg-white shadow-2xl">
+            <header className="hero-wave-bg flex items-center justify-between border-b border-[#DCEBFF] px-5 py-4">
+              <h3 className="text-lg font-bold text-[#0B2242]">
+                Выберите VPN-приложение
+              </h3>
+              <button
+                type="button"
+                onClick={() => setShowVpnPicker(false)}
+                aria-label="Закрыть"
+                className="flex h-10 w-10 items-center justify-center rounded-full bg-white text-[#0E7BFF] hover:bg-[#EAF3FF]"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </header>
+
+            <div className="flex-1 space-y-3 overflow-y-auto p-5">
+              {nativeAppsAvailable ? (
+                <>
+                  <div className="relative">
+                    <Search className="pointer-events-none absolute top-1/2 left-4 h-4 w-4 -translate-y-1/2 text-[#6B85A6]" />
+                    <input
+                      type="text"
+                      value={vpnSearch}
+                      onChange={(e) => setVpnSearch(e.target.value)}
+                      placeholder="Найти приложение…"
+                      className="min-h-[44px] w-full rounded-2xl border border-[#C9E0FF] bg-[#F5F9FF] pr-4 pl-11 text-sm text-[#0B2242] focus:border-[#0E7BFF] focus:bg-white focus:outline-none"
+                    />
+                  </div>
+
+                  {filteredApps.length > 0 ? (
+                    <div className="space-y-2">
+                      {filteredApps.map((app) => {
+                        const isSelected = settings.selectedVpnApp === app.packageName;
+                        return (
+                          <button
+                            key={app.packageName}
+                            type="button"
+                            onClick={() => {
+                              onUpdateSettings({ selectedVpnApp: app.packageName });
+                              setShowVpnPicker(false);
+                            }}
+                            className={`flex w-full items-center justify-between gap-3 rounded-2xl border px-4 py-3 text-left transition-colors ${
+                              isSelected
+                                ? 'border-[#0E7BFF] bg-[#EAF3FF]'
+                                : 'border-[#DCEBFF] bg-[#F8FBFF] hover:bg-[#EEF5FF]'
+                            }`}
+                          >
+                            <div className="min-w-0">
+                              <p className="flex items-center gap-2 truncate text-sm font-bold text-[#0B2242]">
+                                <span className="truncate">{app.label}</span>
+                                {app.isVpnHint && (
+                                  <span className="shrink-0 rounded-md bg-[#E0F2FE] px-1.5 py-0.5 text-[10px] font-bold text-[#0369A1]">
+                                    VPN
+                                  </span>
+                                )}
+                              </p>
+                              <p className="truncate text-xs text-[#6B85A6]">
+                                {app.packageName}
+                              </p>
+                            </div>
+                            {isSelected && (
+                              <Check className="h-5 w-5 shrink-0 text-[#0E7BFF]" />
+                            )}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  ) : (
+                    <p className="py-6 text-center text-sm text-[#4A6B94]">
+                      Ничего не найдено. Проверьте, что в Android разрешён просмотр установленных приложений.
+                    </p>
+                  )}
+                </>
+              ) : (
+                <div className="space-y-3">
+                  <p className="rounded-2xl bg-[#EEF5FF] p-4 text-xs leading-relaxed text-[#0B2242]">
+                    Сейчас приложение открыто в браузере, поэтому он не видит список программ на телефоне. В установленном APK (версия 0.9.0+) здесь автоматически появятся все ваши приложения с VPN-программами вверху списка.
+                  </p>
+                  <div>
+                    <label className="text-xs font-semibold text-[#4A6B94]">
+                      Временно можно указать название вручную:
+                    </label>
+                    <input
+                      type="text"
+                      value={manualVpnDraft}
+                      onChange={(e) => setManualVpnDraft(e.target.value)}
+                      placeholder="Например, название вашего VPN"
+                      className="mt-1.5 min-h-[44px] w-full rounded-2xl border border-[#C9E0FF] bg-[#F8FBFF] px-4 text-sm text-[#0B2242] focus:border-[#0E7BFF] focus:bg-white focus:outline-none"
+                    />
+                  </div>
+                  <div className="flex justify-end gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setShowVpnPicker(false)}
+                      className="min-h-[42px] rounded-2xl border border-[#C9E0FF] px-4 text-xs font-semibold text-[#4A6B94]"
+                    >
+                      Отмена
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onUpdateSettings({ selectedVpnApp: manualVpnDraft.trim() });
+                        setShowVpnPicker(false);
+                      }}
+                      className="min-h-[42px] rounded-2xl bg-[#0E7BFF] px-5 text-xs font-semibold text-white hover:bg-[#0066E6]"
+                    >
+                      Сохранить
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

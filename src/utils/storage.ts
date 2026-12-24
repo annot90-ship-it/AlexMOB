@@ -47,8 +47,19 @@ export function saveAppState(state: PersistedState): void {
       }
       return m;
     });
+    const safeDevices = state.devices.map((d) =>
+      d.voiceSamples
+        ? {
+            ...d,
+            voiceSamples: d.voiceSamples.filter(
+              (s) => s.dataUrl && !s.dataUrl.startsWith('blob:')
+            ),
+          }
+        : d
+    );
     const toStore: PersistedState = {
       ...state,
+      devices: safeDevices,
       messages: safeMessages,
     };
     window.localStorage.setItem(STORAGE_KEY, JSON.stringify(toStore));

@@ -120,6 +120,89 @@ export function findTargetDevice(
   return null;
 }
 
+export function matchSmallTalkReply(
+  text: string,
+  assistantName: string,
+  ownerGreeting: string
+): string | null {
+  const clean = text
+    .toLowerCase()
+    .replace(/[!?.…,;:«»"()]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!clean) return null;
+
+  const name = assistantName.trim() || 'Алекс';
+  const greet = ownerGreeting.trim();
+  const withGreet = (base: string) => (greet ? `${base}, ${greet}` : base);
+
+  if (
+    /^(привет|приветик|здравствуй|здравствуйте|здрасте|добрый день|доброе утро|добрый вечер|хай|салют|алло|эй)(\s.*)?$/.test(
+      clean
+    ) &&
+    clean.split(' ').length <= 4
+  ) {
+    if (clean.includes('доброе утро')) {
+      return `${withGreet('Доброе утро')}! Чем помочь?`;
+    }
+    if (clean.includes('добрый вечер')) {
+      return `${withGreet('Добрый вечер')}! Чем могу помочь?`;
+    }
+    if (clean.includes('добрый день')) {
+      return `${withGreet('Добрый день')}! Слушаю вас.`;
+    }
+    return `${withGreet('Привет')}! Я на связи. Чем помочь?`;
+  }
+
+  if (
+    clean.includes('как дела') ||
+    clean.includes('как ты') ||
+    clean.includes('как сам') ||
+    clean.includes('как настроение')
+  ) {
+    return `${withGreet('Всё хорошо, работаю спокойно')}! Чем могу быть полезен?`;
+  }
+
+  if (
+    clean.includes('спасибо') ||
+    clean.includes('благодарю') ||
+    clean.includes('отлично, спасибо')
+  ) {
+    return `${withGreet('Пожалуйста')}! Если что понадобится — зовите.`;
+  }
+
+  if (
+    clean.includes('кто ты') ||
+    clean.includes('как тебя зовут') ||
+    clean.includes('ты кто')
+  ) {
+    return `Я ваш помощник ${name}. Помогаю с таймерами, простыми расчётами, подсказками и сообщениями по домашнему Wi-Fi.`;
+  }
+
+  if (
+    clean.includes('что ты умеешь') ||
+    clean.includes('что умеешь') ||
+    clean.includes('чем поможешь') ||
+    clean.includes('помощь')
+  ) {
+    return 'Могу поставить таймер, посчитать пример, подсказать по настройкам телефона, прочитать входящие сообщения в чате и связать вас по Wi-Fi.';
+  }
+
+  if (clean.includes('спокойной ночи') || clean.includes('доброй ночи')) {
+    return `${withGreet('Спокойной ночи')}! Если нужно, включите ночной режим в настройках — буду говорить тише.`;
+  }
+
+  if (/^(пока|до свидания|всего доброго|до встречи|удачи)(\s.*)?$/.test(clean)) {
+    return `${withGreet('До встречи')}! Буду рядом, если понадоблюсь.`;
+  }
+
+  if (/^(ок|окей|хорошо|ладно|понятно|понял|ясно|супер|класс|молодец)$/.test(clean)) {
+    return 'Договорились! Если что-то ещё нужно — скажите.';
+  }
+
+  return null;
+}
+
 export function createAssistantRuntime(guides: OfflineGuide[]): {
   registry: ToolRegistry;
   engine: AssistantEngine;

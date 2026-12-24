@@ -5,22 +5,42 @@ import com.getcapacitor.BridgeActivity;
 
 public class MainActivity extends BridgeActivity {
     private AlexNativeTtsBridge ttsBridge;
+    private AlexNativeSpeechBridge speechBridge;
+    private AlexNativeAppsBridge appsBridge;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         if (this.bridge != null && this.bridge.getWebView() != null) {
             ttsBridge = new AlexNativeTtsBridge(this);
+            speechBridge = new AlexNativeSpeechBridge(this, this.bridge.getWebView());
+            appsBridge = new AlexNativeAppsBridge(this);
+
             this.bridge.getWebView().addJavascriptInterface(ttsBridge, "AlexNativeTTS");
+            this.bridge.getWebView().addJavascriptInterface(speechBridge, "AlexNativeSpeech");
+            this.bridge.getWebView().addJavascriptInterface(appsBridge, "AlexNativeApps");
+        }
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        if (speechBridge != null) {
+            speechBridge.onPermissionResult(requestCode, grantResults);
         }
     }
 
     @Override
     public void onDestroy() {
+        if (speechBridge != null) {
+            speechBridge.release();
+            speechBridge = null;
+        }
         if (ttsBridge != null) {
             ttsBridge.release();
             ttsBridge = null;
         }
+        appsBridge = null;
         super.onDestroy();
     }
 }

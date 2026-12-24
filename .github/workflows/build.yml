@@ -177,7 +177,7 @@ jobs:
           ls -lh android/app/libs/
           ls -lh android/app/src/main/assets/tts-models/
 
-      - name: Подключение офлайн-моста TTS и автоматического versionCode
+      - name: Подключение офлайн-мостов (TTS, речь, список приложений) и автоматического versionCode
         env:
           RUN_NUMBER: ${{ github.run_number }}
         run: |
@@ -185,6 +185,8 @@ jobs:
           JAVA_DIR="android/app/src/main/java/com/alexmob/assistant"
           mkdir -p "$JAVA_DIR"
           cp android-native/AlexNativeTtsBridge.java "$JAVA_DIR/AlexNativeTtsBridge.java"
+          cp android-native/AlexNativeSpeechBridge.java "$JAVA_DIR/AlexNativeSpeechBridge.java"
+          cp android-native/AlexNativeAppsBridge.java "$JAVA_DIR/AlexNativeAppsBridge.java"
           cp android-native/MainActivity.java "$JAVA_DIR/MainActivity.java"
 
           python3 - << 'PY'
@@ -194,7 +196,7 @@ jobs:
 
           run_num = int(os.environ.get("RUN_NUMBER", "1"))
           version_code = 100 + run_num
-          version_name = f"0.8.{run_num}"
+          version_name = f"0.9.{run_num}"
 
           p = Path("android/app/build.gradle")
           text = p.read_text(encoding="utf-8")
@@ -244,11 +246,16 @@ jobs:
           </resources>
           EOF
 
-      - name: Добавление разрешений микрофона, камеры и Wi-Fi
+      - name: Добавление разрешений микрофона, камеры, Wi-Fi и списка установленных приложений (VPN)
         run: |
           MANIFEST="android/app/src/main/AndroidManifest.xml"
           if ! grep -q "android.permission.RECORD_AUDIO" "$MANIFEST"; then
-            sed -i 's|<uses-permission android:name="android.permission.INTERNET" />|<uses-permission android:name="android.permission.INTERNET" />\n    <uses-permission android:name="android.permission.RECORD_AUDIO" />\n    <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />\n    <uses-permission android:name="android.permission.CAMERA" />\n    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />\n    <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />\n    <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE" />|' "$MANIFEST"
+            sed -i 's|<uses-permission android:name="android.permission.INTERNET" />|<uses-permission android:name="android.permission.INTERNET" />\n    <uses-permission android:name="android.permission.RECORD_AUDIO" />\n    <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />\n    <uses-permission android:name="android.permission.CAMERA" />\n    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />\n    <uses-permission android:name="android.permission.ACCESS_WIFI_STATE" />\n    <uses-permission android:name="android.permission.CHANGE_WIFI_MULTICAST_STATE" />\n    <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES" />|' "$MANIFEST"
+          elif ! grep -q "android.permission.QUERY_ALL_PACKAGES" "$MANIFEST"; then
+            sed -i 's|<uses-permission android:name="android.permission.INTERNET" />|<uses-permission android:name="android.permission.INTERNET" />\n    <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES" />|' "$MANIFEST"
+          fi
+          if ! grep -q "<queries>" "$MANIFEST"; then
+            sed -i 's|</manifest>|    <queries>\n        <intent>\n            <action android:name="android.intent.action.MAIN" />\n            <category android:name="android.intent.category.LAUNCHER" />\n        </intent>\n    </queries>\n</manifest>|' "$MANIFEST"
           fi
 
       - name: Сборка APK (с постоянной подписью, если заданы секреты)

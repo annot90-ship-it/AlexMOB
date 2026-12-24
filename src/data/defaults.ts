@@ -237,6 +237,7 @@ export function createInitialState(): PersistedState {
       politenessDefault: 'polite',
       trustedDomains: TRUSTED_DOMAINS,
       selectedVpnApp: '',
+      autoReadIncoming: false,
     },
   };
 }

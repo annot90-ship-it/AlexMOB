@@ -29,12 +29,18 @@ import {
   findOfflineGuide,
   findTargetDevice,
   formatPoliteMessage,
+  matchSmallTalkReply,
   parseTimerCommand,
 } from './utils/commandTools';
 import {
+  cancelNativeSpeech,
   createRussianRecognizer,
+  isNativeSpeechReady,
   speakRussian,
+  startNativeSpeech,
+  stopNativeSpeech,
   stopSpeaking,
+  subscribeNativeSpeech,
   type NightSpeakMode,
   type SpeechRecognitionLike,
 } from './utils/speech';
@@ -51,12 +57,24 @@ export function App() {
   const [activeTab, setActiveTab] = useState<TabId>('home');
   const [isRecognizing, setIsRecognizing] = useState(false);
   const [isDictatingInput, setIsDictatingInput] = useState(false);
+  const [speechNotice, setSpeechNotice] = useState<string | null>(null);
   const [showInfo, setShowInfo] = useState(false);
   const [activeCall, setActiveCall] = useState<ActiveCall | null>(null);
   const [scanStatusText, setScanStatusText] = useState<string | null>(null);
 
   const recognizerRef = useRef<SpeechRecognitionLike | null>(null);
   const dictRecognizerRef = useRef<SpeechRecognitionLike | null>(null);
+  const speechModeRef = useRef<'command' | 'dictation' | null>(null);
+  const speechTimeoutRef = useRef<number | null>(null);
+  const noticeTimeoutRef = useRef<number | null>(null);
+  const dictCallbacksRef = useRef<{
+    onResult: (text: string) => void;
+    onPartial?: (text: string) => void;
+  } | null>(null);
+  const handleCommandRef = useRef<(rawInput: string) => void>(() => {});
+  const seenIncomingIdsRef = useRef<Set<string>>(
+    new Set(state.messages.map((m) => m.id))
+  );
 
   const { engine } = useMemo(() => createAssistantRuntime(OFFLINE_GUIDES), []);
 
@@ -81,13 +99,114 @@ export function App() {
   );
 
   const speakForDevice = useCallback(
-    (device: DeviceProfile, text: string, forceFirst = false) => {
-      if (!state.settings.speakerEnabled) return;
+    (
+      device: DeviceProfile,
+      text: string,
+      forceFirst = false,
+      onEnd?: () => void
+    ) => {
+      if (!state.settings.speakerEnabled) {
+        onEnd?.();
+        return;
+      }
       const mode = resolveNightMode(forceFirst);
-      speakRussian(text, device.voice, mode);
+      speakRussian(text, device.voice, mode, onEnd);
     },
     [state.settings.speakerEnabled, resolveNightMode]
   );
+
+  const showSpeechNotice = useCallback((text: string) => {
+    setSpeechNotice(text);
+    if (noticeTimeoutRef.current) window.clearTimeout(noticeTimeoutRef.current);
+    noticeTimeoutRef.current = window.setTimeout(() => {
+      setSpeechNotice(null);
+      noticeTimeoutRef.current = null;
+    }, 5500);
+  }, []);
+
+  const clearSpeechTimeout = useCallback(() => {
+    if (speechTimeoutRef.current) {
+      window.clearTimeout(speechTimeoutRef.current);
+      speechTimeoutRef.current = null;
+    }
+  }, []);
+
+  const resetAllSpeech = useCallback(() => {
+    clearSpeechTimeout();
+    speechModeRef.current = null;
+    dictCallbacksRef.current = null;
+    if (recognizerRef.current) {
+      try {
+        recognizerRef.current.stop();
+      } catch {
+        // уже остановлен
+      }
+      recognizerRef.current = null;
+    }
+    if (dictRecognizerRef.current) {
+      try {
+        dictRecognizerRef.current.stop();
+      } catch {
+        // уже остановлен
+      }
+      dictRecognizerRef.current = null;
+    }
+    cancelNativeSpeech();
+    setIsRecognizing(false);
+    setIsDictatingInput(false);
+  }, [clearSpeechTimeout]);
+
+  // Гарантированный сброс активного микрофона/диктовки при переключении вкладок (Главная ↔ Чат ↔ Настройки)
+  useEffect(() => {
+    resetAllSpeech();
+  }, [activeTab, resetAllSpeech]);
+
+  useEffect(() => {
+    return () => {
+      clearSpeechTimeout();
+      if (noticeTimeoutRef.current) window.clearTimeout(noticeTimeoutRef.current);
+      stopSpeaking();
+      cancelNativeSpeech();
+    };
+  }, [clearSpeechTimeout]);
+
+  // Подписка на события нативного Android SpeechRecognizer
+  useEffect(() => {
+    return subscribeNativeSpeech((event, value) => {
+      const mode = speechModeRef.current;
+      if (event === 'ready') {
+        setSpeechNotice(null);
+        return;
+      }
+      if (event === 'partial') {
+        if (mode === 'dictation' && value) {
+          dictCallbacksRef.current?.onPartial?.(value);
+        }
+        return;
+      }
+      if (event === 'result') {
+        clearSpeechTimeout();
+        if (mode === 'dictation' && value) {
+          dictCallbacksRef.current?.onResult(value);
+        } else if (mode === 'command' && value) {
+          handleCommandRef.current(value);
+        }
+        return;
+      }
+      if (event === 'error') {
+        clearSpeechTimeout();
+        if (value) showSpeechNotice(value);
+        return;
+      }
+      if (event === 'end') {
+        clearSpeechTimeout();
+        speechModeRef.current = null;
+        dictCallbacksRef.current = null;
+        setIsRecognizing(false);
+        setIsDictatingInput(false);
+      }
+    });
+  }, [clearSpeechTimeout, showSpeechNotice]);
 
   const appendHistory = useCallback(
     (entry: Omit<ConversationEntry, 'id' | 'timestamp'>) => {
@@ -172,13 +291,38 @@ export function App() {
         ...prev,
         messages: [...prev.messages, msg],
       }));
-
-      if (state.settings.wifiListening && kind !== 'voice_note') {
-        speakForDevice(target, spokenText, true);
-      }
+      seenIncomingIdsRef.current.add(msg.id);
+      // Собственные отправленные сообщения НИКОГДА не озвучиваются вслух.
     },
-    [state.peers, state.settings.wifiListening, activeDevice, speakForDevice]
+    [state.peers, state.settings.wifiListening, activeDevice]
   );
+
+  // Озвучивать только новые ВХОДЯЩИЕ сообщения от других собеседников и только если включено авточтение голосом
+  useEffect(() => {
+    const newIncoming = state.messages.filter((m) => {
+      if (seenIncomingIdsRef.current.has(m.id)) return false;
+      seenIncomingIdsRef.current.add(m.id);
+      return m.fromDeviceId !== activeDevice.id && m.kind !== 'call_event';
+    });
+    if (!state.settings.autoReadIncoming || newIncoming.length === 0) return;
+
+    const latest = newIncoming[newIncoming.length - 1];
+    const sender = state.peers.find((p) => p.id === latest.fromDeviceId);
+    const senderName = sender
+      ? sender.ownerName.trim() || sender.assistantName
+      : 'Собеседник';
+    const textToRead =
+      latest.kind === 'voice_note'
+        ? `${senderName} прислал голосовое сообщение.`
+        : `${senderName}: ${latest.spokenText || latest.rawText}`;
+    speakForDevice(activeDevice, textToRead, false);
+  }, [
+    state.messages,
+    state.peers,
+    state.settings.autoReadIncoming,
+    activeDevice,
+    speakForDevice,
+  ]);
 
   const handleStartCall = useCallback(
     (toDeviceId: string, type: CallType) => {
@@ -542,6 +686,62 @@ export function App() {
         return;
       }
 
+      // Голосовое управление чтением входящих сообщений в чате
+      if (
+        lower.includes('не читай сообщения') ||
+        lower.includes('хватит читать') ||
+        lower.includes('выключи чтение') ||
+        lower.includes('перестань читать')
+      ) {
+        stopSpeaking();
+        setState((prev) => ({
+          ...prev,
+          settings: { ...prev.settings, autoReadIncoming: false },
+        }));
+        reply('Хорошо, больше не буду автоматически читать сообщения.');
+        return;
+      }
+
+      if (
+        lower.includes('читай мне каждое сообщение') ||
+        lower.includes('читай все сообщения') ||
+        lower.includes('включи чтение сообщений') ||
+        lower.includes('читай входящие')
+      ) {
+        setState((prev) => ({
+          ...prev,
+          settings: { ...prev.settings, autoReadIncoming: true },
+        }));
+        reply('Хорошо, буду читать вслух только входящие сообщения от собеседников.');
+        return;
+      }
+
+      if (
+        lower.includes('прочитай сообщение') ||
+        lower.includes('прочитай последнее сообщение') ||
+        lower.includes('прочти сообщение') ||
+        lower.includes('что мне написали')
+      ) {
+        const incoming = state.messages.filter(
+          (m) => m.fromDeviceId !== activeDevice.id && m.kind !== 'call_event'
+        );
+        const lastIncoming = incoming[incoming.length - 1];
+        if (!lastIncoming) {
+          reply('Новых входящих сообщений пока нет.');
+          return;
+        }
+        const sender = state.peers.find((p) => p.id === lastIncoming.fromDeviceId);
+        const senderName = sender
+          ? sender.ownerName.trim() || sender.assistantName
+          : 'Собеседник';
+        reply(
+          lastIncoming.kind === 'voice_note'
+            ? `Последнее от ${senderName}: голосовое сообщение.`
+            : `${senderName} написал: ${lastIncoming.rawText || lastIncoming.spokenText}`
+        );
+        return;
+      }
+
       // Калькулятор
       if (
         lower.includes('сколько будет') ||
@@ -569,6 +769,17 @@ export function App() {
         }
       }
 
+      // Живые разговорные ответы на приветствия, благодарности и простые вопросы
+      const smallTalk = matchSmallTalkReply(
+        cleaned,
+        activeDevice.assistantName,
+        activeDevice.ownerGreeting
+      );
+      if (smallTalk) {
+        reply(smallTalk, 'local');
+        return;
+      }
+
       reply(
         'В локальной базе точной подсказки нет. Нажмите значок «i» в правом верхнем углу, чтобы открыть безопасный короткий поиск.',
         'web_hint'
@@ -581,6 +792,7 @@ export function App() {
       state.settings.politenessDefault,
       state.timers,
       state.peers,
+      state.messages,
       activeDevice,
       activeCall,
       appendHistory,
@@ -594,16 +806,39 @@ export function App() {
     ]
   );
 
+  useEffect(() => {
+    handleCommandRef.current = handleCommand;
+  }, [handleCommand]);
+
   const handleStartVoice = useCallback(() => {
     if (!state.settings.listeningEnabled || !state.settings.micEnabled) return;
+    stopSpeaking();
+    resetAllSpeech();
+    setSpeechNotice(null);
+
+    // В Android APK используем нативный SpeechRecognizer (с системным запросом разрешения микрофона)
+    if (isNativeSpeechReady()) {
+      speechModeRef.current = 'command';
+      setIsRecognizing(true);
+      const started = startNativeSpeech('command');
+      if (!started) {
+        speechModeRef.current = null;
+        setIsRecognizing(false);
+        showSpeechNotice('Не удалось запустить микрофон. Проверьте разрешение.');
+        return;
+      }
+      clearSpeechTimeout();
+      speechTimeoutRef.current = window.setTimeout(() => {
+        if (speechModeRef.current === 'command') {
+          resetAllSpeech();
+        }
+      }, 20000);
+      return;
+    }
+
     const recognizer = createRussianRecognizer();
     if (!recognizer) {
-      appendHistory({
-        role: 'assistant',
-        speakerName: activeDevice.assistantName,
-        text: 'Голосовой ввод в этом браузере недоступен — напишите команду в поле ниже.',
-        source: 'local',
-      });
+      showSpeechNotice('Голосовой ввод недоступен в этом браузере — напишите команду ниже.');
       return;
     }
 
@@ -613,59 +848,140 @@ export function App() {
         handleCommand(transcript);
       }
     };
-    recognizer.onerror = () => setIsRecognizing(false);
-    recognizer.onend = () => setIsRecognizing(false);
+    recognizer.onerror = (ev) => {
+      clearSpeechTimeout();
+      setIsRecognizing(false);
+      if (ev.error === 'not-allowed') {
+        showSpeechNotice('Нет разрешения на микрофон.');
+      }
+    };
+    recognizer.onend = () => {
+      clearSpeechTimeout();
+      setIsRecognizing(false);
+      recognizerRef.current = null;
+    };
 
     recognizerRef.current = recognizer;
     setIsRecognizing(true);
+    clearSpeechTimeout();
+    speechTimeoutRef.current = window.setTimeout(() => {
+      resetAllSpeech();
+    }, 20000);
     try {
       recognizer.start();
     } catch {
+      clearSpeechTimeout();
       setIsRecognizing(false);
+      recognizerRef.current = null;
+      showSpeechNotice('Не удалось включить микрофон.');
     }
   }, [
     state.settings.listeningEnabled,
     state.settings.micEnabled,
-    activeDevice.assistantName,
-    appendHistory,
+    resetAllSpeech,
+    clearSpeechTimeout,
+    showSpeechNotice,
     handleCommand,
   ]);
 
   const handleStopVoice = useCallback(() => {
-    try {
-      recognizerRef.current?.stop();
-    } catch {
-      // уже остановлен
+    if (isNativeSpeechReady() && speechModeRef.current === 'command') {
+      stopNativeSpeech();
+      clearSpeechTimeout();
+      speechTimeoutRef.current = window.setTimeout(() => {
+        resetAllSpeech();
+      }, 2500);
+      return;
     }
-    setIsRecognizing(false);
-  }, []);
+    resetAllSpeech();
+  }, [clearSpeechTimeout, resetAllSpeech]);
 
-  const handleStartDictation = useCallback((onResult: (text: string) => void) => {
-    const recognizer = createRussianRecognizer();
-    if (!recognizer) return;
-    recognizer.onresult = (event) => {
-      const transcript = event.results[0]?.[0]?.transcript;
-      if (transcript) onResult(transcript);
-    };
-    recognizer.onerror = () => setIsDictatingInput(false);
-    recognizer.onend = () => setIsDictatingInput(false);
-    dictRecognizerRef.current = recognizer;
-    setIsDictatingInput(true);
-    try {
-      recognizer.start();
-    } catch {
-      setIsDictatingInput(false);
-    }
-  }, []);
+  const handleStartDictation = useCallback(
+    (onResult: (text: string) => void, onPartial?: (text: string) => void) => {
+      stopSpeaking();
+      resetAllSpeech();
+      setSpeechNotice(null);
+
+      // В Android APK используем нативный SpeechRecognizer для диктовки прямо в поле
+      if (isNativeSpeechReady()) {
+        speechModeRef.current = 'dictation';
+        dictCallbacksRef.current = { onResult, onPartial };
+        setIsDictatingInput(true);
+        const started = startNativeSpeech('dictation');
+        if (!started) {
+          speechModeRef.current = null;
+          dictCallbacksRef.current = null;
+          setIsDictatingInput(false);
+          showSpeechNotice('Не удалось включить диктовку. Проверьте разрешение микрофона.');
+          return;
+        }
+        clearSpeechTimeout();
+        speechTimeoutRef.current = window.setTimeout(() => {
+          if (speechModeRef.current === 'dictation') {
+            resetAllSpeech();
+          }
+        }, 25000);
+        return;
+      }
+
+      const recognizer = createRussianRecognizer();
+      if (!recognizer) {
+        showSpeechNotice('Диктовка недоступна в этом браузере. В Android APK работает через микрофон телефона.');
+        return;
+      }
+      recognizer.interimResults = true;
+      recognizer.onresult = (event) => {
+        const lastIdx = event.results.length - 1;
+        const transcript = event.results[lastIdx]?.[0]?.transcript;
+        if (!transcript) return;
+        const isFinal = Boolean(
+          (event.results[lastIdx] as unknown as { isFinal?: boolean }).isFinal
+        );
+        if (isFinal) onResult(transcript);
+        else onPartial?.(transcript);
+      };
+      recognizer.onerror = (ev) => {
+        clearSpeechTimeout();
+        setIsDictatingInput(false);
+        dictRecognizerRef.current = null;
+        if (ev.error === 'not-allowed') {
+          showSpeechNotice('Нет разрешения на микрофон.');
+        }
+      };
+      recognizer.onend = () => {
+        clearSpeechTimeout();
+        setIsDictatingInput(false);
+        dictRecognizerRef.current = null;
+      };
+      dictRecognizerRef.current = recognizer;
+      setIsDictatingInput(true);
+      clearSpeechTimeout();
+      speechTimeoutRef.current = window.setTimeout(() => {
+        resetAllSpeech();
+      }, 25000);
+      try {
+        recognizer.start();
+      } catch {
+        clearSpeechTimeout();
+        setIsDictatingInput(false);
+        dictRecognizerRef.current = null;
+        showSpeechNotice('Не удалось запустить диктовку.');
+      }
+    },
+    [resetAllSpeech, clearSpeechTimeout, showSpeechNotice]
+  );
 
   const handleStopDictation = useCallback(() => {
-    try {
-      dictRecognizerRef.current?.stop();
-    } catch {
-      // уже остановлен
+    if (isNativeSpeechReady() && speechModeRef.current === 'dictation') {
+      stopNativeSpeech();
+      clearSpeechTimeout();
+      speechTimeoutRef.current = window.setTimeout(() => {
+        resetAllSpeech();
+      }, 2000);
+      return;
     }
-    setIsDictatingInput(false);
-  }, []);
+    resetAllSpeech();
+  }, [clearSpeechTimeout, resetAllSpeech]);
 
   const handleUpdateDevice = useCallback(
     (deviceId: string, patch: Partial<DeviceProfile>) => {
@@ -755,6 +1071,7 @@ export function App() {
             listeningEnabled={state.settings.listeningEnabled && state.settings.micEnabled}
             isRecognizing={isRecognizing}
             isDictatingInput={isDictatingInput}
+            speechNotice={speechNotice}
             lastAssistantEntry={lastAssistantEntry}
             timers={state.timers}
             onChangeActivationMode={(mode) =>
@@ -852,8 +1169,12 @@ export function App() {
         <InfoModal
           guides={OFFLINE_GUIDES}
           trustedDomains={state.settings.trustedDomains}
-          onClose={() => setShowInfo(false)}
-          onSpeakText={(text) => speakForDevice(activeDevice, text)}
+          onClose={() => {
+            stopSpeaking();
+            setShowInfo(false);
+          }}
+          onSpeakText={(text, onEnd) => speakForDevice(activeDevice, text, false, onEnd)}
+          onStopSpeak={stopSpeaking}
         />
       )}
 

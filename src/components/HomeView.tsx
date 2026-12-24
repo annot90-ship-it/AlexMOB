@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react';
+import { useRef, useState, type FormEvent } from 'react';
 import {
   Check,
   Info,
@@ -22,12 +22,16 @@ interface HomeViewProps {
   listeningEnabled: boolean;
   isRecognizing: boolean;
   isDictatingInput: boolean;
+  speechNotice?: string | null;
   lastAssistantEntry?: ConversationEntry;
   timers: TimerItem[];
   onChangeActivationMode: (mode: ActivationMode) => void;
   onStartVoice: () => void;
   onStopVoice: () => void;
-  onStartDictation: (onResult: (text: string) => void) => void;
+  onStartDictation: (
+    onResult: (text: string) => void,
+    onPartial?: (text: string) => void
+  ) => void;
   onStopDictation: () => void;
   onSubmitCommand: (text: string) => void;
   onAckTimer: (timerId: string) => void;
@@ -42,6 +46,7 @@ export function HomeView({
   listeningEnabled,
   isRecognizing,
   isDictatingInput,
+  speechNotice,
   lastAssistantEntry,
   timers,
   onChangeActivationMode,
@@ -56,6 +61,7 @@ export function HomeView({
   onOpenInfo,
 }: HomeViewProps) {
   const [command, setCommand] = useState('');
+  const dictationBaseRef = useRef('');
 
   const ringingTimers = timers.filter((t) => t.status === 'ringing');
 
@@ -63,8 +69,10 @@ export function HomeView({
     e.preventDefault();
     const trimmed = command.trim();
     if (!trimmed) return;
+    if (isDictatingInput) onStopDictation();
     onSubmitCommand(trimmed);
     setCommand('');
+    dictationBaseRef.current = '';
   };
 
   const handleDictateClick = () => {
@@ -72,9 +80,23 @@ export function HomeView({
       onStopDictation();
       return;
     }
-    onStartDictation((spokenText) => {
-      setCommand((prev) => (prev.trim() ? `${prev.trim()} ${spokenText}` : spokenText));
-    });
+    dictationBaseRef.current = command.trim();
+    onStartDictation(
+      (spokenText) => {
+        const clean = spokenText.trim();
+        if (!clean) return;
+        const base = dictationBaseRef.current;
+        const next = base ? `${base} ${clean}` : clean;
+        setCommand(next);
+        dictationBaseRef.current = next;
+      },
+      (partialText) => {
+        const clean = partialText.trim();
+        if (!clean) return;
+        const base = dictationBaseRef.current;
+        setCommand(base ? `${base} ${clean}` : clean);
+      }
+    );
   };
 
   return (
@@ -186,15 +208,19 @@ export function HomeView({
         )}
 
         {/* Крупная центральная кнопка микрофона */}
-        <div className="my-7 flex flex-col items-center sm:my-9">
-          <div className="flex h-60 w-60 items-center justify-center rounded-full bg-[#F1F7FF] p-4 sm:h-68 sm:w-68">
-            <div className="flex h-full w-full items-center justify-center rounded-full bg-[#E3F0FF] p-4">
+        <div
+          className="my-7 flex select-none flex-col items-center [-webkit-touch-callout:none] sm:my-9"
+          onContextMenu={(e) => e.preventDefault()}
+        >
+          <div className="flex h-60 w-60 select-none items-center justify-center rounded-full bg-[#F1F7FF] p-4 [-webkit-touch-callout:none] sm:h-68 sm:w-68">
+            <div className="flex h-full w-full select-none items-center justify-center rounded-full bg-[#E3F0FF] p-4 [-webkit-touch-callout:none]">
               <button
                 type="button"
                 disabled={!listeningEnabled}
                 onClick={isRecognizing ? onStopVoice : onStartVoice}
+                onContextMenu={(e) => e.preventDefault()}
                 aria-label={isRecognizing ? 'Остановить запись' : 'Нажмите и говорите'}
-                className={`flex h-full w-full items-center justify-center rounded-full border-[5px] border-white text-white transition-transform active:scale-95 ${
+                className={`flex h-full w-full select-none touch-manipulation items-center justify-center rounded-full border-[5px] border-white text-white transition-transform [-webkit-touch-callout:none] [-webkit-tap-highlight-color:transparent] active:scale-95 ${
                   !listeningEnabled
                     ? 'cursor-not-allowed bg-[#9BB6D9]'
                     : isRecognizing
@@ -203,9 +229,9 @@ export function HomeView({
                 }`}
               >
                 {listeningEnabled ? (
-                  <Mic className="h-20 w-20 sm:h-24 sm:w-24" strokeWidth={2.2} />
+                  <Mic className="pointer-events-none h-20 w-20 sm:h-24 sm:w-24" strokeWidth={2.2} />
                 ) : (
-                  <MicOff className="h-20 w-20 sm:h-24 sm:w-24" strokeWidth={2.2} />
+                  <MicOff className="pointer-events-none h-20 w-20 sm:h-24 sm:w-24" strokeWidth={2.2} />
                 )}
               </button>
             </div>
@@ -215,9 +241,15 @@ export function HomeView({
             {!listeningEnabled
               ? 'Микрофон выключен'
               : isRecognizing
-                ? 'Слушаю вашу команду…'
+                ? 'Слушаю… нажмите, чтобы завершить'
                 : 'Нажмите и говорите'}
           </p>
+
+          {speechNotice && (
+            <p className="mt-2 max-w-sm rounded-xl bg-[#FEF3C7] px-3 py-2 text-center text-xs font-medium text-[#92400E]">
+              {speechNotice}
+            </p>
+          )}
         </div>
 
         {/* Поле ввода команды/вопроса со встроенной кнопкой микрофона */}
@@ -226,22 +258,30 @@ export function HomeView({
             <input
               type="text"
               value={command}
-              onChange={(e) => setCommand(e.target.value)}
-              placeholder="Напишите или надиктуйте…"
+              onChange={(e) => {
+                setCommand(e.target.value);
+                if (!isDictatingInput) {
+                  dictationBaseRef.current = e.target.value.trim();
+                }
+              }}
+              placeholder={
+                isDictatingInput ? 'Говорите… текст появится здесь' : 'Напишите или надиктуйте…'
+              }
               className="min-h-[46px] min-w-0 flex-1 bg-transparent px-3 text-base text-[#0B2242] placeholder:text-[#6B85A6] focus:outline-none"
             />
             <button
               type="button"
               onClick={handleDictateClick}
+              onContextMenu={(e) => e.preventDefault()}
               aria-label={isDictatingInput ? 'Остановить диктовку' : 'Надиктовать текст в поле'}
-              title="Надиктовать текст голосом"
-              className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-xl transition-colors ${
+              title={isDictatingInput ? 'Остановить диктовку' : 'Надиктовать текст голосом'}
+              className={`flex h-11 w-11 shrink-0 select-none touch-manipulation items-center justify-center rounded-xl transition-colors [-webkit-touch-callout:none] ${
                 isDictatingInput
-                  ? 'bg-[#DC2626] text-white'
+                  ? 'animate-pulse bg-[#DC2626] text-white'
                   : 'bg-[#E5F1FF] text-[#0E7BFF] hover:bg-[#D0E6FF]'
               }`}
             >
-              <Mic className="h-5 w-5" />
+              <Mic className="pointer-events-none h-5 w-5" />
             </button>
             <button
               type="submit"
@@ -251,6 +291,11 @@ export function HomeView({
               <Send className="h-5 w-5" />
             </button>
           </div>
+          {isDictatingInput && (
+            <p className="mt-1.5 px-1 text-xs font-medium text-[#DC2626]">
+              Идёт диктовка… нажмите красный микрофон, чтобы остановить.
+            </p>
+          )}
         </form>
 
         {/* Последний ответ помощника (если есть) */}

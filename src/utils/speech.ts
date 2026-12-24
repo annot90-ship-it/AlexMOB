@@ -11,6 +11,18 @@ interface NativeOfflineTtsBridge {
   ) => boolean;
   stop: () => void;
   isAvailable?: () => boolean;
+  isSpeaking?: () => boolean;
+}
+
+let nativePollTimer: number | null = null;
+let nativePendingOnEnd: (() => void) | null = null;
+
+function clearNativeSpeechPoll(): void {
+  if (nativePollTimer !== null && typeof window !== 'undefined') {
+    window.clearInterval(nativePollTimer);
+    nativePollTimer = null;
+  }
+  nativePendingOnEnd = null;
 }
 
 const PRESET_TO_OFFLINE_SPEAKER: Record<VoicePresetId, OfflineSpeakerId> = {
@@ -69,6 +81,8 @@ function pickVoiceForPreset(
 }
 
 export function stopSpeaking(): void {
+  const prevOnEnd = nativePendingOnEnd;
+  clearNativeSpeechPoll();
   const nativeBridge = getNativeOfflineTtsBridge();
   if (nativeBridge && typeof nativeBridge.stop === 'function') {
     nativeBridge.stop();
@@ -76,6 +90,7 @@ export function stopSpeaking(): void {
   if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
     window.speechSynthesis.cancel();
   }
+  prevOnEnd?.();
 }
 
 export function speakRussian(
@@ -114,7 +129,26 @@ export function speakRussian(
         JSON.stringify({ volume, speed, mode })
       );
       if (started) {
-        onEnd?.();
+        clearNativeSpeechPoll();
+        if (onEnd && typeof nativeBridge.isSpeaking === 'function') {
+          nativePendingOnEnd = onEnd;
+          const startedAt = Date.now();
+          nativePollTimer = window.setInterval(() => {
+            let active = false;
+            try {
+              active = Boolean(nativeBridge.isSpeaking?.());
+            } catch {
+              active = false;
+            }
+            if (!active || Date.now() - startedAt > 90_000) {
+              const cb = nativePendingOnEnd;
+              clearNativeSpeechPoll();
+              cb?.();
+            }
+          }, 250);
+        } else {
+          onEnd?.();
+        }
         return true;
       }
     } catch {
@@ -203,3 +237,149 @@ export function createRussianRecognizer(): SpeechRecognitionLike | null {
   recognizer.continuous = false;
   return recognizer;
 }
+
+export type NativeSpeechEvent = 'ready' | 'partial' | 'result' | 'error' | 'end';
+
+interface NativeSpeechBridge {
+  isAvailable?: () => boolean;
+  hasPermission?: () => boolean;
+  start: (mode: string) => void;
+  stop: () => void;
+  cancel: () => void;
+}
+
+function getNativeSpeechBridge(): NativeSpeechBridge | null {
+  if (typeof window === 'undefined') return null;
+  const win = window as unknown as { AlexNativeSpeech?: NativeSpeechBridge };
+  const bridge = win.AlexNativeSpeech;
+  if (!bridge || typeof bridge.start !== 'function') return null;
+  if (typeof bridge.isAvailable === 'function') {
+    try {
+      if (!bridge.isAvailable()) return null;
+    } catch {
+      return null;
+    }
+  }
+  return bridge;
+}
+
+export function isNativeSpeechReady(): boolean {
+  return getNativeSpeechBridge() !== null;
+}
+
+export function subscribeNativeSpeech(
+  handler: (event: NativeSpeechEvent, value: string) => void
+): () => void {
+  if (typeof window === 'undefined') return () => {};
+  const win = window as unknown as {
+    __alexOnNativeSpeech?: (event: string, value: string) => void;
+  };
+  const listener = (event: string, value: string) => {
+    if (
+      event === 'ready' ||
+      event === 'partial' ||
+      event === 'result' ||
+      event === 'error' ||
+      event === 'end'
+    ) {
+      handler(event, typeof value === 'string' ? value : '');
+    }
+  };
+  win.__alexOnNativeSpeech = listener;
+  return () => {
+    if (win.__alexOnNativeSpeech === listener) {
+      delete win.__alexOnNativeSpeech;
+    }
+  };
+}
+
+export function startNativeSpeech(mode: 'command' | 'dictation'): boolean {
+  const bridge = getNativeSpeechBridge();
+  if (!bridge) return false;
+  try {
+    bridge.start(mode);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+export function stopNativeSpeech(): void {
+  const bridge = getNativeSpeechBridge();
+  if (!bridge) return;
+  try {
+    bridge.stop();
+  } catch {
+    // Уже остановлен
+  }
+}
+
+export function cancelNativeSpeech(): void {
+  const bridge = getNativeSpeechBridge();
+  if (!bridge) return;
+  try {
+    bridge.cancel();
+  } catch {
+    // Уже отменён
+  }
+}
+
+export interface InstalledAndroidApp {
+  packageName: string;
+  label: string;
+  isVpnHint: boolean;
+}
+
+interface NativeAppsBridge {
+  isAvailable?: () => boolean;
+  listInstalledApps: () => string;
+  launchApp?: (packageName: string) => boolean;
+}
+
+function getNativeAppsBridge(): NativeAppsBridge | null {
+  if (typeof window === 'undefined') return null;
+  const win = window as unknown as { AlexNativeApps?: NativeAppsBridge };
+  const bridge = win.AlexNativeApps;
+  if (!bridge || typeof bridge.listInstalledApps !== 'function') return null;
+  return bridge;
+}
+
+export function isNativeAppsReady(): boolean {
+  return getNativeAppsBridge() !== null;
+}
+
+export function listInstalledAndroidApps(): InstalledAndroidApp[] {
+  const bridge = getNativeAppsBridge();
+  if (!bridge) return [];
+  try {
+    const raw = bridge.listInstalledApps();
+    const parsed = JSON.parse(raw) as unknown;
+    if (!Array.isArray(parsed)) return [];
+    return parsed
+      .filter(
+        (item): item is InstalledAndroidApp =>
+          Boolean(item) &&
+          typeof item === 'object' &&
+          typeof (item as InstalledAndroidApp).packageName === 'string' &&
+          typeof (item as InstalledAndroidApp).label === 'string'
+      )
+      .map((item) => ({
+        packageName: item.packageName,
+        label: item.label,
+        isVpnHint: Boolean(item.isVpnHint),
+      }));
+  } catch {
+    return [];
+  }
+}
+
+export function launchAndroidApp(packageName: string): boolean {
+  const bridge = getNativeAppsBridge();
+  if (!bridge || typeof bridge.launchApp !== 'function') return false;
+  try {
+    return Boolean(bridge.launchApp(packageName));
+  } catch {
+    return false;
+  }
+}
+

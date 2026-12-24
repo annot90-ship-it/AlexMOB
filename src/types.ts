@@ -43,6 +43,14 @@ export interface VoiceConfig {
   voiceURI: string;
 }
 
+export interface VoiceNameSample {
+  id: string;
+  label: string;
+  dataUrl: string;
+  durationSec: number;
+  createdAt: number;
+}
+
 export interface DeviceProfile {
   id: string;
   assistantName: string;
@@ -52,6 +60,7 @@ export interface DeviceProfile {
   allowed: boolean;
   avatarKind: 'robot' | 'home';
   voice: VoiceConfig;
+  voiceSamples?: VoiceNameSample[];
 }
 
 export interface MediaAttachment {
@@ -156,6 +165,7 @@ export interface AppSettings {
   politenessDefault: PolitenessLevel;
   trustedDomains: string[];
   selectedVpnApp: string; // Одно выбранное установленное VPN-приложение (для Android)
+  autoReadIncoming?: boolean; // Читать вслух только входящие сообщения от собеседников (выкл по умолчанию)
 }
 
 export interface PersistedState {

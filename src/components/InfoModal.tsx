@@ -1,5 +1,5 @@
-import { useState } from 'react';
-import { ExternalLink, Search, ShieldCheck, Volume2, X } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import { ExternalLink, Search, ShieldCheck, Square, Volume2, X } from 'lucide-react';
 import type { OfflineGuide } from '../types';
 import { buildSafeSearchUrl } from '../utils/commandTools';
 
@@ -7,7 +7,8 @@ interface InfoModalProps {
   guides: OfflineGuide[];
   trustedDomains: string[];
   onClose: () => void;
-  onSpeakText: (text: string) => void;
+  onSpeakText: (text: string, onEnd?: () => void) => void;
+  onStopSpeak: () => void;
 }
 
 export function InfoModal({
@@ -15,8 +16,32 @@ export function InfoModal({
   trustedDomains,
   onClose,
   onSpeakText,
+  onStopSpeak,
 }: InfoModalProps) {
   const [query, setQuery] = useState('');
+  const [speakingGuideId, setSpeakingGuideId] = useState<string | null>(null);
+
+  const handleClose = () => {
+    setSpeakingGuideId(null);
+    onStopSpeak();
+    onClose();
+  };
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setSpeakingGuideId(null);
+        onStopSpeak();
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      // Гарантированно останавливаем озвучку, если окно закрыто до её старта или во время чтения
+      onStopSpeak();
+    };
+  }, [onClose, onStopSpeak]);
 
   const filtered = guides.filter((g) => {
     const q = query.trim().toLowerCase();
@@ -33,12 +58,31 @@ export function InfoModal({
     trustedDomains
   );
 
+  const handleToggleGuideSpeech = (guide: OfflineGuide) => {
+    if (speakingGuideId === guide.id) {
+      setSpeakingGuideId(null);
+      onStopSpeak();
+      return;
+    }
+    onStopSpeak();
+    setSpeakingGuideId(guide.id);
+    const fullText = `${guide.title}. ${guide.steps
+      .map((s, i) => `Шаг ${i + 1}: ${s}`)
+      .join(' ')}`;
+    onSpeakText(fullText, () => {
+      setSpeakingGuideId((current) => (current === guide.id ? null : current));
+    });
+  };
+
   return (
     <div
       className="fixed inset-0 z-50 flex items-center justify-center bg-[#0B2242]/45 p-4 backdrop-blur-xs"
       role="dialog"
       aria-modal="true"
       aria-label="Справка и подсказки"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) handleClose();
+      }}
     >
       <div className="flex max-h-[88vh] w-full max-w-2xl flex-col overflow-hidden rounded-[2rem] border border-[#DCEBFF] bg-white shadow-2xl">
         <header className="hero-wave-bg flex items-center justify-between border-b border-[#DCEBFF] px-6 py-4">
@@ -47,7 +91,7 @@ export function InfoModal({
           </h2>
           <button
             type="button"
-            onClick={onClose}
+            onClick={handleClose}
             aria-label="Закрыть"
             className="flex h-10 w-10 items-center justify-center rounded-full bg-white text-[#0E7BFF] hover:bg-[#EAF3FF]"
           >
@@ -86,40 +130,48 @@ export function InfoModal({
           </div>
 
           <div className="space-y-3">
-            {filtered.map((guide) => (
-              <article
-                key={guide.id}
-                className="rounded-2xl border border-[#DCEBFF] bg-[#F8FBFF] p-4"
-              >
-                <div className="flex items-start justify-between gap-3">
-                  <h3 className="text-base font-bold text-[#0B2242]">
-                    {guide.title}
-                  </h3>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      onSpeakText(
-                        `${guide.title}. ${guide.steps.map((s, i) => `Шаг ${i + 1}: ${s}`).join(' ')}`
-                      )
-                    }
-                    className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-[#E2F0FF] text-[#0E7BFF] hover:bg-[#D0E6FF]"
-                    aria-label="Озвучить подсказку"
-                  >
-                    <Volume2 className="h-4.5 w-4.5" />
-                  </button>
-                </div>
-                <ol className="mt-2 space-y-1.5 text-sm text-[#0B2242]">
-                  {guide.steps.map((step, idx) => (
-                    <li key={step} className="flex gap-2">
-                      <span className="font-mono text-xs font-semibold text-[#0E7BFF]">
-                        {idx + 1}.
-                      </span>
-                      <span>{step}</span>
-                    </li>
-                  ))}
-                </ol>
-              </article>
-            ))}
+            {filtered.map((guide) => {
+              const isSpeaking = speakingGuideId === guide.id;
+              return (
+                <article
+                  key={guide.id}
+                  className="rounded-2xl border border-[#DCEBFF] bg-[#F8FBFF] p-4"
+                >
+                  <div className="flex items-start justify-between gap-3">
+                    <h3 className="text-base font-bold text-[#0B2242]">
+                      {guide.title}
+                    </h3>
+                    <button
+                      type="button"
+                      onClick={() => handleToggleGuideSpeech(guide)}
+                      className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl transition-colors ${
+                        isSpeaking
+                          ? 'bg-[#0E7BFF] text-white shadow-sm'
+                          : 'bg-[#E2F0FF] text-[#0E7BFF] hover:bg-[#D0E6FF]'
+                      }`}
+                      aria-label={isSpeaking ? 'Остановить озвучку' : 'Озвучить подсказку'}
+                      title={isSpeaking ? 'Нажмите, чтобы остановить' : 'Озвучить подсказку'}
+                    >
+                      {isSpeaking ? (
+                        <Square className="h-4 w-4 fill-current" />
+                      ) : (
+                        <Volume2 className="h-4.5 w-4.5" />
+                      )}
+                    </button>
+                  </div>
+                  <ol className="mt-2 space-y-1.5 text-sm text-[#0B2242]">
+                    {guide.steps.map((step, idx) => (
+                      <li key={step} className="flex gap-2">
+                        <span className="font-mono text-xs font-semibold text-[#0E7BFF]">
+                          {idx + 1}.
+                        </span>
+                        <span>{step}</span>
+                      </li>
+                    ))}
+                  </ol>
+                </article>
+              );
+            })}
           </div>
         </div>
       </div>

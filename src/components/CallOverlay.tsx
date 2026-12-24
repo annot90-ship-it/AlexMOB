@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type PointerEvent } from 'react';
 import {
   Ear,
   Mic,
@@ -19,6 +19,7 @@ interface CallOverlayProps {
   call: ActiveCall;
   caller: DeviceProfile;
   callee: DeviceProfile;
+  remoteStream?: MediaStream | null;
   onAccept: () => void;
   onDecline: (reason: string) => void;
   onEnd: () => void;
@@ -35,10 +36,15 @@ const DECLINE_REASONS = [
   'отдыхаю, поговорим позже',
 ];
 
+const PIP_WIDTH = 104;
+const PIP_HEIGHT = 152;
+const PIP_MARGIN = 14;
+
 export function CallOverlay({
   call,
   caller,
   callee,
+  remoteStream = null,
   onAccept,
   onDecline,
   onEnd,
@@ -51,13 +57,38 @@ export function CallOverlay({
   const [elapsedSec, setElapsedSec] = useState(0);
   const [reason, setReason] = useState(DECLINE_REASONS[0]);
   const [cameraError, setCameraError] = useState<string | null>(null);
-  const videoRef = useRef<HTMLVideoElement | null>(null);
+  const [controlsVisible, setControlsVisible] = useState(true);
+  const [pipPos, setPipPos] = useState<{ x: number; y: number }>(() => {
+    const w = typeof window !== 'undefined' ? window.innerWidth : 390;
+    return {
+      x: Math.max(PIP_MARGIN, w - PIP_WIDTH - PIP_MARGIN),
+      y: 74,
+    };
+  });
+
+  const localVideoRef = useRef<HTMLVideoElement | null>(null);
+  const remoteVideoRef = useRef<HTMLVideoElement | null>(null);
+  const dragStateRef = useRef<{
+    pointerId: number;
+    startX: number;
+    startY: number;
+    originX: number;
+    originY: number;
+    moved: boolean;
+  } | null>(null);
 
   const callerLabel = caller.ownerName.trim() || caller.assistantName;
-  const calleeLabel = callee.ownerName.trim() || callee.assistantName;
   const greetingPrefix = callee.ownerGreeting.trim()
     ? `${callee.ownerGreeting.trim()}, `
     : '';
+
+  const isConnected = call.status === 'connected';
+  const showVideo = isConnected && call.videoEnabled;
+  const hasRemoteVideo = Boolean(
+    showVideo && remoteStream && remoteStream.getVideoTracks().length > 0
+  );
+  const isEarpiece = call.audioOutput === 'earpiece';
+  const isFrontCamera = call.cameraFacing === 'user';
 
   useEffect(() => {
     if (call.status !== 'connected' || !call.connectedAt) {
@@ -73,9 +104,27 @@ export function CallOverlay({
   }, [call.status, call.connectedAt]);
 
   useEffect(() => {
+    const handleResize = () => {
+      setPipPos((prev) => ({
+        x: Math.min(Math.max(PIP_MARGIN, prev.x), Math.max(PIP_MARGIN, window.innerWidth - PIP_WIDTH - PIP_MARGIN)),
+        y: Math.min(Math.max(PIP_MARGIN, prev.y), Math.max(PIP_MARGIN, window.innerHeight - PIP_HEIGHT - 120)),
+      }));
+    };
+    window.addEventListener('resize', handleResize);
+    return () => window.removeEventListener('resize', handleResize);
+  }, []);
+
+  useEffect(() => {
+    if (remoteVideoRef.current) {
+      remoteVideoRef.current.srcObject = hasRemoteVideo ? remoteStream : null;
+    }
+  }, [hasRemoteVideo, remoteStream]);
+
+  useEffect(() => {
     let stream: MediaStream | null = null;
-    if (call.status !== 'connected' || call.type !== 'video' || !call.videoEnabled) {
+    if (!showVideo) {
       setCameraError(null);
+      if (localVideoRef.current) localVideoRef.current.srcObject = null;
       return;
     }
     if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia) {
@@ -96,7 +145,7 @@ export function CallOverlay({
         }
         stream = media;
         setCameraError(null);
-        if (videoRef.current) videoRef.current.srcObject = media;
+        if (localVideoRef.current) localVideoRef.current.srcObject = media;
       })
       .catch(() => {
         if (!cancelled) {
@@ -108,245 +157,339 @@ export function CallOverlay({
       cancelled = true;
       stream?.getTracks().forEach((t) => t.stop());
     };
-  }, [call.status, call.type, call.videoEnabled, call.cameraFacing]);
+  }, [showVideo, call.cameraFacing]);
+
+  const handlePipPointerDown = (e: PointerEvent<HTMLDivElement>) => {
+    e.stopPropagation();
+    e.currentTarget.setPointerCapture(e.pointerId);
+    dragStateRef.current = {
+      pointerId: e.pointerId,
+      startX: e.clientX,
+      startY: e.clientY,
+      originX: pipPos.x,
+      originY: pipPos.y,
+      moved: false,
+    };
+  };
+
+  const handlePipPointerMove = (e: PointerEvent<HTMLDivElement>) => {
+    const d = dragStateRef.current;
+    if (!d || d.pointerId !== e.pointerId) return;
+    e.stopPropagation();
+    const dx = e.clientX - d.startX;
+    const dy = e.clientY - d.startY;
+    if (Math.abs(dx) > 4 || Math.abs(dy) > 4) d.moved = true;
+    const maxX = Math.max(PIP_MARGIN, window.innerWidth - PIP_WIDTH - PIP_MARGIN);
+    const maxY = Math.max(PIP_MARGIN, window.innerHeight - PIP_HEIGHT - 120);
+    setPipPos({
+      x: Math.min(Math.max(PIP_MARGIN, d.originX + dx), maxX),
+      y: Math.min(Math.max(PIP_MARGIN, d.originY + dy), maxY),
+    });
+  };
+
+  const handlePipPointerUp = (e: PointerEvent<HTMLDivElement>) => {
+    const d = dragStateRef.current;
+    if (!d || d.pointerId !== e.pointerId) return;
+    e.stopPropagation();
+    if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+      e.currentTarget.releasePointerCapture(e.pointerId);
+    }
+    dragStateRef.current = null;
+  };
 
   const callTypeLabel = call.type === 'video' ? 'Видеозвонок' : 'Аудиозвонок';
-  const isEarpiece = call.audioOutput === 'earpiece';
-  const isFrontCamera = call.cameraFacing === 'user';
 
+  // Входящий вызов до ответа
+  if (!isConnected) {
+    return (
+      <div
+        className="fixed inset-0 z-50 flex flex-col items-center justify-between px-6 py-10 text-center text-white"
+        style={{
+          background: 'linear-gradient(180deg, #4da3ff 0%, #1d7fff 52%, #0058d6 100%)',
+        }}
+        role="dialog"
+        aria-modal="true"
+        aria-label={`${callTypeLabel} между помощниками`}
+      >
+        <div className="flex flex-col items-center pt-4">
+          <p className="text-xs font-semibold text-white/85">
+            {callTypeLabel} · голосом, без рингтона
+          </p>
+          <div className="mt-5 rounded-full bg-white/20 p-2.5">
+            <RobotMascot size="lg" />
+          </div>
+          <h2 className="mt-5 text-3xl font-bold tracking-tight">{callerLabel}</h2>
+          <p className="mt-2 text-base font-medium text-white/95">Ожидание ответа</p>
+        </div>
+
+        <div className="w-full max-w-md rounded-3xl bg-white/15 p-5 backdrop-blur-xs">
+          <p className="text-sm leading-relaxed text-white">
+            {callee.assistantName} озвучил: «{greetingPrefix}с вами хочет связаться{' '}
+            {callerLabel}
+            {call.type === 'video' ? ' по видеозвонку' : ''}. Ответить?»
+          </p>
+          <div className="mt-4 text-left">
+            <label className="text-xs font-medium text-white/85">
+              Если отклонить — что передать:
+            </label>
+            <select
+              value={reason}
+              onChange={(e) => setReason(e.target.value)}
+              className="mt-1.5 min-h-[44px] w-full rounded-2xl border border-white/30 bg-white px-3 text-sm text-[#0B2242]"
+            >
+              {DECLINE_REASONS.map((item) => (
+                <option key={item} value={item}>
+                  {item}
+                </option>
+              ))}
+            </select>
+          </div>
+        </div>
+
+        <div className="grid w-full max-w-md grid-cols-2 gap-4 pb-2">
+          <button
+            type="button"
+            onClick={() => onDecline(reason)}
+            className="flex min-h-[58px] items-center justify-center gap-2 rounded-full bg-[#EF4444] px-5 text-base font-semibold text-white shadow-lg hover:bg-[#DC2626]"
+          >
+            <PhoneOff className="h-5 w-5" />
+            Отклонить
+          </button>
+          <button
+            type="button"
+            onClick={onAccept}
+            className="flex min-h-[58px] items-center justify-center gap-2 rounded-full bg-[#10B981] px-5 text-base font-semibold text-white shadow-lg hover:bg-[#059669]"
+          >
+            <Phone className="h-5 w-5" />
+            Ответить
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  // Активный разговор: видео на весь экран, мини-окно себя с перетаскиванием, скрытие кнопок по тапу
   return (
     <div
-      className="fixed inset-0 z-50 flex flex-col items-center justify-between px-6 py-10 text-center text-white"
+      className="fixed inset-0 z-50 select-none overflow-hidden text-white"
       style={{
-        background:
-          'linear-gradient(180deg, #4da3ff 0%, #1d7fff 52%, #0058d6 100%)',
+        background: showVideo
+          ? '#071426'
+          : 'linear-gradient(180deg, #4da3ff 0%, #1d7fff 52%, #0058d6 100%)',
       }}
       role="dialog"
       aria-modal="true"
-      aria-label={`${callTypeLabel} между помощниками`}
+      aria-label={`${callTypeLabel} — ${formatDuration(elapsedSec)}`}
+      onClick={() => setControlsVisible((v) => !v)}
     >
-      {/* Верхняя часть */}
-      <div className="flex flex-col items-center pt-4">
-        <p className="text-xs font-semibold text-white/85">
-          {callTypeLabel} · голосом, без рингтона
-        </p>
-        <div className="mt-5 rounded-full bg-white/20 p-2.5">
-          <RobotMascot size="lg" />
-        </div>
-        <h2 className="mt-5 text-3xl font-bold tracking-tight">
-          {call.status === 'connected' ? calleeLabel : callerLabel}
-        </h2>
-        <p className="mt-2 font-mono text-lg font-medium text-white/95 tabular-nums">
-          {call.status === 'connected'
-            ? formatDuration(elapsedSec)
-            : 'Ожидание ответа'}
-        </p>
-        {call.status === 'connected' && (
-          <p className="mt-1 text-xs text-white/85">
-            {isEarpiece
-              ? 'Внутренний динамик (как обычный телефон)'
-              : 'Громкая связь'}
-            {call.type === 'video' && call.videoEnabled
-              ? ` · ${isFrontCamera ? 'передняя камера' : 'задняя камера'}`
-              : ''}
-          </p>
-        )}
-      </div>
-
-      {/* Центр: видео или текст входящего оповещения */}
-      <div className="w-full max-w-md">
-        {call.status === 'ringing_incoming' && (
-          <div className="rounded-3xl bg-white/15 p-5 backdrop-blur-xs">
-            <p className="text-sm leading-relaxed text-white">
-              {callee.assistantName} озвучил: «{greetingPrefix}с вами хочет связаться{' '}
-              {callerLabel}
-              {call.type === 'video' ? ' по видеозвонку' : ''}. Ответить?»
-            </p>
-            <div className="mt-4 text-left">
-              <label className="text-xs font-medium text-white/85">
-                Если отклонить — что передать:
-              </label>
-              <select
-                value={reason}
-                onChange={(e) => setReason(e.target.value)}
-                className="mt-1.5 min-h-[44px] w-full rounded-2xl border border-white/30 bg-white px-3 text-sm text-[#0B2242]"
-              >
-                {DECLINE_REASONS.map((item) => (
-                  <option key={item} value={item}>
-                    {item}
-                  </option>
-                ))}
-              </select>
-            </div>
-          </div>
-        )}
-
-        {call.status === 'connected' && call.type === 'video' && (
-          <div className="overflow-hidden rounded-3xl border border-white/25 bg-[#0B2242]/60">
-            {call.videoEnabled && !cameraError ? (
-              <video
-                ref={videoRef}
-                autoPlay
-                muted
-                playsInline
-                className={`h-52 w-full object-cover ${isFrontCamera ? 'scale-x-[-1]' : ''}`}
-              />
-            ) : (
-              <div className="flex h-40 items-center justify-center px-4 text-xs text-white/85">
-                {cameraError ?? 'Видео выключено — идёт аудиоразговор'}
-              </div>
-            )}
-          </div>
-        )}
-      </div>
-
-      {/* Нижний ряд кнопок */}
-      <div className="w-full max-w-lg pb-2">
-        {call.status === 'ringing_incoming' ? (
-          <div className="grid grid-cols-2 gap-4">
-            <button
-              type="button"
-              onClick={() => onDecline(reason)}
-              className="flex min-h-[58px] items-center justify-center gap-2 rounded-full bg-[#EF4444] px-5 text-base font-semibold text-white shadow-lg hover:bg-[#DC2626]"
-            >
-              <PhoneOff className="h-5 w-5" />
-              Отклонить
-            </button>
-            <button
-              type="button"
-              onClick={onAccept}
-              className="flex min-h-[58px] items-center justify-center gap-2 rounded-full bg-[#10B981] px-5 text-base font-semibold text-white shadow-lg hover:bg-[#059669]"
-            >
-              <Phone className="h-5 w-5" />
-              Ответить
-            </button>
-          </div>
+      {/* Фоновый слой: видео собеседника на весь экран, либо своя камера (если видеопотока собеседника пока нет) */}
+      {showVideo ? (
+        hasRemoteVideo ? (
+          <video
+            ref={remoteVideoRef}
+            autoPlay
+            playsInline
+            className="absolute inset-0 h-full w-full object-cover"
+          />
+        ) : !cameraError ? (
+          <video
+            ref={localVideoRef}
+            autoPlay
+            muted
+            playsInline
+            className={`absolute inset-0 h-full w-full object-cover ${isFrontCamera ? 'scale-x-[-1]' : ''}`}
+          />
         ) : (
-          <div className="flex flex-wrap items-start justify-center gap-3 sm:gap-4">
-            {/* Громкая связь (по умолчанию) <-> внутренний динамик */}
-            <button
-              type="button"
-              onClick={onToggleAudioOutput}
-              className="flex w-16 flex-col items-center gap-1.5"
-            >
-              <span
-                className={`flex h-14 w-14 items-center justify-center rounded-full transition-colors ${
-                  isEarpiece
-                    ? 'bg-white text-[#0058D6]'
-                    : 'bg-white/25 text-white hover:bg-white/35'
-                }`}
-              >
-                {isEarpiece ? (
-                  <Ear className="h-6 w-6" />
-                ) : (
-                  <Volume2 className="h-6 w-6" />
-                )}
-              </span>
-              <span className="text-[11px] font-medium leading-tight text-white">
-                {isEarpiece ? 'Внутр.' : 'Громкая'}
-              </span>
-            </button>
-
-            <button
-              type="button"
-              onClick={onToggleMic}
-              className="flex w-16 flex-col items-center gap-1.5"
-            >
-              <span
-                className={`flex h-14 w-14 items-center justify-center rounded-full transition-colors ${
-                  call.micMuted
-                    ? 'bg-white text-[#DC2626]'
-                    : 'bg-white/25 text-white hover:bg-white/35'
-                }`}
-              >
-                {call.micMuted ? (
-                  <MicOff className="h-6 w-6" />
-                ) : (
-                  <Mic className="h-6 w-6" />
-                )}
-              </span>
-              <span className="text-[11px] font-medium leading-tight text-white">
-                Микрофон
-              </span>
-            </button>
-
-            <button
-              type="button"
-              onClick={onToggleSpeakerMute}
-              className="flex w-16 flex-col items-center gap-1.5"
-            >
-              <span
-                className={`flex h-14 w-14 items-center justify-center rounded-full transition-colors ${
-                  call.speakerMuted
-                    ? 'bg-white text-[#DC2626]'
-                    : 'bg-white/25 text-white hover:bg-white/35'
-                }`}
-              >
-                {call.speakerMuted ? (
-                  <VolumeX className="h-6 w-6" />
-                ) : (
-                  <Volume2 className="h-6 w-6" />
-                )}
-              </span>
-              <span className="text-[11px] font-medium leading-tight text-white">
-                Звук
-              </span>
-            </button>
-
-            {call.type === 'video' && (
-              <>
-                <button
-                  type="button"
-                  onClick={onToggleCameraFacing}
-                  className="flex w-16 flex-col items-center gap-1.5"
-                >
-                  <span className="flex h-14 w-14 items-center justify-center rounded-full bg-white/25 text-white transition-colors hover:bg-white/35">
-                    <SwitchCamera className="h-6 w-6" />
-                  </span>
-                  <span className="text-[11px] font-medium leading-tight text-white">
-                    {isFrontCamera ? 'Передн.' : 'Задн.'}
-                  </span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={onToggleVideo}
-                  className="flex w-16 flex-col items-center gap-1.5"
-                >
-                  <span
-                    className={`flex h-14 w-14 items-center justify-center rounded-full transition-colors ${
-                      !call.videoEnabled
-                        ? 'bg-white text-[#0058D6]'
-                        : 'bg-white/25 text-white hover:bg-white/35'
-                    }`}
-                  >
-                    {call.videoEnabled ? (
-                      <Video className="h-6 w-6" />
-                    ) : (
-                      <VideoOff className="h-6 w-6" />
-                    )}
-                  </span>
-                  <span className="text-[11px] font-medium leading-tight text-white">
-                    Видео
-                  </span>
-                </button>
-              </>
-            )}
-
-            <button
-              type="button"
-              onClick={onEnd}
-              className="flex w-16 flex-col items-center gap-1.5"
-            >
-              <span className="flex h-14 w-14 items-center justify-center rounded-full bg-[#EF4444] text-white shadow-lg hover:bg-[#DC2626]">
-                <PhoneOff className="h-6 w-6" />
-              </span>
-              <span className="text-[11px] font-medium leading-tight text-white">
-                Завершить
-              </span>
-            </button>
+          <div className="absolute inset-0 flex flex-col items-center justify-center px-6 text-center">
+            <div className="rounded-full bg-white/15 p-3">
+              <RobotMascot size="lg" />
+            </div>
+            <p className="mt-4 max-w-xs text-sm text-white/90">{cameraError}</p>
           </div>
+        )
+      ) : (
+        <div className="absolute inset-0 flex items-center justify-center">
+          <div className="rounded-full bg-white/20 p-3">
+            <RobotMascot size="lg" />
+          </div>
+        </div>
+      )}
+
+      {/* Мягкие градиенты для читаемости кнопок поверх видео */}
+      {controlsVisible && showVideo && (
+        <>
+          <div className="pointer-events-none absolute top-0 right-0 left-0 h-28 bg-gradient-to-b from-black/50 to-transparent" />
+          <div className="pointer-events-none absolute right-0 bottom-0 left-0 h-40 bg-gradient-to-t from-black/60 to-transparent" />
+        </>
+      )}
+
+      {/* Верхняя панель: только таймер и компактный переключатель «Громкая / Внутренний» в правом верхнем углу */}
+      <div
+        className={`absolute top-0 right-0 left-0 z-20 flex items-center justify-between px-4 pt-5 transition-opacity duration-200 ${
+          controlsVisible ? 'opacity-100' : 'pointer-events-none opacity-0'
+        }`}
+        onClick={(e) => e.stopPropagation()}
+      >
+        <div className="w-11 shrink-0" />
+
+        <div className="rounded-full bg-black/35 px-4 py-1.5 font-mono text-base font-semibold tracking-wider text-white tabular-nums backdrop-blur-md">
+          {formatDuration(elapsedSec)}
+        </div>
+
+        <button
+          type="button"
+          onClick={onToggleAudioOutput}
+          aria-label={
+            isEarpiece ? 'Переключить на громкую связь' : 'Переключить на внутренний динамик'
+          }
+          title={isEarpiece ? 'Внутренний динамик' : 'Громкая связь'}
+          className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-full backdrop-blur-md transition-colors ${
+            isEarpiece
+              ? 'bg-white text-[#0058D6]'
+              : 'bg-black/35 text-white hover:bg-black/50'
+          }`}
+        >
+          {isEarpiece ? <Ear className="h-5 w-5" /> : <Volume2 className="h-5 w-5" />}
+        </button>
+      </div>
+
+      {/* Мини-окно своей камеры (формат маленького экрана телефона), перетаскивается пальцем.
+          Показывается поверх видео собеседника, по умолчанию — справа сразу под кнопкой громкой связи. */}
+      {showVideo && hasRemoteVideo && !cameraError && (
+        <div
+          onPointerDown={handlePipPointerDown}
+          onPointerMove={handlePipPointerMove}
+          onPointerUp={handlePipPointerUp}
+          onPointerCancel={handlePipPointerUp}
+          onClick={(e) => e.stopPropagation()}
+          style={{
+            width: PIP_WIDTH,
+            height: PIP_HEIGHT,
+            transform: `translate3d(${pipPos.x}px, ${pipPos.y}px, 0)`,
+            touchAction: 'none',
+          }}
+          className="absolute top-0 left-0 z-30 cursor-grab overflow-hidden rounded-2xl border-2 border-white/80 bg-black/60 shadow-2xl active:cursor-grabbing"
+          aria-label="Ваша камера (удерживайте и перетащите)"
+        >
+          <video
+            ref={localVideoRef}
+            autoPlay
+            muted
+            playsInline
+            className={`h-full w-full object-cover ${isFrontCamera ? 'scale-x-[-1]' : ''}`}
+          />
+        </div>
+      )}
+
+      {/* Нижний ряд кнопок поверх видео */}
+      <div
+        className={`absolute right-0 bottom-0 left-0 z-20 flex flex-wrap items-start justify-center gap-3 px-4 pb-8 transition-opacity duration-200 sm:gap-4 ${
+          controlsVisible ? 'opacity-100' : 'pointer-events-none opacity-0'
+        }`}
+        onClick={(e) => e.stopPropagation()}
+      >
+        {/* Микрофон: зелёная мягкая пульсация, когда включён */}
+        <button
+          type="button"
+          onClick={onToggleMic}
+          className="flex w-15 flex-col items-center gap-1.5"
+        >
+          <span className="relative flex h-14 w-14 items-center justify-center">
+            {!call.micMuted && (
+              <span className="absolute inset-0 animate-ping rounded-full bg-[#10B981]/45" />
+            )}
+            <span
+              className={`relative flex h-14 w-14 items-center justify-center rounded-full shadow-md transition-colors ${
+                call.micMuted
+                  ? 'bg-white text-[#DC2626]'
+                  : 'bg-[#10B981] text-white ring-2 ring-white/70'
+              }`}
+            >
+              {call.micMuted ? <MicOff className="h-6 w-6" /> : <Mic className="h-6 w-6" />}
+            </span>
+          </span>
+          <span className="text-[11px] font-medium leading-tight text-white drop-shadow-xs">
+            {call.micMuted ? 'Выкл.' : 'Микр.'}
+          </span>
+        </button>
+
+        {/* Звук собеседника */}
+        <button
+          type="button"
+          onClick={onToggleSpeakerMute}
+          className="flex w-15 flex-col items-center gap-1.5"
+        >
+          <span
+            className={`flex h-14 w-14 items-center justify-center rounded-full backdrop-blur-md transition-colors ${
+              call.speakerMuted
+                ? 'bg-white text-[#DC2626]'
+                : 'bg-black/35 text-white hover:bg-black/50'
+            }`}
+          >
+            {call.speakerMuted ? (
+              <VolumeX className="h-6 w-6" />
+            ) : (
+              <Volume2 className="h-6 w-6" />
+            )}
+          </span>
+          <span className="text-[11px] font-medium leading-tight text-white drop-shadow-xs">
+            Звук
+          </span>
+        </button>
+
+        {/* Кнопка переключения видео */}
+        <button
+          type="button"
+          onClick={onToggleVideo}
+          className="flex w-15 flex-col items-center gap-1.5"
+        >
+          <span
+            className={`flex h-14 w-14 items-center justify-center rounded-full backdrop-blur-md transition-colors ${
+              call.videoEnabled
+                ? 'bg-white text-[#0058D6]'
+                : 'bg-black/35 text-white hover:bg-black/50'
+            }`}
+          >
+            {call.videoEnabled ? (
+              <Video className="h-6 w-6" />
+            ) : (
+              <VideoOff className="h-6 w-6" />
+            )}
+          </span>
+          <span className="text-[11px] font-medium leading-tight text-white drop-shadow-xs">
+            Видео
+          </span>
+        </button>
+
+        {/* Переворот камеры — показывается ТОЛЬКО когда видео включено */}
+        {call.videoEnabled && (
+          <button
+            type="button"
+            onClick={onToggleCameraFacing}
+            className="flex w-15 flex-col items-center gap-1.5"
+          >
+            <span className="flex h-14 w-14 items-center justify-center rounded-full bg-black/35 text-white backdrop-blur-md transition-colors hover:bg-black/50">
+              <SwitchCamera className="h-6 w-6" />
+            </span>
+            <span className="text-[11px] font-medium leading-tight text-white drop-shadow-xs">
+              {isFrontCamera ? 'Передн.' : 'Задн.'}
+            </span>
+          </button>
         )}
+
+        {/* Завершить звонок */}
+        <button
+          type="button"
+          onClick={onEnd}
+          className="flex w-15 flex-col items-center gap-1.5"
+        >
+          <span className="flex h-14 w-14 items-center justify-center rounded-full bg-[#EF4444] text-white shadow-lg hover:bg-[#DC2626]">
+            <PhoneOff className="h-6 w-6" />
+          </span>
+          <span className="text-[11px] font-medium leading-tight text-white drop-shadow-xs">
+            Завершить
+          </span>
+        </button>
       </div>
     </div>
   );
