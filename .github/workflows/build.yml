@@ -57,8 +57,10 @@ jobs:
           distribution: temurin
           java-version: '21'
 
-      - name: Настройка Android SDK
+      - name: Настройка Android SDK (без устаревшего пакета tools)
         uses: android-actions/setup-android@v3
+        with:
+          packages: 'platform-tools platforms;android-35 build-tools;35.0.0'
 
       - name: Установка зависимостей и сборка веб-оболочки
         run: |
