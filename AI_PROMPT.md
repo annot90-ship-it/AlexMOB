@@ -198,3 +198,6 @@ Workflow `.github/workflows/build-golden-dialogue-library.yml` скачивае�
 
 
 Примечание к запуску benchmark: первый workflow run `51666038657` завершился на setup-python из-за `cache: pip` без requirements.txt/pyproject.toml. Удалён cache option; повторный run `51666103261` запущен. См. HISTORY.md.
+
+
+В benchmark добавлены 20 фиксированных русскоязычных смысловых probe-запросов. Результаты top-5 сохраняются в `semantic_probe_results.json` для ручной оценки соответствия. Не считать cosine similarity доказательством корректности ответа; не включать случайный выбор без порога релевантности и fallback.
