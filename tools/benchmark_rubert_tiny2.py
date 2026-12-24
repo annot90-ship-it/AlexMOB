@@ -1,0 +1,131 @@
+#!/usr/bin/env python3
+"""Benchmark Russian semantic retrieval with cointegrated/rubert-tiny2 ONNX.
+
+Reads an AlexMOB .alexlib.json bundle as a streaming JSON array, embeds a
+bounded sample of queries, builds a temporary HNSW index and reports latency
+and nearest-neighbour examples. This is a benchmark artifact, not app runtime.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import time
+from pathlib import Path
+
+import hnswlib
+import numpy as np
+import onnxruntime as ort
+from transformers import AutoTokenizer
+
+
+def read_queries(path: Path, limit: int) -> list[str]:
+    import ijson
+    result: list[str] = []
+    with path.open("rb") as stream:
+        for item in ijson.items(stream, "entries.item"):
+            query = item.get("query")
+            if isinstance(query, str) and len(query.strip()) >= 4:
+                result.append(query.strip())
+                if len(result) >= limit:
+                    break
+    return result
+
+
+def embed_batch(session, tokenizer, texts: list[str], batch_size: int) -> np.ndarray:
+    output_name = session.get_outputs()[0].name
+    chunks = []
+    input_names = {item.name for item in session.get_inputs()}
+    for start in range(0, len(texts), batch_size):
+        batch = tokenizer(
+            texts[start:start + batch_size],
+            padding=True,
+            truncation=True,
+            max_length=64,
+            return_tensors="np",
+        )
+        feed = {k: v.astype(np.int64) for k, v in batch.items() if k in input_names}
+        hidden = session.run([output_name], feed)[0]
+        vectors = hidden[:, 0, :].astype(np.float32)
+        norms = np.linalg.norm(vectors, axis=1, keepdims=True)
+        vectors /= np.maximum(norms, 1e-12)
+        chunks.append(vectors)
+    return np.concatenate(chunks, axis=0)
+
+
+def main() -> None:
+    p = argparse.ArgumentParser()
+    p.add_argument("bundle", type=Path)
+    p.add_argument("--model-dir", type=Path, required=True)
+    p.add_argument("--limit", type=int, default=20_000)
+    p.add_argument("--batch-size", type=int, default=64)
+    p.add_argument("--output-dir", type=Path, default=Path("semantic-benchmark"))
+    args = p.parse_args()
+    args.output_dir.mkdir(parents=True, exist_ok=True)
+
+    onnx_path = args.model_dir / "model_quantized.onnx"
+    tokenizer = AutoTokenizer.from_pretrained("cointegrated/rubert-tiny2")
+    options = ort.SessionOptions()
+    options.intra_op_num_threads = 2
+    session = ort.InferenceSession(str(onnx_path), sess_options=options, providers=["CPUExecutionProvider"])
+
+    texts = read_queries(args.bundle, args.limit)
+    if len(texts) < 100:
+        raise SystemExit(f"Not enough usable queries for benchmark: {len(texts)}")
+    started = time.perf_counter()
+    vectors = embed_batch(session, tokenizer, texts, args.batch_size)
+    embedding_seconds = time.perf_counter() - started
+
+    index = hnswlib.Index(space="cosine", dim=int(vectors.shape[1]))
+    index.init_index(max_elements=len(texts), ef_construction=120, M=16)
+    index.add_items(vectors, np.arange(len(texts)))
+    index.set_ef(64)
+    index_path = args.output_dir / "rubert_tiny2_sample_hnsw.bin"
+    index.save_index(str(index_path))
+
+    latencies = []
+    neighbours = []
+    test_count = min(100, len(texts))
+    for i in range(test_count):
+        t0 = time.perf_counter()
+        labels, distances = index.knn_query(vectors[i], k=min(6, len(texts)))
+        latencies.append((time.perf_counter() - t0) * 1000)
+        neighbours.append({
+            "query": texts[i],
+            "matches": [
+                {"text": texts[int(label)], "similarity": round(1.0 - float(distance), 4)}
+                for label, distance in zip(labels[0], distances[0])
+                if int(label) != i
+            ][:5],
+        })
+    lat = np.asarray(latencies)
+    report = {
+        "model": "cointegrated/rubert-tiny2",
+        "embedding_dimension": int(vectors.shape[1]),
+        "model_file_bytes": onnx_path.stat().st_size,
+        "query_count": len(texts),
+        "embedding_batch_size": args.batch_size,
+        "embedding_total_seconds": round(embedding_seconds, 2),
+        "embedding_queries_per_second": round(len(texts) / max(embedding_seconds, 1e-9), 2),
+        "hnsw_index_bytes": index_path.stat().st_size,
+        "hnsw_query_latency_ms": {
+            "median": round(float(np.median(lat)), 3),
+            "p95": round(float(np.percentile(lat, 95)), 3),
+            "max": round(float(np.max(lat)), 3),
+        },
+        "important_limitations": [
+            "Benchmark is on a GitHub runner, not the target Android phone.",
+            "HNSW index is a prototype artifact; it is not yet wired into the Android app.",
+            "Top-neighbour examples require semantic/manual review before selecting a final mobile index.",
+        ],
+    }
+    (args.output_dir / "semantic_benchmark_report.json").write_text(
+        json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8"
+    )
+    (args.output_dir / "nearest_neighbours_sample.json").write_text(
+        json.dumps(neighbours, ensure_ascii=False, indent=2), encoding="utf-8"
+    )
+    print(json.dumps(report, ensure_ascii=False, indent=2))
+
+
+if __name__ == "__main__":
+    main()
