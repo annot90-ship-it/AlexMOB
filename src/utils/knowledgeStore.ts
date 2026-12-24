@@ -17,7 +17,7 @@ import { ALEX_APP_VERSION } from './wifiProtocol';
 
 export const KNOWLEDGE_BUDGET_BYTES = 1024 * 1024 * 1024; // 1 ГБ бюджет для базы знаний
 const DB_NAME = 'alexmob_knowledge_db_v1';
-const DB_VERSION = 1;
+const DB_VERSION = 2;
 const STORE_ENTRIES = 'entries';
 const STORE_META = 'meta';
 const META_BACKUP_KEY = 'last_public_backup';
@@ -74,6 +74,12 @@ function openDb(): Promise<IDBDatabase> {
         const store = db.createObjectStore(STORE_ENTRIES, { keyPath: 'id' });
         store.createIndex('scope', 'scope', { unique: false });
       }
+      if (db.objectStoreNames.contains(STORE_ENTRIES)) {
+        const store = req.transaction?.objectStore(STORE_ENTRIES);
+        if (store && !store.indexNames.contains('searchTokens')) {
+          store.createIndex('searchTokens', 'searchTokens', { unique: false, multiEntry: true });
+        }
+      }
       if (!db.objectStoreNames.contains(STORE_META)) {
         db.createObjectStore(STORE_META, { keyPath: 'key' });
       }
@@ -106,7 +112,11 @@ async function idbPutEntries(entries: KnowledgeEntry[]): Promise<void> {
       const tx = db.transaction(STORE_ENTRIES, 'readwrite');
       const store = tx.objectStore(STORE_ENTRIES);
       for (const entry of entries) {
-        store.put(entry);
+        const searchTokens = Array.from(new Set([
+          ...extractStems(entry.query),
+          ...entry.triggers.flatMap((trigger) => Array.from(extractStems(trigger))),
+        ]));
+        store.put({ ...entry, searchTokens });
       }
       tx.oncomplete = () => resolve();
       tx.onerror = () => reject(tx.error);
@@ -209,6 +219,29 @@ export async function ensureKnowledgeInitialized(): Promise<KnowledgeEntry[]> {
     initialized = true;
   }
   return all;
+}
+
+export async function initializeKnowledgeStore(): Promise<void> {
+  const db = await openDb();
+  const existing = await new Promise<Set<string>>((resolve, reject) => {
+    const tx = db.transaction(STORE_ENTRIES, 'readonly');
+    const store = tx.objectStore(STORE_ENTRIES);
+    const ids = new Set<string>();
+    let pending = STARTER_KNOWLEDGE.length;
+    if (pending === 0) { resolve(ids); return; }
+    for (const starter of STARTER_KNOWLEDGE) {
+      const request = store.getKey(starter.id);
+      request.onsuccess = () => {
+        if (request.result) ids.add(starter.id);
+        pending--;
+        if (pending === 0) resolve(ids);
+      };
+      request.onerror = () => reject(request.error);
+    }
+    tx.onerror = () => reject(tx.error);
+  });
+  const missing = STARTER_KNOWLEDGE.filter((entry) => !existing.has(entry.id));
+  if (missing.length) await idbPutEntries(missing);
 }
 
 export async function getAllKnowledgeEntries(): Promise<KnowledgeEntry[]> {
@@ -344,6 +377,30 @@ export function matchKnowledgeReply(
   }
 
   return best;
+}
+
+export async function findKnowledgeReply(input: string): Promise<KnowledgeEntry | null> {
+  const normInput = normalizeText(input);
+  if (!normInput || normInput.length < 2) return null;
+  const tokens = Array.from(extractStems(normInput)).slice(0, 5);
+  const db = await openDb();
+  const candidates = new Map<string, KnowledgeEntry>();
+  await Promise.all(tokens.map((token) => new Promise<void>((resolve, reject) => {
+    const tx = db.transaction(STORE_ENTRIES, 'readonly');
+    const index = tx.objectStore(STORE_ENTRIES).index('searchTokens');
+    const request = index.openCursor(IDBKeyRange.only(token));
+    let count = 0;
+    request.onsuccess = () => {
+      const cursor = request.result;
+      if (!cursor || count >= 1200) { resolve(); return; }
+      const entry = cursor.value as KnowledgeEntry;
+      candidates.set(entry.id, entry);
+      count++;
+      cursor.continue();
+    };
+    request.onerror = () => reject(request.error);
+  })));
+  return matchKnowledgeReply(input, Array.from(candidates.values()));
 }
 
 export async function saveOwnerKnowledgePair(params: {
