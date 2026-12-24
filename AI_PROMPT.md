@@ -195,3 +195,6 @@ Workflow `.github/workflows/build-golden-dialogue-library.yml` скачивае�
 Выбран экспериментальный encoder `cointegrated/rubert-tiny2`: русскоязычная модель с sentence embeddings; модельная карточка показывает CLS-вектор 312 измерений и L2-нормализацию. Исходные веса около 118 MB, реальный INT8 ONNX размер должен быть измерен. Добавлены `tools/benchmark_rubert_tiny2.py` и `.github/workflows/benchmark-semantic-search.yml`: export ONNX, dynamic INT8 quantization, embeddings до 20k примеров, HNSW прототип, latency/size report и nearest-neighbour sample. Подробности: `reports/semantic-search-rubert-tiny2-stage-2026-12-24.md`.
 
 Это пока benchmark pipeline, не интеграция в APK. Не обещать 5 ms. 500k × 312 × 1 byte = около 156 MB только для INT8 векторов, не считая ANN index, текстов и модели. Перед интеграцией требуется Android ANN implementation and device benchmark. Существующий IndexedDB keyword search остаётся резервом.
+
+
+Примечание к запуску benchmark: первый workflow run `51666038657` завершился на setup-python из-за `cache: pip` без requirements.txt/pyproject.toml. Удалён cache option; повторный run `51666103261` запущен. См. HISTORY.md.
