@@ -71,8 +71,11 @@ public final class AlexWakeWordService extends Service {
     private static final long FOLLOW_UP_RESTART_MS = 220L;
     private static final long TTS_SAFETY_MS = 15000L;
     private static final long POST_TTS_COOLDOWN_MS = 250L;
+    private static final long APP_LAUNCH_REDUCED_LOAD_MS = 15_000L;
+    private static final long APP_LAUNCH_RESTART_DELAY_MS = 1_800L;
 
     private static volatile boolean running = false;
+    private static volatile long reducedLoadUntilMs = 0L;
 
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private SpeechRecognizer recognizer;
@@ -102,6 +105,10 @@ public final class AlexWakeWordService extends Service {
             });
         }
     };
+
+    public static void enterAppLaunchCooldown() {
+        reducedLoadUntilMs = System.currentTimeMillis() + APP_LAUNCH_REDUCED_LOAD_MS;
+    }
 
     public static boolean isRunning() {
         return running;
@@ -394,6 +401,9 @@ public final class AlexWakeWordService extends Service {
 
     private void scheduleRestart(long delayMs) {
         if (!running || !isEnabled(this)) return;
+        if (System.currentTimeMillis() < reducedLoadUntilMs) {
+            delayMs = Math.max(delayMs, APP_LAUNCH_RESTART_DELAY_MS);
+        }
         mainHandler.removeCallbacks(restartRunnable);
         mainHandler.postDelayed(restartRunnable, delayMs);
     }
