@@ -125,13 +125,25 @@ public final class AlexNativeWakeBridge {
     }
 
     public void dispatchWakeEvent(String eventType, String command) {
+        dispatchWakeEvent(eventType, command, 0);
+    }
+
+    private void dispatchWakeEvent(String eventType, String command, int attempt) {
         mainHandler.post(() -> {
             WebView wv = webViewRef.get();
             if (wv == null) return;
-            String js = "window.__alexOnWakeEvent && window.__alexOnWakeEvent("
+            String js = "(function(){if(typeof window.__alexOnWakeEvent==='function'){"
+                    + "window.__alexOnWakeEvent("
                     + JSONObject.quote(eventType != null ? eventType : "") + ","
-                    + JSONObject.quote(command != null ? command : "") + ");";
-            wv.evaluateJavascript(js, null);
+                    + JSONObject.quote(command != null ? command : "") + ");return true;}return false;})();";
+            wv.evaluateJavascript(js, result -> {
+                if (!"true".equals(result) && attempt < 12) {
+                    mainHandler.postDelayed(
+                            () -> dispatchWakeEvent(eventType, command, attempt + 1),
+                            250L
+                    );
+                }
+            });
         });
     }
 
