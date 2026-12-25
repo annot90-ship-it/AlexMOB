@@ -700,3 +700,5 @@ Workflow `.github/workflows/build-golden-dialogue-library.yml` скачивае�
 - Ограничения остаются: Android SpeechRecognizer, а не персональная KWS; образцы голоса не обучают модель; системное «Я слушаю» не использует выбранный Piper preset; ducking зависит от стороннего приложения. TikTok ANR отложен.
 
 - Промежуточная проверка Java-изменений завершена успешно: GitHub Actions run #133 (ID 51800635028) завершился с `success` для веб-job и Android APK job. Этот запуск собран на версии 0.13.5 и не включал последнюю правку retry в `AlexNativeWakeBridge`; окончательную проверку всего состава 0.14.0 выполняет run #139 (ID 51800957608).
+
+- **Итоговая проверка 0.14.0:** Actions run #139 (ID 51800957608) завершился успешно по обоим job: TypeScript/web и Android APK. Артефакт `AlexMOB-v0.14.0-b139` (artifact ID `17854990885`) загружен и извлечён; APK: `AlexMOB-v0.14.0-b139.apk`, размер 269,792,196 байт, SHA-256 `88554e4130d0a7bf3856b871bfe0fadca61daf8beef493bbb0c07263d1a1f8e8`. ZIP-проверка APK прошла без ошибок. Следующий этап — пользовательская проверка на Redmi Note 8T; реальное поведение микрофона, ducking и wake-цикла нельзя подтвердить одним CI.
