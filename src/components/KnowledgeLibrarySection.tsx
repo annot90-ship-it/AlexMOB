@@ -51,10 +51,8 @@ export function KnowledgeLibrarySection({
   const nativeShareAvailable = isNativeLibraryShareReady();
 
   const refresh = async () => {
-    const [nextEntries, nextStats] = await Promise.all([
-      getAllKnowledgeEntries(),
-      getKnowledgeStats(),
-    ]);
+    const nextEntries = await getAllKnowledgeEntries();
+    const nextStats = await getKnowledgeStats(nextEntries);
     setEntries(nextEntries);
     setStats(nextStats);
     onEntriesChanged?.(nextEntries);

@@ -41,7 +41,9 @@ public class AlexNativeTtsBridge {
 
     private OfflineTts currentTts = null;
     private String currentModelKey = "";
+    private final Object trackLock = new Object();
     private volatile AudioTrack currentTrack = null;
+    private volatile Boolean cachedAvailable = null;
 
     public AlexNativeTtsBridge(Context context) {
         this.appContext = context.getApplicationContext();
@@ -59,16 +61,23 @@ public class AlexNativeTtsBridge {
 
     @JavascriptInterface
     public boolean isAvailable() {
+        Boolean cached = cachedAvailable;
+        if (cached != null) return cached;
         try {
             String[] list = appContext.getAssets().list(ASSETS_ROOT);
-            if (list == null) return false;
-            for (String item : list) {
-                if (item.endsWith(".onnx")) {
-                    return true;
+            boolean found = false;
+            if (list != null) {
+                for (String item : list) {
+                    if (item.endsWith(".onnx")) {
+                        found = true;
+                        break;
+                    }
                 }
             }
-            return false;
+            cachedAvailable = found;
+            return found;
         } catch (IOException e) {
+            cachedAvailable = false;
             return false;
         }
     }
@@ -261,7 +270,8 @@ public class AlexNativeTtsBridge {
                 AudioFormat.CHANNEL_OUT_MONO,
                 AudioFormat.ENCODING_PCM_16BIT
         );
-        int bufSize = Math.max(minBuf, pcm.length * 2);
+        int chunkShorts = Math.max(1024, minBuf / 4);
+        int bufSize = Math.max(minBuf * 2, chunkShorts * 2);
 
         AudioTrack track = new AudioTrack.Builder()
                 .setAudioAttributes(new AudioAttributes.Builder()
@@ -274,52 +284,76 @@ public class AlexNativeTtsBridge {
                         .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
                         .build())
                 .setBufferSizeInBytes(bufSize)
-                .setTransferMode(AudioTrack.MODE_STATIC)
+                .setTransferMode(AudioTrack.MODE_STREAM)
                 .build();
 
-        if (requestSeq.get() != seq) {
-            track.release();
-            return;
-        }
-
-        currentTrack = track;
-        track.write(pcm, 0, pcm.length);
-        track.play();
-
-        long durationMs = (long) ((pcm.length * 1000.0) / sampleRate) + 120;
-        long waited = 0;
-        while (waited < durationMs && requestSeq.get() == seq) {
-            try {
-                Thread.sleep(40);
-            } catch (InterruptedException ignored) {
-                break;
+        synchronized (trackLock) {
+            if (requestSeq.get() != seq) {
+                track.release();
+                return;
             }
-            waited += 40;
+            currentTrack = track;
+            track.play();
         }
 
-        if (currentTrack == track) {
-            currentTrack = null;
-        }
+        int offset = 0;
         try {
-            track.stop();
+            while (offset < pcm.length && requestSeq.get() == seq) {
+                int toWrite = Math.min(chunkShorts, pcm.length - offset);
+                int written = 0;
+                synchronized (trackLock) {
+                    if (currentTrack != track || requestSeq.get() != seq) break;
+                    written = track.write(pcm, offset, toWrite);
+                }
+                if (written <= 0) break;
+                offset += written;
+            }
+            // Ждём фактического доигрывания буфера, чтобы конец фразы не обрезался.
+            long maxWaitMs = (long) ((bufSize * 1000.0) / (sampleRate * 2.0)) + 250L;
+            long waited = 0L;
+            while (requestSeq.get() == seq && waited < maxWaitMs) {
+                int head;
+                synchronized (trackLock) {
+                    if (currentTrack != track) break;
+                    head = track.getPlaybackHeadPosition();
+                }
+                if (head >= offset) break;
+                Thread.sleep(25);
+                waited += 25;
+            }
         } catch (Throwable ignored) {
-        }
-        try {
-            track.release();
-        } catch (Throwable ignored) {
+        } finally {
+            synchronized (trackLock) {
+                if (currentTrack == track) {
+                    currentTrack = null;
+                    try {
+                        track.stop();
+                    } catch (Throwable ignored) {
+                    }
+                    try {
+                        track.release();
+                    } catch (Throwable ignored) {
+                    }
+                }
+            }
         }
     }
 
     private void stopCurrentTrack() {
-        AudioTrack track = currentTrack;
-        currentTrack = null;
-        if (track != null) {
-            try {
-                track.pause();
-                track.flush();
-                track.stop();
-                track.release();
-            } catch (Throwable ignored) {
+        synchronized (trackLock) {
+            AudioTrack track = currentTrack;
+            currentTrack = null;
+            if (track != null) {
+                try {
+                    track.pause();
+                    track.flush();
+                    track.stop();
+                } catch (Throwable ignored) {
+                }
+                try {
+                    track.release();
+                } catch (Throwable ignored) {
+                }
             }
         }
     }

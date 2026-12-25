@@ -1,4 +1,4 @@
-import { useRef, useState, type ChangeEvent, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
 import {
   Check,
   CheckCheck,
@@ -80,7 +80,28 @@ export function ChatView({
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const recordTimerRef = useRef<number | null>(null);
+  const voiceStartedAtRef = useRef<number>(0);
   const audioChunksRef = useRef<Blob[]>([]);
+  const createdObjectUrlsRef = useRef<Set<string>>(new Set());
+
+  useEffect(() => {
+    const urls = createdObjectUrlsRef.current;
+    return () => {
+      if (recordTimerRef.current !== null) {
+        window.clearInterval(recordTimerRef.current);
+        recordTimerRef.current = null;
+      }
+      if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
+        try {
+          mediaRecorderRef.current.stop();
+        } catch {
+          // уже остановлен
+        }
+      }
+      urls.forEach((url) => URL.revokeObjectURL(url));
+      urls.clear();
+    };
+  }, []);
 
   const selectedPeer = peers.find((d) => d.id === selectedPeerId) ?? peers[0];
 
@@ -120,6 +141,7 @@ export function ChatView({
     const file = e.target.files?.[0];
     if (!file || !selectedPeer) return;
     const url = URL.createObjectURL(file);
+    createdObjectUrlsRef.current.add(url);
     const kind: ChatMessage['kind'] = file.type.startsWith('image/')
       ? 'image'
       : file.type.startsWith('video/')
@@ -151,8 +173,12 @@ export function ChatView({
     if (!selectedPeer || !selectedPeer.allowed) return;
     setIsRecordingVoice(true);
     setVoiceSeconds(0);
+    voiceStartedAtRef.current = Date.now();
     audioChunksRef.current = [];
 
+    if (recordTimerRef.current !== null) {
+      window.clearInterval(recordTimerRef.current);
+    }
     recordTimerRef.current = window.setInterval(() => {
       setVoiceSeconds((s) => s + 1);
     }, 1000);
@@ -166,27 +192,40 @@ export function ChatView({
         };
         recorder.onstop = () => {
           stream.getTracks().forEach((t) => t.stop());
-          const blob = new Blob(audioChunksRef.current, { type: 'audio/webm' });
+          const elapsedSec = Math.max(
+            1,
+            Math.round((Date.now() - voiceStartedAtRef.current) / 1000)
+          );
+          const blob = new Blob(audioChunksRef.current, { type: recorder.mimeType || 'audio/webm' });
           const url = blob.size > 0 ? URL.createObjectURL(blob) : '';
+          if (url) createdObjectUrlsRef.current.add(url);
           onSendMessage(
             selectedPeer.id,
             'Голосовое сообщение',
             politenessDefault,
             {
               name: 'Голосовое сообщение',
-              mimeType: 'audio/webm',
+              mimeType: recorder.mimeType || 'audio/webm',
               url,
               sizeBytes: blob.size,
-              durationSec: Math.max(1, voiceSeconds),
+              durationSec: elapsedSec,
             },
             'voice_note'
           );
         };
         recorder.start();
         mediaRecorderRef.current = recorder;
+      } else {
+        throw new Error('Запись недоступна');
       }
     } catch {
       mediaRecorderRef.current = null;
+      if (recordTimerRef.current !== null) {
+        window.clearInterval(recordTimerRef.current);
+        recordTimerRef.current = null;
+      }
+      setIsRecordingVoice(false);
+      setVoiceSeconds(0);
     }
   };
 
@@ -195,7 +234,12 @@ export function ChatView({
       window.clearInterval(recordTimerRef.current);
       recordTimerRef.current = null;
     }
-    const recordedSec = Math.max(1, voiceSeconds);
+    const recordedSec = Math.max(
+      1,
+      voiceStartedAtRef.current > 0
+        ? Math.round((Date.now() - voiceStartedAtRef.current) / 1000)
+        : voiceSeconds
+    );
     setIsRecordingVoice(false);
     setVoiceSeconds(0);
 

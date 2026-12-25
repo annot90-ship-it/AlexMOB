@@ -17,7 +17,6 @@ import type {
   ChatMessage,
   ConversationEntry,
   DeviceProfile,
-  KnowledgeEntry,
   KnowledgeScope,
   MediaAttachment,
   PersistedState,
@@ -26,7 +25,6 @@ import type {
   TimerItem,
 } from './types';
 import {
-  ensureKnowledgeInitialized,
   findKnowledgeReply,
   initializeKnowledgeStore,
   saveOwnerKnowledgePair,
@@ -72,7 +70,6 @@ export function App() {
   const [showInfo, setShowInfo] = useState(false);
   const [activeCall, setActiveCall] = useState<ActiveCall | null>(null);
   const [scanStatusText, setScanStatusText] = useState<string | null>(null);
-  const [knowledgeEntries, setKnowledgeEntries] = useState<KnowledgeEntry[]>([]);
   const [lastUserQuery, setLastUserQuery] = useState<string>('');
 
   useEffect(() => {
@@ -95,6 +92,11 @@ export function App() {
   const seenIncomingIdsRef = useRef<Set<string>>(
     new Set(state.messages.map((m) => m.id))
   );
+  const timersRef = useRef<TimerItem[]>(state.timers);
+
+  useEffect(() => {
+    timersRef.current = state.timers;
+  }, [state.timers]);
 
   const { engine } = useMemo(() => createAssistantRuntime(OFFLINE_GUIDES), []);
 
@@ -464,47 +466,55 @@ export function App() {
   // Таймеры с голосовым повтором 10 -> 20 -> 30 сек до подтверждения
   useEffect(() => {
     const intervalId = window.setInterval(() => {
+      const currentTimers = timersRef.current;
+      if (currentTimers.length === 0) return;
+
       let speechToTrigger: string | null = null;
+      let changed = false;
       const greet = activeDevice.ownerGreeting.trim()
         ? `${activeDevice.ownerGreeting.trim()}, `
         : '';
 
-      setState((prev) => {
-        let changed = false;
-        const nextTimers = prev.timers.map((timer): TimerItem => {
-          if (timer.status === 'running') {
-            changed = true;
-            if (timer.remainingSec <= 1) {
+      const nextTimers = currentTimers.map((timer): TimerItem => {
+        if (timer.status === 'running') {
+          changed = true;
+          if (timer.remainingSec <= 1) {
+            if (!speechToTrigger) {
               speechToTrigger = `${greet}таймер: ${timer.label}. Вы услышали?`;
-              return {
-                ...timer,
-                remainingSec: 0,
-                status: 'ringing',
-                repeatStep: 0,
-                nextRepeatInSec: 10,
-              };
             }
-            return { ...timer, remainingSec: timer.remainingSec - 1 };
+            return {
+              ...timer,
+              remainingSec: 0,
+              status: 'ringing',
+              repeatStep: 0,
+              nextRepeatInSec: 10,
+            };
           }
-          if (timer.status === 'ringing') {
-            changed = true;
-            if (timer.nextRepeatInSec <= 1) {
-              const nextStep = Math.min(2, timer.repeatStep + 1);
-              const nextGap = nextStep === 1 ? 20 : 30;
+          return { ...timer, remainingSec: timer.remainingSec - 1 };
+        }
+        if (timer.status === 'ringing') {
+          changed = true;
+          if (timer.nextRepeatInSec <= 1) {
+            const nextStep = Math.min(2, timer.repeatStep + 1);
+            const nextGap = nextStep === 1 ? 20 : 30;
+            if (!speechToTrigger) {
               speechToTrigger = `Повторяю: ${timer.label}. Пожалуйста, подтвердите.`;
-              return {
-                ...timer,
-                repeatStep: nextStep,
-                nextRepeatInSec: nextGap,
-              };
             }
-            return { ...timer, nextRepeatInSec: timer.nextRepeatInSec - 1 };
+            return {
+              ...timer,
+              repeatStep: nextStep,
+              nextRepeatInSec: nextGap,
+            };
           }
-          return timer;
-        });
-
-        return changed ? { ...prev, timers: nextTimers } : prev;
+          return { ...timer, nextRepeatInSec: timer.nextRepeatInSec - 1 };
+        }
+        return timer;
       });
+
+      if (changed) {
+        timersRef.current = nextTimers;
+        setState((prev) => ({ ...prev, timers: nextTimers }));
+      }
 
       if (speechToTrigger) {
         speakForDevice(activeDevice, speechToTrigger, true);
@@ -691,9 +701,31 @@ export function App() {
       ) {
         const target = findTargetDevice(cleaned, state.peers, activeDevice.id);
         if (target) {
-          const messageBody = cleaned
-            .replace(/^(передай|скажи|напиши|отправь)\s+\S+[\s,:-]*/i, '')
-            .trim();
+          let messageBody = cleaned.replace(
+            /^(передай|скажи|напиши|отправь)\s+(?:для\s+)?/i,
+            ''
+          );
+          const nameCandidates = [
+            target.ownerName.trim(),
+            target.assistantName.trim(),
+            target.ownerGreeting.trim(),
+          ]
+            .filter((n) => n.length >= 2)
+            .sort((a, b) => b.length - a.length);
+          let strippedName = false;
+          for (const candidate of nameCandidates) {
+            const escaped = candidate.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+            const nameRegex = new RegExp(`^${escaped}[\\s,:-]*`, 'i');
+            if (nameRegex.test(messageBody)) {
+              messageBody = messageBody.replace(nameRegex, '');
+              strippedName = true;
+              break;
+            }
+          }
+          if (!strippedName) {
+            messageBody = messageBody.replace(/^\S+[\s,:-]*/, '');
+          }
+          messageBody = messageBody.trim();
           if (messageBody) {
             handleSendMessage(target.id, messageBody, state.settings.politenessDefault);
             setActiveTab('chat');
@@ -854,6 +886,7 @@ export function App() {
       state.timers,
       state.peers,
       state.messages,
+      state.history,
       activeDevice,
       activeCall,
       appendHistory,
@@ -1066,8 +1099,6 @@ export function App() {
   const handleSaveKnowledge = useCallback(
     async (query: string, answer: string, scope: KnowledgeScope) => {
       await saveOwnerKnowledgePair({ query, answer, scope });
-      const updated = await ensureKnowledgeInitialized();
-      setKnowledgeEntries(updated);
     },
     []
   );
@@ -1206,7 +1237,6 @@ export function App() {
               speakRussian(text, device.voice, mode)
             }
             onResetAllData={handleResetAllData}
-            onKnowledgeChanged={(entries) => setKnowledgeEntries(entries)}
           />
         )}
       </main>

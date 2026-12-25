@@ -411,3 +411,19 @@ Workflow `.github/workflows/build-golden-dialogue-library.yml` скачивае�
 - Версия приложения повышена с 0.10.0 до 0.11.0 в `package.json` и `src/utils/wifiProtocol.ts`.
 - Workflow теперь получает `versionName` из `package.json`, чтобы итоговый APK имел строго версию 0.11.0; автоматический versionCode по номеру запуска сохранён.
 - После этого изменения требуется финальный Actions run и проверка обоих jobs и артефакта APK. Не считать релиз готовым до успешного завершения этой сборки.
+
+
+## Аудит и исправления стабильности 0.11.0 — 2026-12-25
+- Выполнена статическая проверка веб-кода (`src/`), нативных мостов (`android-native/`) и `.github/workflows/build.yml` без повышения версии (`0.11.0` сохранена, поведение `Qwen` в фоне с idle-timeout 90 сек и `versionCode = 100 + github.run_number` сохранены).
+- Исправлено:
+  - `src/App.tsx`: запуск озвучки сработавшего таймера вынесен из updater-функции `setState` через `timersRef`; добавлен `state.history` в зависимости `handleCommand`; удалён неиспользуемый `knowledgeEntries`; уточнён разбор адресата в командах «передай/напиши/скажи/отправь».
+  - `src/utils/commandTools.ts`, `src/utils/safeMath.ts`, `src/utils/ruTextNormalizer.ts`: исправлены кириллические окончания в `parseTimerCommand`, границы слов в `findTargetDevice`, сужен перехват общих вопросов в `matchSmallTalkReply`, убрана замена `:` на деление в `safeMath.ts` и разделено чтение `мин.` и `м.` (метры) в нормализаторе TTS.
+  - `src/utils/knowledgeStore.ts`: кэширование соединения IndexedDB с обработкой `onclose`/`onversionchange`/`onblocked`; откат `idbReplacePublicEntries` удаляет строго записи со `scope !== 'private'` без `store.clear()`; добавлены fallback-ы в `initializeKnowledgeStore`, `backfillSearchTokens` и `findKnowledgeReply` (включая выборку личных записей и коротких запросов из стоп-слов).
+  - `src/components/ChatView.tsx`, `src/components/SettingsView.tsx`, `src/components/KnowledgeLibrarySection.tsx`: исправлено сохранение фактической длительности голосовых сообщений, сброс таймера при отказе микрофона и очистка `blob:` URL; добавлена подписка на `voiceschanged`; устранено двойное чтение базы знаний при обновлении статистики.
+  - `android-native/AlexNativeLlmBridge.java`: отдельный `fileWorker` для загрузки/импорта (не блокирует генерацию и выгрузку); ограничена частота `alex-llm-model-progress` (по изменению процента или раз в 250 мс); убран повторный/тройной пересчёт SHA-256; проверка `arm64-v8a` до старта загрузки/импорта.
+  - `android-native/AlexNativeSpeechBridge.java`: добавлены `EXTRA_PREFER_OFFLINE` и понятное сообщение для `ERROR_RECOGNIZER_BUSY`.
+  - `android-native/AlexNativeTtsBridge.java`: кэширование `isAvailable()`, перевод `AudioTrack` на `MODE_STREAM` с потокобезопасной блокировкой `trackLock` и ожиданием доигрывания хвоста буфера.
+  - `android-native/AlexNativeLibraryBridge.java`: запуск системного меню «Поделиться» через `activity.runOnUiThread(...)`.
+  - `android-native/AlexAccessibilityService.java`: возврат фактического результата `dispatchGesture(...)` и использование `WindowMetrics` на Android 11+ (API 30+).
+  - `.github/workflows/build.yml`: удалена дублирующая перезапись `versionCode` (оставлен единственный расчёт `100 + github.run_number`); добавлен `pickFirsts.add('**/libc++_shared.so')`; в `<queries>` добавлен `android.speech.RecognitionService`.
+- Ограничение среды: Android SDK, Gradle и эмулятор отсутствуют — компиляция APK и проверка на Redmi Note 8T требуют запуска GitHub Actions и теста на устройстве. Следующий шаг: отправить изменения в GitHub и проверить новый запуск `build.yml` (web + Android APK).

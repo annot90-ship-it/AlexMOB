@@ -95,10 +95,19 @@ export function SettingsView({
 
   const device =
     devices.find((d) => d.id === settings.activeDeviceId) ?? devices[0];
-  const voices = getRussianVoices();
+  const [voices, setVoices] = useState<SpeechSynthesisVoice[]>(() => getRussianVoices());
   const voiceSamples = device.voiceSamples ?? [];
   const nativeAppsAvailable = isNativeAppsReady();
 
+  useEffect(() => {
+    if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
+    const syncVoices = () => setVoices(getRussianVoices());
+    syncVoices();
+    window.speechSynthesis.addEventListener?.('voiceschanged', syncVoices);
+    return () => {
+      window.speechSynthesis.removeEventListener?.('voiceschanged', syncVoices);
+    };
+  }, []);
 
   useEffect(() => {
     setAccessibilityEnabled(isNativeAccessibilityEnabled());

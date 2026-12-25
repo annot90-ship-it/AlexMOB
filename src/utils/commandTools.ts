@@ -76,7 +76,7 @@ export function findOfflineGuide(
 export function parseTimerCommand(text: string): { durationSec: number; label: string } | null {
   const lower = text.toLowerCase();
   const match = lower.match(
-    /(?:таймер|напомни|поставь таймер)\s*(?:на|через)?\s*(\d+)\s*(секунд\w*|сек|с\b|минут\w*|мин|м\b|час\w*|ч\b)?(.*)$/i
+    /(?:таймер|напомни|поставь таймер)\s*(?:на|через)?\s*(\d+)\s*(секунд[а-яё]*|сек\.?|с(?=\s|$|[,.!?])|минут[а-яё]*|мин\.?|м(?=\s|$|[,.!?])|час[а-яё]*|ч\.?(?=\s|$|[,.!?]))?(.*)$/i
   );
   if (!match) return null;
 
@@ -113,7 +113,13 @@ export function findTargetDevice(
       device.ownerName.toLowerCase(),
       device.ownerGreeting.toLowerCase(),
     ].filter((s) => s.length >= 2);
-    if (checks.some((name) => lower.includes(name))) {
+    if (
+      checks.some((name) => {
+        const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        const re = new RegExp(`(^|[^a-zа-яё0-9])${escaped}($|[^a-zа-яё0-9])`, 'i');
+        return re.test(lower);
+      })
+    ) {
       return device;
     }
   }
@@ -155,10 +161,8 @@ export function matchSmallTalkReply(
   }
 
   if (
-    clean.includes('как дела') ||
-    clean.includes('как ты') ||
-    clean.includes('как сам') ||
-    clean.includes('как настроение')
+    /^(как дела|как ты|как сам|как настроение)(\s+алекс)?$/.test(clean) ||
+    clean === 'привет как дела'
   ) {
     return `${withGreet('Всё хорошо, работаю спокойно')}! Чем могу быть полезен?`;
   }
@@ -172,9 +176,7 @@ export function matchSmallTalkReply(
   }
 
   if (
-    clean.includes('кто ты') ||
-    clean.includes('как тебя зовут') ||
-    clean.includes('ты кто')
+    /^(кто ты|как тебя зовут|ты кто)(\s+такой)?$/.test(clean)
   ) {
     return `Я ваш помощник ${name}. Помогаю с таймерами, простыми расчётами, подсказками и сообщениями по домашнему Wi-Fi.`;
   }
@@ -183,7 +185,7 @@ export function matchSmallTalkReply(
     clean.includes('что ты умеешь') ||
     clean.includes('что умеешь') ||
     clean.includes('чем поможешь') ||
-    clean.includes('помощь')
+    /^(помощь|помоги|нужна помощь|справка)$/.test(clean)
   ) {
     return 'Могу поставить таймер, посчитать пример, подсказать по настройкам телефона, прочитать входящие сообщения в чате и связать вас по Wi-Fi.';
   }

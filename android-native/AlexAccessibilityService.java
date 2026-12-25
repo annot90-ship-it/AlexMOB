@@ -41,26 +41,35 @@ public final class AlexAccessibilityService extends AccessibilityService {
         AlexAccessibilityService service = instance;
         if (service == null || (!"up".equals(direction) && !"down".equals(direction))) return false;
         int safeCount = Math.max(1, Math.min(20, count));
-        service.dispatchSwipe(direction, safeCount);
-        return true;
+        return service.dispatchSwipe(direction, safeCount);
     }
 
-    private void dispatchSwipe(String direction, int remaining) {
-        if (remaining <= 0) return;
-        DisplayMetrics metrics = new DisplayMetrics();
+    private boolean dispatchSwipe(String direction, int remaining) {
+        if (remaining <= 0) return false;
         WindowManager manager = (WindowManager) getSystemService(WINDOW_SERVICE);
-        if (manager == null) return;
-        manager.getDefaultDisplay().getRealMetrics(metrics);
-        float x = metrics.widthPixels * 0.5f;
-        float startY = "up".equals(direction) ? metrics.heightPixels * 0.78f : metrics.heightPixels * 0.25f;
-        float endY = "up".equals(direction) ? metrics.heightPixels * 0.25f : metrics.heightPixels * 0.78f;
+        if (manager == null) return false;
+        int width;
+        int height;
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) {
+            Rect bounds = manager.getCurrentWindowMetrics().getBounds();
+            width = bounds.width();
+            height = bounds.height();
+        } else {
+            DisplayMetrics metrics = new DisplayMetrics();
+            manager.getDefaultDisplay().getRealMetrics(metrics);
+            width = metrics.widthPixels;
+            height = metrics.heightPixels;
+        }
+        float x = width * 0.5f;
+        float startY = "up".equals(direction) ? height * 0.78f : height * 0.25f;
+        float endY = "up".equals(direction) ? height * 0.25f : height * 0.78f;
         Path path = new Path();
         path.moveTo(x, startY);
         path.lineTo(x, endY);
         GestureDescription gesture = new GestureDescription.Builder()
                 .addStroke(new GestureDescription.StrokeDescription(path, 0, 350))
                 .build();
-        dispatchGesture(gesture, new GestureResultCallback() {
+        return dispatchGesture(gesture, new GestureResultCallback() {
             @Override
             public void onCompleted(GestureDescription description) {
                 if (remaining > 1) handler.postDelayed(() -> dispatchSwipe(direction, remaining - 1), 300);

@@ -22,7 +22,6 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.io.File;
-import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.net.HttpURLConnection;
@@ -59,6 +58,8 @@ public final class AlexNativeLlmBridge {
     private final File modelFile;
     private final ScheduledThreadPoolExecutor worker =
             new ScheduledThreadPoolExecutor(1);
+    private final ScheduledThreadPoolExecutor fileWorker =
+            new ScheduledThreadPoolExecutor(1);
     private final AtomicBoolean modelLoaded = new AtomicBoolean(false);
     private final AtomicBoolean destroyed = new AtomicBoolean(false);
 
@@ -77,15 +78,16 @@ public final class AlexNativeLlmBridge {
                 MODEL_FILE
         );
         worker.setRemoveOnCancelPolicy(true);
+        fileWorker.setRemoveOnCancelPolicy(true);
     }
 
 
     @JavascriptInterface
     public boolean startModelDownload(String sourceUrl, String expectedSha256) {
-        if (destroyed.get() || sourceUrl == null || !sourceUrl.startsWith("https://")
+        if (destroyed.get() || !isArm64Supported() || sourceUrl == null || !sourceUrl.startsWith("https://")
                 || !isValidSha256(expectedSha256)) return false;
         try {
-            worker.execute(() -> {
+            fileWorker.execute(() -> {
                 HttpURLConnection connection = null;
                 try {
                     File part = preparePartFile();
@@ -100,12 +102,13 @@ public final class AlexNativeLlmBridge {
                     if (connection.getURL() == null || !"https".equalsIgnoreCase(connection.getURL().getProtocol()))
                         throw new SecurityException("Разрешена только HTTPS-загрузка.");
                     long total = connection.getContentLengthLong();
+                    String actualSha256;
                     try (InputStream input = connection.getInputStream();
                          FileOutputStream output = new FileOutputStream(part, false)) {
-                        copyAndDigest(input, output, total, expectedSha256);
+                        actualSha256 = copyAndDigest(input, output, total, expectedSha256);
                     }
-                    verifyAndInstall(part, expectedSha256);
-                    dispatchModelProgress("complete", 100, modelFile.length(), modelFile.length(), sha256File(modelFile), null);
+                    installVerifiedFile(part);
+                    dispatchModelProgress("complete", 100, modelFile.length(), modelFile.length(), actualSha256, null);
                 } catch (Throwable error) {
                     deletePartFile();
                     dispatchModelProgress("error", -1, 0, -1, null, safeErrorMessage(error));
@@ -119,7 +122,7 @@ public final class AlexNativeLlmBridge {
 
     @JavascriptInterface
     public boolean beginModelImport(String expectedSha256) {
-        if (destroyed.get() || !isValidSha256(expectedSha256)) return false;
+        if (destroyed.get() || !isArm64Supported() || !isValidSha256(expectedSha256)) return false;
         Activity activity = activityRef.get();
         if (activity == null) return false;
         pendingImportSha256 = expectedSha256.toLowerCase(Locale.ROOT);
@@ -143,18 +146,19 @@ public final class AlexNativeLlmBridge {
         }
         Uri uri = data.getData();
         try {
-            worker.execute(() -> {
+            fileWorker.execute(() -> {
                 try {
                     Activity activity = activityRef.get();
                     if (activity == null) throw new IllegalStateException("Приложение закрыто.");
+                    String actualSha256;
                     try (InputStream input = activity.getContentResolver().openInputStream(uri);
                          FileOutputStream output = new FileOutputStream(preparePartFile(), false)) {
                         if (input == null) throw new IllegalStateException("Не удалось открыть выбранный файл.");
-                        copyAndDigest(input, output, -1, expected);
+                        actualSha256 = copyAndDigest(input, output, -1, expected);
                     }
                     File part = partFile();
-                    verifyAndInstall(part, expected);
-                    dispatchModelProgress("complete", 100, modelFile.length(), modelFile.length(), sha256File(modelFile), null);
+                    installVerifiedFile(part);
+                    dispatchModelProgress("complete", 100, modelFile.length(), modelFile.length(), actualSha256, null);
                 } catch (Throwable error) {
                     deletePartFile();
                     dispatchModelProgress("error", -1, 0, -1, null, safeErrorMessage(error));
@@ -180,11 +184,13 @@ public final class AlexNativeLlmBridge {
         if (part.exists()) part.delete();
     }
 
-    private void copyAndDigest(InputStream input, FileOutputStream output, long totalBytes,
-                               String expectedSha256) throws Exception {
+    private String copyAndDigest(InputStream input, FileOutputStream output, long totalBytes,
+                                 String expectedSha256) throws Exception {
         MessageDigest digest = MessageDigest.getInstance("SHA-256");
         byte[] buffer = new byte[IO_BUFFER_SIZE];
         long copied = 0;
+        int lastPercent = -2;
+        long lastNotifyMs = 0L;
         int count;
         while ((count = input.read(buffer)) != -1) {
             if (destroyed.get()) throw new InterruptedException("Операция отменена.");
@@ -192,34 +198,41 @@ public final class AlexNativeLlmBridge {
             digest.update(buffer, 0, count);
             copied += count;
             int percent = totalBytes > 0 ? (int) Math.min(99, copied * 100L / totalBytes) : -1;
-            dispatchModelProgress("copy", percent, copied, totalBytes, null, null);
+            long now = System.currentTimeMillis();
+            if (percent != lastPercent || now - lastNotifyMs >= 250L) {
+                lastPercent = percent;
+                lastNotifyMs = now;
+                dispatchModelProgress("copy", percent, copied, totalBytes, null, null);
+            }
         }
         output.flush();
         String actual = toHex(digest.digest());
         if (!actual.equalsIgnoreCase(expectedSha256))
             throw new SecurityException("SHA-256 не совпадает. Файл отклонён.");
         output.getFD().sync();
+        return actual;
     }
 
-    private void verifyAndInstall(File part, String expectedSha256) throws Exception {
+    private void installVerifiedFile(File part) throws Exception {
         if (!part.isFile() || part.length() == 0) throw new IllegalStateException("Получен пустой файл модели.");
-        if (!sha256File(part).equalsIgnoreCase(expectedSha256))
-            throw new SecurityException("SHA-256 не совпадает. Файл отклонён.");
-        if (model != null) releaseCurrentModel();
+        try {
+            worker.submit(this::releaseCurrentModel).get(10, TimeUnit.SECONDS);
+        } catch (Exception ignored) {
+            // Если генерация не закончилась вовремя, пробуем выгрузить только после сброса
+        }
         if (modelFile.exists() && !modelFile.delete())
             throw new IllegalStateException("Не удалось заменить старую модель.");
         if (!part.renameTo(modelFile)) throw new IllegalStateException("Не удалось сохранить проверенную модель.");
         modelLoaded.set(false);
     }
 
-    private String sha256File(File file) throws Exception {
-        MessageDigest digest = MessageDigest.getInstance("SHA-256");
-        try (InputStream input = new FileInputStream(file)) {
-            byte[] buffer = new byte[IO_BUFFER_SIZE];
-            int count;
-            while ((count = input.read(buffer)) != -1) digest.update(buffer, 0, count);
+    private boolean isArm64Supported() {
+        for (String abi : Build.SUPPORTED_ABIS) {
+            if ("arm64-v8a".equals(abi)) {
+                return true;
+            }
         }
-        return toHex(digest.digest());
+        return false;
     }
 
     private boolean isValidSha256(String value) {
@@ -252,15 +265,8 @@ public final class AlexNativeLlmBridge {
 
     @JavascriptInterface
     public boolean isModelAvailable() {
-        boolean arm64Supported = false;
-        for (String abi : Build.SUPPORTED_ABIS) {
-            if ("arm64-v8a".equals(abi)) {
-                arm64Supported = true;
-                break;
-            }
-        }
         return !destroyed.get()
-                && arm64Supported
+                && isArm64Supported()
                 && modelFile.isFile()
                 && modelFile.length() > 0;
     }
@@ -369,6 +375,7 @@ public final class AlexNativeLlmBridge {
     public void release() {
         if (!destroyed.compareAndSet(false, true)) return;
         cancelIdleUnload();
+        fileWorker.shutdownNow();
         try {
             worker.execute(() -> {
                 releaseCurrentModel();

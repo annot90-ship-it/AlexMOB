@@ -171,6 +171,7 @@ public class AlexNativeSpeechBridge {
             intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, "ru-RU");
             intent.putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true);
             intent.putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1);
+            intent.putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true);
 
             recognizer.startListening(intent);
         } catch (Throwable t) {
@@ -189,6 +190,8 @@ public class AlexNativeSpeechBridge {
                 return "Нет разрешения на микрофон.";
             case SpeechRecognizer.ERROR_AUDIO:
                 return "Ошибка записи микрофона.";
+            case SpeechRecognizer.ERROR_RECOGNIZER_BUSY:
+                return "Микрофон занят. Попробуйте ещё раз через секунду.";
             case SpeechRecognizer.ERROR_NETWORK:
             case SpeechRecognizer.ERROR_NETWORK_TIMEOUT:
                 return "Нет связи с сервисом распознавания речи.";

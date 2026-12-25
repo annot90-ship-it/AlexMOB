@@ -81,21 +81,6 @@ jobs:
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
           set -e
-          VERSION=$(node -p "require('./package.json').version")
-          VERSION_CODE=$(node -e "const [a,b,c]=process.argv[1].split('.').map(Number); console.log(a*1000000+b*1000+c)" "$VERSION")
-          python3 - "$VERSION" "$VERSION_CODE" <<'PY'
-          from pathlib import Path
-          import re, sys
-          version, code = sys.argv[1], sys.argv[2]
-          p = Path("android/app/build.gradle")
-          content = p.read_text(encoding="utf-8")
-          content, n1 = re.subn(r'versionCode\s+\d+', f'versionCode {code}', content, count=1)
-          content, n2 = re.subn(r'versionName\s+"[^"]+"', f'versionName "{version}"', content, count=1)
-          if n1 != 1 or n2 != 1:
-              raise SystemExit("Не удалось безопасно обновить versionCode/versionName в app/build.gradle")
-          p.write_text(content, encoding="utf-8")
-          PY
-
           if [ -n "$ANDROID_KEYSTORE_BASE64" ] && [ -n "$ANDROID_KEYSTORE_PASSWORD" ] && [ -n "$ANDROID_KEY_ALIAS" ] && [ -n "$ANDROID_KEY_PASSWORD" ]; then
             echo "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/alexmob-upload.jks"
             {
@@ -254,6 +239,14 @@ jobs:
                   addition = "\n    androidResources {\n        noCompress 'onnx'\n    }"
                   text = text[:insert_pos] + addition + text[insert_pos:]
 
+          if "libc++_shared.so" not in text:
+              marker = "android {"
+              idx = text.find(marker)
+              if idx != -1:
+                  insert_pos = idx + len(marker)
+                  addition = "\n    packaging {\n        jniLibs {\n            pickFirsts.add('**/libc++_shared.so')\n        }\n    }"
+                  text = text[:insert_pos] + addition + text[insert_pos:]
+
           if "abiFilters" not in text:
               marker = "defaultConfig {"
               idx = text.find(marker)
@@ -285,7 +278,9 @@ jobs:
             sed -i 's|<uses-permission android:name="android.permission.INTERNET" />|<uses-permission android:name="android.permission.INTERNET" />\n    <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES" />|' "$MANIFEST"
           fi
           if ! grep -q "<queries>" "$MANIFEST"; then
-            sed -i 's|</manifest>|    <queries>\n        <intent>\n            <action android:name="android.intent.action.MAIN" />\n            <category android:name="android.intent.category.LAUNCHER" />\n        </intent>\n    </queries>\n</manifest>|' "$MANIFEST"
+            sed -i 's|</manifest>|    <queries>\n        <intent>\n            <action android:name="android.intent.action.MAIN" />\n            <category android:name="android.intent.category.LAUNCHER" />\n        </intent>\n        <intent>\n            <action android:name="android.speech.RecognitionService" />\n        </intent>\n    </queries>\n</manifest>|' "$MANIFEST"
+          elif ! grep -q "android.speech.RecognitionService" "$MANIFEST"; then
+            sed -i 's|</queries>|        <intent>\n            <action android:name="android.speech.RecognitionService" />\n        </intent>\n    </queries>|' "$MANIFEST"
           fi
           # Гарантируем доступ FileProvider к папке cache/shared-libraries для меню «Поделиться»
           mkdir -p android/app/src/main/res/xml

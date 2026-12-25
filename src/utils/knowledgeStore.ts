@@ -61,9 +61,13 @@ function getNativeStorageStats(): { availableBytes: number | null; totalBytes: n
   }
 }
 
+let cachedDbPromise: Promise<IDBDatabase> | null = null;
+
 function openDb(): Promise<IDBDatabase> {
-  return new Promise((resolve, reject) => {
+  if (cachedDbPromise) return cachedDbPromise;
+  cachedDbPromise = new Promise((resolve, reject) => {
     if (typeof indexedDB === 'undefined') {
+      cachedDbPromise = null;
       reject(new Error('IndexedDB недоступен'));
       return;
     }
@@ -84,9 +88,27 @@ function openDb(): Promise<IDBDatabase> {
         db.createObjectStore(STORE_META, { keyPath: 'key' });
       }
     };
-    req.onsuccess = () => resolve(req.result);
-    req.onerror = () => reject(req.error ?? new Error('Не удалось открыть базу знаний'));
+    req.onsuccess = () => {
+      const db = req.result;
+      db.onclose = () => {
+        cachedDbPromise = null;
+      };
+      db.onversionchange = () => {
+        db.close();
+        cachedDbPromise = null;
+      };
+      resolve(db);
+    };
+    req.onerror = () => {
+      cachedDbPromise = null;
+      reject(req.error ?? new Error('Не удалось открыть базу знаний'));
+    };
+    req.onblocked = () => {
+      cachedDbPromise = null;
+      reject(new Error('База знаний заблокирована другой вкладкой'));
+    };
   });
+  return cachedDbPromise;
 }
 
 async function idbGetAllEntries(): Promise<KnowledgeEntry[]> {
@@ -145,26 +167,39 @@ async function idbDeleteEntry(id: string): Promise<void> {
 }
 
 async function idbReplacePublicEntries(entries: KnowledgeEntry[]): Promise<void> {
-  const all = await idbGetAllEntries();
-  const privateOnly = all.filter((e) => e.scope === 'private');
+  const publicEntries = entries.filter((e) => e.scope === 'public');
   try {
     const db = await openDb();
     await new Promise<void>((resolve, reject) => {
       const tx = db.transaction(STORE_ENTRIES, 'readwrite');
       const store = tx.objectStore(STORE_ENTRIES);
-      store.clear();
-      for (const e of [...privateOnly, ...entries]) {
-        const searchTokens = Array.from(new Set([
-          ...extractStems(e.query),
-          ...e.triggers.flatMap((trigger) => Array.from(extractStems(trigger))),
-        ]));
-        store.put({ ...e, searchTokens });
-      }
+      // Удаляем СТРОГО только записи общей библиотеки, не затрагивая личную память владельца.
+      const cursorReq = store.openCursor();
+      cursorReq.onsuccess = () => {
+        const cursor = cursorReq.result;
+        if (cursor) {
+          const val = cursor.value as KnowledgeEntry;
+          if (val.scope !== 'private') {
+            cursor.delete();
+          }
+          cursor.continue();
+          return;
+        }
+        for (const e of publicEntries) {
+          const searchTokens = Array.from(new Set([
+            ...extractStems(e.query),
+            ...e.triggers.flatMap((trigger) => Array.from(extractStems(trigger))),
+          ]));
+          store.put({ ...e, scope: 'public', searchTokens });
+        }
+      };
+      cursorReq.onerror = () => reject(cursorReq.error);
       tx.oncomplete = () => resolve();
       tx.onerror = () => reject(tx.error);
     });
   } catch {
-    memoryFallback = [...privateOnly, ...entries];
+    const privateOnly = memoryFallback.filter((e) => e.scope === 'private');
+    memoryFallback = [...privateOnly, ...publicEntries];
   }
 }
 
@@ -226,72 +261,81 @@ export async function ensureKnowledgeInitialized(): Promise<KnowledgeEntry[]> {
 }
 
 async function backfillSearchTokens(): Promise<void> {
-  const db = await openDb();
-  const alreadyIndexed = await new Promise<boolean>((resolve, reject) => {
-    const tx = db.transaction(STORE_META, 'readonly');
-    const request = tx.objectStore(STORE_META).get('search_tokens_v1');
-    request.onsuccess = () => resolve(Boolean(request.result));
-    request.onerror = () => reject(request.error);
-  });
-  if (alreadyIndexed) return;
-  await new Promise<void>((resolve, reject) => {
-    const tx = db.transaction(STORE_ENTRIES, 'readwrite');
-    const store = tx.objectStore(STORE_ENTRIES);
-    const request = store.openCursor();
-    request.onsuccess = () => {
-      const cursor = request.result;
-      if (!cursor) { resolve(); return; }
-      const entry = cursor.value as KnowledgeEntry & { searchTokens?: string[] };
-      if (!Array.isArray(entry.searchTokens)) {
-        const searchTokens = Array.from(new Set([
-          ...extractStems(entry.query),
-          ...entry.triggers.flatMap((trigger) => Array.from(extractStems(trigger))),
-        ]));
-        cursor.update({ ...entry, searchTokens });
-      }
-      cursor.continue();
-    };
-    request.onerror = () => reject(request.error);
-    tx.onerror = () => reject(tx.error);
-  });
-  await new Promise<void>((resolve, reject) => {
-    const tx = db.transaction(STORE_META, 'readwrite');
-    tx.objectStore(STORE_META).put({ key: 'search_tokens_v1', ready: true });
-    tx.oncomplete = () => resolve();
-    tx.onerror = () => reject(tx.error);
-  });
+  try {
+    const db = await openDb();
+    const alreadyIndexed = await new Promise<boolean>((resolve, reject) => {
+      const tx = db.transaction(STORE_META, 'readonly');
+      const request = tx.objectStore(STORE_META).get('search_tokens_v1');
+      request.onsuccess = () => resolve(Boolean(request.result));
+      request.onerror = () => reject(request.error);
+    });
+    if (alreadyIndexed) return;
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction(STORE_ENTRIES, 'readwrite');
+      const store = tx.objectStore(STORE_ENTRIES);
+      const request = store.openCursor();
+      request.onsuccess = () => {
+        const cursor = request.result;
+        if (!cursor) { resolve(); return; }
+        const entry = cursor.value as KnowledgeEntry & { searchTokens?: string[] };
+        if (!Array.isArray(entry.searchTokens)) {
+          const searchTokens = Array.from(new Set([
+            ...extractStems(entry.query),
+            ...entry.triggers.flatMap((trigger) => Array.from(extractStems(trigger))),
+          ]));
+          cursor.update({ ...entry, searchTokens });
+        }
+        cursor.continue();
+      };
+      request.onerror = () => reject(request.error);
+      tx.onerror = () => reject(tx.error);
+    });
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction(STORE_META, 'readwrite');
+      tx.objectStore(STORE_META).put({ key: 'search_tokens_v1', ready: true });
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+    });
+  } catch {
+    // Без IndexedDB работаем через резервный список в памяти
+  }
 }
 
 export async function initializeKnowledgeStore(): Promise<void> {
-  const db = await openDb();
-  const existing = await new Promise<Set<string>>((resolve, reject) => {
-    const tx = db.transaction(STORE_ENTRIES, 'readonly');
-    const store = tx.objectStore(STORE_ENTRIES);
-    const ids = new Set<string>();
-    let pending = STARTER_KNOWLEDGE.length;
-    if (pending === 0) { resolve(ids); return; }
-    for (const starter of STARTER_KNOWLEDGE) {
-      const request = store.getKey(starter.id);
-      request.onsuccess = () => {
-        if (request.result) ids.add(starter.id);
-        pending--;
-        if (pending === 0) resolve(ids);
-      };
-      request.onerror = () => reject(request.error);
-    }
-    tx.onerror = () => reject(tx.error);
-  });
-  const missing = STARTER_KNOWLEDGE.filter((entry) => !existing.has(entry.id));
-  if (missing.length) await idbPutEntries(missing);
-  await backfillSearchTokens();
+  try {
+    const db = await openDb();
+    const existing = await new Promise<Set<string>>((resolve, reject) => {
+      const tx = db.transaction(STORE_ENTRIES, 'readonly');
+      const store = tx.objectStore(STORE_ENTRIES);
+      const ids = new Set<string>();
+      let pending = STARTER_KNOWLEDGE.length;
+      if (pending === 0) { resolve(ids); return; }
+      for (const starter of STARTER_KNOWLEDGE) {
+        const request = store.getKey(starter.id);
+        request.onsuccess = () => {
+          if (request.result) ids.add(starter.id);
+          pending--;
+          if (pending === 0) resolve(ids);
+        };
+        request.onerror = () => reject(request.error);
+      }
+      tx.onerror = () => reject(tx.error);
+    });
+    const missing = STARTER_KNOWLEDGE.filter((entry) => !existing.has(entry.id));
+    if (missing.length) await idbPutEntries(missing);
+    await backfillSearchTokens();
+    initialized = true;
+  } catch {
+    await ensureKnowledgeInitialized();
+  }
 }
 
 export async function getAllKnowledgeEntries(): Promise<KnowledgeEntry[]> {
   return ensureKnowledgeInitialized();
 }
 
-export async function getKnowledgeStats(): Promise<KnowledgeStats> {
-  const all = await ensureKnowledgeInitialized();
+export async function getKnowledgeStats(preloadedEntries?: KnowledgeEntry[]): Promise<KnowledgeStats> {
+  const all = preloadedEntries ?? await ensureKnowledgeInitialized();
   let publicCount = 0;
   let privateCount = 0;
   let bytes = 0;
@@ -425,24 +469,65 @@ export async function findKnowledgeReply(input: string): Promise<KnowledgeEntry 
   const normInput = normalizeText(input);
   if (!normInput || normInput.length < 2) return null;
   const tokens = Array.from(extractStems(normInput)).slice(0, 5);
-  const db = await openDb();
-  const candidates = new Map<string, KnowledgeEntry>();
-  await Promise.all(tokens.map((token) => new Promise<void>((resolve, reject) => {
-    const tx = db.transaction(STORE_ENTRIES, 'readonly');
-    const index = tx.objectStore(STORE_ENTRIES).index('searchTokens');
-    const request = index.openCursor(IDBKeyRange.only(token));
-    let count = 0;
-    request.onsuccess = () => {
-      const cursor = request.result;
-      if (!cursor || count >= 1200) { resolve(); return; }
-      const entry = cursor.value as KnowledgeEntry;
-      candidates.set(entry.id, entry);
-      count++;
-      cursor.continue();
-    };
-    request.onerror = () => reject(request.error);
-  })));
-  return matchKnowledgeReply(input, Array.from(candidates.values()));
+  try {
+    const db = await openDb();
+    const candidates = new Map<string, KnowledgeEntry>();
+
+    // Сначала подбираем все личные записи (их обычно немного, и они всегда важнее общей библиотеки)
+    await new Promise<void>((resolve, reject) => {
+      const tx = db.transaction(STORE_ENTRIES, 'readonly');
+      const scopeIdx = tx.objectStore(STORE_ENTRIES).index('scope');
+      const request = scopeIdx.openCursor(IDBKeyRange.only('private'));
+      let count = 0;
+      request.onsuccess = () => {
+        const cursor = request.result;
+        if (!cursor || count >= 500) { resolve(); return; }
+        const entry = cursor.value as KnowledgeEntry;
+        candidates.set(entry.id, entry);
+        count++;
+        cursor.continue();
+      };
+      request.onerror = () => reject(request.error);
+    });
+
+    if (tokens.length === 0) {
+      // Короткий запрос / стоп-слова: просматриваем ограниченную выборку для точного совпадения
+      await new Promise<void>((resolve, reject) => {
+        const tx = db.transaction(STORE_ENTRIES, 'readonly');
+        const request = tx.objectStore(STORE_ENTRIES).openCursor();
+        let count = 0;
+        request.onsuccess = () => {
+          const cursor = request.result;
+          if (!cursor || count >= 600) { resolve(); return; }
+          const entry = cursor.value as KnowledgeEntry;
+          candidates.set(entry.id, entry);
+          count++;
+          cursor.continue();
+        };
+        request.onerror = () => reject(request.error);
+      });
+    } else {
+      await Promise.all(tokens.map((token) => new Promise<void>((resolve, reject) => {
+        const tx = db.transaction(STORE_ENTRIES, 'readonly');
+        const index = tx.objectStore(STORE_ENTRIES).index('searchTokens');
+        const request = index.openCursor(IDBKeyRange.only(token));
+        let count = 0;
+        request.onsuccess = () => {
+          const cursor = request.result;
+          if (!cursor || count >= 1200) { resolve(); return; }
+          const entry = cursor.value as KnowledgeEntry;
+          candidates.set(entry.id, entry);
+          count++;
+          cursor.continue();
+        };
+        request.onerror = () => reject(request.error);
+      })));
+    }
+    return matchKnowledgeReply(input, Array.from(candidates.values()));
+  } catch {
+    const fallbackEntries = await ensureKnowledgeInitialized();
+    return matchKnowledgeReply(input, fallbackEntries);
+  }
 }
 
 export async function saveOwnerKnowledgePair(params: {

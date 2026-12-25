@@ -57,7 +57,12 @@ public class AlexNativeLibraryBridge {
 
             Intent chooser = Intent.createChooser(shareIntent, "Передать общую библиотеку");
             chooser.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-            activity.startActivity(chooser);
+            activity.runOnUiThread(() -> {
+                try {
+                    activity.startActivity(chooser);
+                } catch (Throwable ignored) {
+                }
+            });
             return true;
         } catch (Throwable t) {
             return false;

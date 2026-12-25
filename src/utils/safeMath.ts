@@ -4,13 +4,14 @@
  */
 
 export function normalizeRussianMath(input: string): string {
-  return input
-    .toLowerCase()
+  const lower = input.toLowerCase();
+  if (/\b\d{1,2}:\d{2}\b/.test(lower)) return '';
+  return lower
     .replace(/,/g, '.')
     .replace(/плюс|прибавь/g, '+')
     .replace(/минус|отними|вычти/g, '-')
-    .replace(/умножить на|умножь на|умножить|умножь|х(?=\s*\d)|×/g, '*')
-    .replace(/разделить на|поделить на|раздели на|разделить|поделить|÷|:/g, '/')
+    .replace(/умножить на|умножь на|умножить|умножь|(?<=[\d\s])х(?=\s*\d)|×/g, '*')
+    .replace(/разделить на|поделить на|раздели на|разделить|поделить|÷/g, '/')
     .replace(/сколько будет|посчитай|вычисли|равно/g, ' ')
     .replace(/[^0-9.+\-*/() ]/g, ' ')
     .replace(/\s+/g, '')

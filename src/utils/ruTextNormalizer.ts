@@ -144,9 +144,13 @@ export function normalizeRussianForTTS(input: string): string {
   });
 
   // Частые сокращения рядом с числами
-  text = text.replace(/(\d+)\s*(мин\.?|м\.)(?=\s|$|[,.!?])/gi, (_m, raw) => {
+  text = text.replace(/(\d+)\s*(мин\.?)(?=\s|$|[,.!?])/gi, (_m, raw) => {
     const val = Number(raw);
     return `${numberToRussianWords(val, true)} ${pluralRu(val, 'минута', 'минуты', 'минут')}`;
+  });
+  text = text.replace(/(\d+)\s*(м\.?)(?=\s|$|[,.!?])/gi, (_m, raw) => {
+    const val = Number(raw);
+    return `${numberToRussianWords(val)} ${pluralRu(val, 'метр', 'метра', 'метров')}`;
   });
   text = text.replace(/(\d+)\s*(сек\.?|с\.)(?=\s|$|[,.!?])/gi, (_m, raw) => {
     const val = Number(raw);
