@@ -170,6 +170,8 @@ public class AlexNativeTtsBridge {
     public void release() {
         requestSeq.incrementAndGet();
         speaking.set(false);
+        anySpeaking = false;
+        AlexWakeWordService.onAssistantSpeechChanged(false);
         stopCurrentTrack();
         executor.execute(() -> {
             if (currentTts != null) {
