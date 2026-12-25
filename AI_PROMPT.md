@@ -339,3 +339,14 @@ Workflow `.github/workflows/build-golden-dialogue-library.yml` скачивае�
 - Последняя проверка на момент записи: GitHub Actions run 105 (`51766668152`) по commit `2a8da05cb8393cb505d76edfac618a1dd8ea5edb` находится в очереди. Не считать Android APK сборку успешной до завершения job и появления APK artifact.
 
 **Следующий точный шаг:** дождаться/проверить Actions run 105 или более свежий run текущего HEAD; проверить компиляцию Java-вызовов Kotlin suspend API, minSdk/ABI и наличие APK artifact. Исправлять только подтверждённые ошибки. После успешной сборки отдельно реализовать загрузку GGUF с SHA-256, затем RAG top-3 из IndexedDB, UI Настроек и только потом вызов LLM из пользовательского чата.
+
+
+
+### Исправление lifecycle и статус проверки моста — 2026-12-25
+
+- GitHub Actions run 104 (51766571097) подтвердил разрешение Maven AAR и coroutines dependencies, выполнение Gradle-патча и переход к Java-компиляции. Единственная ошибка компилятора в этом run: MainActivity.onPause() имел protected, тогда как BridgeActivity.onPause() объявлен public.
+- Исправлено минимально: в android-native/MainActivity.java изменён модификатор protected на public; commit a3927f44f1c17a215d1f7d91ad8c9a7d70308b59. В run 104 новых ошибок из AlexNativeLlmBridge.java не сообщалось.
+- Предыдущие ошибки Actions: run 102 (51766489130) был до добавления копирования нового Java-моста в generated Android folder и также показал проблему видимости onPause; run 103 (51766534150) остановился на Python SyntaxError из-за ошибочного экранирования кавычек в Gradle-патче. Копирование файла и генерация Gradle-строк исправлены в build workflow.
+- Контрольный run 108 (51766768702) использует актуальный commit a3927f44f1c17a215d1f7d91ad8c9a7d70308b59: веб TypeScript/build — success; Android доходит до assembleDebug. На момент этой записи job ещё in_progress, APK artifact не подтверждён.
+- Не объявлять нативную интеграцию проверенной сборкой APK, пока run 108 не завершится с conclusion=success и в artifacts не появится alexmob-android-apk.
+- Следующий шаг: проверить итог run 108 и APK artifact. Если build success — завершить проверку, затем отдельным шагом реализовать скачивание GGUF в filesDir/llm-models/ с SHA-256 и сохранением при обновлении. Если build failure — исправить только фактическую ошибку из лога.

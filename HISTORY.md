@@ -285,3 +285,14 @@
 - Локальный bridge пока не подключён к пользовательскому диалогу. Не реализованы GGUF downloader/SHA-256/Wi-Fi transfer, RAG top-3, настройки загрузки/выгрузки и UI подключения. Не изменялись `commandTools.ts`, IndexedDB, `.alexlib.json`, контакты, личная память, TTS, пользовательский чат и package version 0.10.0.
 - Ограничение lifecycle: библиотека не предоставляет cancel для уже идущего inference, поэтому `onPause()` сериализует выгрузку сразу после завершения текущего native вызова. Файл модели в текущем мосте проверяется на наличие/размер и ABI; SHA-256 пока не проверяется.
 - Следующий шаг: проверить APK build run 105/current HEAD, исправить только подтверждённые compile/Gradle ошибки, затем переходить к загрузке GGUF с проверкой SHA-256.
+
+
+
+### Точечное исправление MainActivity и повторная проверка — 2026-12-25
+- В run 102 (51766489130) Android-компилятор сообщил два подтверждённых дефекта ранней интеграции: Gradle workflow ещё не копировал AlexNativeLlmBridge.java в generated Android source folder, а MainActivity.onPause() имел недостаточный доступ protected. Копирование моста добавлено в .github/workflows/build.yml.
+- Run 103 (51766534150) остановился раньше Gradle на Python SyntaxError в сгенерированной строке implementation(...) из-за двойного экранирования кавычек. Строки скрипта исправлены commit b9fa3a6c3cf139f9613cd7c404be938e01768a24.
+- Run 104 (51766571097) подтвердил, что Gradle разрешил llama-android и coroutines, применил minSdk patch и дошёл до :app:compileDebugJavaWithJavac. Единственная ошибка — protected onPause() вместо public; сообщений об ошибках из AlexNativeLlmBridge.java нет.
+- Исправление одной строки protected → public в android-native/MainActivity.java: commit a3927f44f1c17a215d1f7d91ad8c9a7d70308b59.
+- Run 108 (51766768702) от исправленного commit: TypeScript и web build success; Android прошёл подготовку Capacitor и TTS assets, подключил мосты и находится на assembleDebug. На момент записи run ещё in_progress; APK artifact отсутствует/не подтверждён. Поэтому итоговую APK-сборку не объявлять успешной.
+- Source version в package.json осталась 0.10.0; команды, IndexedDB, .alexlib.json, TTS и пользовательский чат не менялись.
+- Следующий шаг: проверить conclusion run 108 и наличие artifact alexmob-android-apk; затем приступить к отдельному подэтапу скачивания GGUF с проверкой SHA-256.
