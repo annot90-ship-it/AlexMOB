@@ -711,6 +711,9 @@ export function App() {
           ) {
             break;
           }
+          if (/^открываю\\s/i.test(stepReply)) {
+            await new Promise<void>((resolve) => window.setTimeout(resolve, 1800));
+          }
         }
         return;
       }
