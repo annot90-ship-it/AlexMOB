@@ -196,11 +196,12 @@ jobs:
           python3 - << 'PY'
           import os
           import re
+          import json
           from pathlib import Path
 
           run_num = int(os.environ.get("RUN_NUMBER", "1"))
           version_code = 100 + run_num
-          version_name = f"0.10.{run_num}"
+          version_name = json.loads(Path("package.json").read_text(encoding="utf-8"))["version"]
 
           p = Path("android/app/build.gradle")
           text = p.read_text(encoding="utf-8")

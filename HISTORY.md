@@ -347,3 +347,11 @@
 - Уточнение Stage 3: история запроса для LLM формируется из последней сохранённой реплики и текущего сообщения пользователя (две стороны диалога), а не из двух только предыдущих записей помощника.
 
 - Исправлена вставка Accessibility service в AndroidManifest: устранено экранирование перевода строки, которое могло приводить к невалидному XML на этапе сборки APK.
+
+
+### Подтверждение run 116 и подготовка финальной версии 0.11.0 — 2026-12-25
+- GitHub Actions run 116 (`51773009252`), commit `5177469abbb90a51949a4ee18cfcfefe88d82bc6`: оба job завершились success — TypeScript/web build и Android APK build.
+- Артефакты run 116: `alexmob-android-apk` id `17844330292` (221680746 bytes) и `alexmob-web-dist` id `17843945501`.
+- Этапы 3 (Qwen в чате/голосе, RAG/контекст, Piper VITS) и 4 (Accessibility service, настройки и голосовые свайпы) находятся в main.
+- Выполнено повышение версии приложения до 0.11.0: `package.json` и `src/utils/wifiProtocol.ts`. В workflow versionName теперь берётся из package.json, вместо прежнего шаблона `0.10.<run_number>`; автоматический versionCode по номеру запуска сохранён.
+- Следующий шаг: проверить финальный Actions run после коммита этой версии. APK 0.11.0 считать готовым только при success обоих jobs и наличии `alexmob-android-apk` artifact.
