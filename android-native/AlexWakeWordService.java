@@ -587,6 +587,9 @@ public final class AlexWakeWordService extends Service {
                         String heard = matches.get(0);
                         // На частичном результате реагируем сразу только на голое обращение «Алекс».
                         String cmd = extractCommandIfWakeWord(heard, getWakeWord(AlexWakeWordService.this));
+                        if (cmd != null && !cmd.isEmpty()) {
+                            requestTransientDuckFocus();
+                        }
                         if (cmd != null && cmd.isEmpty()) {
                             wakeHandledThisCycle = true;
                             destroyRecognizer();
@@ -780,7 +783,6 @@ public final class AlexWakeWordService extends Service {
                 if (service.running && isEnabled(service)) {
                     service.mainHandler.postDelayed(service.restartRunnable, POST_TTS_COOLDOWN_MS);
                 }
-            }
             }
         });
     }
