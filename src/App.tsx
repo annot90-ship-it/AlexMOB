@@ -32,6 +32,7 @@ import {
   saveOwnerKnowledgePair,
 } from './utils/knowledgeStore';
 import { ALEX_WIFI_PROTOCOL_VERSION } from './utils/wifiProtocol';
+import { performAccessibilitySwipe } from './utils/accessibility';
 import { generateLocalReply } from './utils/nativeLlm';
 import {
   createAssistantRuntime,
@@ -40,6 +41,7 @@ import {
   formatPoliteMessage,
   matchSmallTalkReply,
   parseTimerCommand,
+  parsePageSwipeCommand,
 } from './utils/commandTools';
 import {
   cancelNativeSpeech,
@@ -567,6 +569,19 @@ export function App() {
       }
 
       const lower = cleaned.toLowerCase();
+
+      // Быстрые команды перелистывания выполняются нативной службой Accessibility без LLM.
+      const pageSwipe = parsePageSwipeCommand(cleaned);
+      if (pageSwipe) {
+        const performed = performAccessibilitySwipe(pageSwipe.direction, pageSwipe.count);
+        reply(
+          performed
+            ? (pageSwipe.direction === 'up' ? 'Перелистываю вперёд.' : 'Возвращаюсь назад.')
+            : 'Сначала включите службу управления экраном в настройках специальных возможностей Android.',
+          'tool'
+        );
+        return;
+      }
 
       // Управление активным звонком голосом
       if (activeCall) {

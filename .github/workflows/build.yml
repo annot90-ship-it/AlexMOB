@@ -189,6 +189,8 @@ jobs:
           cp android-native/AlexNativeAppsBridge.java "$JAVA_DIR/AlexNativeAppsBridge.java"
           cp android-native/AlexNativeLibraryBridge.java "$JAVA_DIR/AlexNativeLibraryBridge.java"
           cp android-native/AlexNativeLlmBridge.java "$JAVA_DIR/AlexNativeLlmBridge.java"
+          cp android-native/AlexAccessibilityService.java "$JAVA_DIR/AlexAccessibilityService.java"
+          cp android-native/AlexNativeAccessibilityBridge.java "$JAVA_DIR/AlexNativeAccessibilityBridge.java"
           cp android-native/MainActivity.java "$JAVA_DIR/MainActivity.java"
 
           python3 - << 'PY'
@@ -301,6 +303,34 @@ jobs:
           </paths>
           EOF
           fi
+          ACCESSIBILITY_XML="android/app/src/main/res/xml/alex_accessibility_service.xml"
+          cp android-native/alex_accessibility_service.xml "$ACCESSIBILITY_XML"
+          python3 - "$MANIFEST" <<'PY'
+          from pathlib import Path
+          import sys
+          p = Path(sys.argv[1])
+          text = p.read_text(encoding="utf-8")
+          service = '''
+                  <service
+                      android:name=".AlexAccessibilityService"
+                      android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE"
+                      android:exported="true"
+                      android:label="Алекс — управление экраном">
+                      <intent-filter>
+                          <action android:name="android.accessibilityservice.AccessibilityService" />
+                      </intent-filter>
+                      <meta-data
+                          android:name="android.accessibilityservice"
+                          android:resource="@xml/alex_accessibility_service" />
+                  </service>
+          '''
+          if "AlexAccessibilityService" not in text:
+              marker = "</application>"
+              if marker not in text:
+                  raise SystemExit("Не найден </application> в AndroidManifest.xml")
+              text = text.replace(marker, service + "\\n    " + marker, 1)
+          p.write_text(text, encoding="utf-8")
+          PY
           if ! grep -q "androidx.core.content.FileProvider" "$MANIFEST"; then
             sed -i 's|</application>|        <provider android:name="androidx.core.content.FileProvider" android:authorities="${applicationId}.fileprovider" android:exported="false" android:grantUriPermissions="true"><meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/file_paths" /></provider>\n    </application>|' "$MANIFEST"
           fi

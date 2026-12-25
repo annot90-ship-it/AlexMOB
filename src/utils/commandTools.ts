@@ -239,3 +239,20 @@ export function createAssistantRuntime(guides: OfflineGuide[]): {
   const engine = new AssistantEngine(registry);
   return { registry, engine };
 }
+
+
+export function parsePageSwipeCommand(
+  text: string
+): { direction: 'up' | 'down'; count: number } | null {
+  const clean = text.toLowerCase().replace(/ё/g, 'е').trim();
+  if (/^(дальше|следующая|следующую|листай вниз|листаи вниз|вниз)$/.test(clean)) {
+    return { direction: 'up', count: 1 };
+  }
+  if (/^(вернись|назад|предыдущая|предыдущую|вверх)$/.test(clean)) {
+    return { direction: 'down', count: 1 };
+  }
+  const match = clean.match(/(?:на )?(\d{1,2}) (?:страниц\w* )?(выше|ниже)/);
+  if (!match) return null;
+  const count = Math.max(1, Math.min(20, Number(match[1])));
+  return { direction: match[2] === 'ниже' ? 'up' : 'down', count };
+}

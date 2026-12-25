@@ -26,6 +26,7 @@ import {
   type NightSpeakMode,
 } from '../utils/speech';
 import type { KnowledgeEntry } from '../types';
+import { isNativeAccessibilityEnabled, openNativeAccessibilitySettings } from '../utils/accessibility';
 import { KnowledgeLibrarySection } from './KnowledgeLibrarySection';
 import { RobotMascot } from './RobotMascot';
 import sampleThreeImg from '../assets/images/telegram_chat_three_screens_1798133341067.jpg';
@@ -71,6 +72,7 @@ export function SettingsView({
   const [showSamples, setShowSamples] = useState(false);
   const [llmProgress, setLlmProgress] = useState<number | null>(null);
   const [llmStatus, setLlmStatus] = useState('Проверка локальной модели…');
+  const [accessibilityEnabled, setAccessibilityEnabled] = useState(false);
   const [llmSha256, setLlmSha256] = useState('6eb923e7d26e9cea28811e1a8e852009b21242fb157b26149d3b188f3a8c8653');
   const llmDownloadUrl = 'https://huggingface.co/bartowski/Qwen2.5-0.5B-Instruct-GGUF/resolve/main/Qwen2.5-0.5B-Instruct-Q4_K_M.gguf';
 
@@ -97,6 +99,10 @@ export function SettingsView({
   const voiceSamples = device.voiceSamples ?? [];
   const nativeAppsAvailable = isNativeAppsReady();
 
+
+  useEffect(() => {
+    setAccessibilityEnabled(isNativeAccessibilityEnabled());
+  }, []);
 
   useEffect(() => {
     const native = (window as unknown as { AlexNativeLLM?: { getModelStatus?: () => string } }).AlexNativeLLM;
@@ -810,6 +816,25 @@ export function SettingsView({
           }} className="min-h-[44px] rounded-xl border border-[#C9E0FF] bg-white px-4 text-sm font-semibold text-[#4A6B94]">Выгрузить из ОЗУ</button>
         </div>
         <p className="mt-2 text-[11px] leading-relaxed text-[#6B85A6]">При импорте с другого телефона выберите файл .gguf и укажите его SHA-256. Для загрузки используется файл Q4_K_M из репозитория bartowski.</p>
+      </section>
+
+      <section className="rounded-[2rem] border border-[#DCEBFF] bg-white p-6 shadow-[0_8px_28px_rgba(14,96,204,0.05)]">
+        <h2 className="text-base font-bold text-[#0B2242]">Управление экраном</h2>
+        <p className="mt-1 text-xs leading-relaxed text-[#4A6B94]">
+          {accessibilityEnabled
+            ? 'Служба специальных возможностей включена. Алекс может перелистывать страницы голосовыми командами.'
+            : 'Для голосового перелистывания разрешите Алексу управление жестами в системных настройках Android.'}
+        </p>
+        <div className="mt-3 flex flex-wrap gap-2">
+          <button type="button" onClick={() => { openNativeAccessibilitySettings(); }}
+            className="min-h-[44px] rounded-xl bg-[#0E7BFF] px-4 text-sm font-semibold text-white">
+            Открыть специальные возможности
+          </button>
+          <button type="button" onClick={() => setAccessibilityEnabled(isNativeAccessibilityEnabled())}
+            className="min-h-[44px] rounded-xl border border-[#C9E0FF] bg-[#F5F9FF] px-4 text-sm font-semibold text-[#4A6B94]">
+            Проверить статус
+          </button>
+        </div>
       </section>
 
       {/* Отдельный раздел: Библиотека знаний, обучение и кнопка «Передать библиотеку» */}
