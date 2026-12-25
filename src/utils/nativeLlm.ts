@@ -25,6 +25,19 @@ interface LocalReplyInput {
   history: Array<{ role: 'user' | 'assistant'; content: string }>;
 }
 
+function isAnswerRelated(prompt: string, answer: string): boolean {
+  const question = prompt.toLowerCase().replace(/ё/g, 'е');
+  const response = answer.toLowerCase().replace(/ё/g, 'е');
+  if (answer.length > 900 || !/[а-я]/i.test(answer)) return false;
+
+  const unrelatedTopics = [
+    { answer: /опасност|угроз|риск/, question: /опасност|угроз|риск/ },
+    { answer: /скача|загруз|установ/, question: /скача|загруз|установ|файл|приложен/ },
+    { answer: /тикток|tiktok|ютуб|youtube|телеграм|telegram|ватсап|whatsapp/, question: /тикток|tiktok|ютуб|youtube|телеграм|telegram|ватсап|whatsapp/ },
+  ];
+  return unrelatedTopics.every((topic) => !topic.answer.test(response) || topic.question.test(question));
+}
+
 function getNativeLlmBridge(): NativeLlmBridge | null {
   if (typeof window === 'undefined') return null;
   const bridge = (window as unknown as { AlexNativeLLM?: NativeLlmBridge }).AlexNativeLLM;
@@ -67,7 +80,8 @@ export function generateLocalReply(input: LocalReplyInput): Promise<string | nul
     const onResult = (event: Event) => {
       const detail = (event as CustomEvent<{ requestId: string; text?: string; error?: string | null }>).detail;
       if (!detail || detail.requestId !== requestId) return;
-      finish(detail.error ? null : (detail.text?.trim() || null));
+      const answer = detail.text?.trim() || null;
+      finish(detail.error || !answer || !isAnswerRelated(input.prompt, answer) ? null : answer);
     };
     const timeout = window.setTimeout(() => finish(null), 35000);
     window.addEventListener('alex-llm-result', onResult);
