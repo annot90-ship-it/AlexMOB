@@ -223,10 +223,10 @@ public final class AlexAccessibilityService extends AccessibilityService {
         String clean = raw.toLowerCase(Locale.ROOT)
                 .replace('ё', 'е')
                 .replaceAll("[!?.…,;:«»\\\"()]+", " ")
-                .replaceAll("\\\\s+", " ")
+                .replaceAll("\\s+", " ")
                 .trim();
-        if (clean.matches("^(пролистни|пролистай|перелистни|пролесни|прокрути|подтяни|листай)\\\\s+.*\\\\s+(тикток|тик ток|тик-ток|tiktok|ютуб|ютюб|youtube|телеграм|telegram)$")) {
-            clean = clean.replaceFirst("\\\\s+(тикток|тик ток|тик-ток|tiktok|ютуб|ютюб|youtube|телеграм|telegram)$", "");
+        if (clean.matches("^(пролистни|пролистай|перелистни|пролесни|прокрути|подтяни|листай)\\s+.*\\s+(тикток|тик ток|тик-ток|tiktok|ютуб|ютюб|youtube|телеграм|telegram)$")) {
+            clean = clean.replaceFirst("\\s+(тикток|тик ток|тик-ток|tiktok|ютуб|ютюб|youtube|телеграм|telegram)$", "");
         }
         final String command = clean;
         if (isHomePhrase(command) || isBackPhrase(command) || isRecentsPhrase(command)
