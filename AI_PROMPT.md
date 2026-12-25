@@ -323,3 +323,19 @@ Workflow `.github/workflows/build-golden-dialogue-library.yml` скачивае�
 - После интеграции проверить TypeScript/web build и Android APK Actions. Проверить, что native library присутствует только для `arm64-v8a`, а веб- и текущие офлайн-функции не сломаны.
 - Не утверждать, что модель работает на целевом телефоне, пока нет теста именно на Redmi Note 8T. Проверить загрузку/освобождение, 45-секундный таймер, `onPause()`, ошибки отсутствующего/повреждённого GGUF и измерение RAM.
 - Точный следующий шаг после реализации моста: проверить CI APK build и API-компиляцию; затем отдельно реализовать безопасную загрузку модели с проверкой SHA-256 и её UI-контролы.
+
+
+
+### Реализация нативного llama.cpp-моста — текущий подэтап (2026-12-25)
+
+- Создан `android-native/AlexNativeLlmBridge.java`, зарегистрирован в `MainActivity.java` как `AlexNativeLLM`, добавлен вызов освобождения модели из `MainActivity.onPause()` и `onDestroy()`.
+- Мост использует Maven AAR `dev.ffmpegkit-maintained:llama-android:0.1.1`: `LlamaConfig(contextSize=1024, threads=3, gpuLayers=0)`, `Llama.complete(..., maxTokens=120)`, `Llama.releaseModel()`. Kotlin suspend API вызывается через `runBlocking` только на отдельном последовательном worker-потоке; WebView/UI не блокируется синхронным ожиданием генерации.
+- JS API моста: `isModelAvailable()`, `isModelLoaded()`, `getModelStatus()`, `generate(prompt, systemPrompt, historyJson, requestId)`, `unloadModel()`. По завершении генерируется событие окна `alex-llm-result` с `requestId/text/error`. Мост сохраняет в системном prompt не более двух последних реплик из переданного JSON.
+- Модель ожидается в приватном `filesDir/llm-models/qwen2.5-0.5b-instruct-q4_k_m.gguf`. Пока мост только проверяет наличие непустого файла и ABI arm64; проверка SHA-256, загрузка/передача файла, UI загрузки и RAG извлечение top-3 ещё НЕ реализованы.
+- При завершении генерации запускается 45-секундный idle-unload; `onPause()` ставит освобождение native model в очередь того же worker. Текущая библиотека не предоставляет отмену активной генерации, поэтому если inference уже выполняется, безопасное освобождение произойдёт сразу после возврата активного вызова.
+- `.github/workflows/build.yml` теперь копирует мост при генерации Android-проекта Capacitor и патчит Gradle dependencies на `dev.ffmpegkit-maintained:llama-android:0.1.1` + `kotlinx-coroutines-android:1.9.0`. Поскольку AAR требует minSdk 24, generated app Gradle patch устанавливает minSdk 24 (целевой Redmi Note 8T — Android 11/API 30). Существующий sherpa-onnx, Piper VITS, signing и build flow сохранены.
+- На устройствах без runtime ABI `arm64-v8a` метод `isModelAvailable()` возвращает false, так как выбранный AAR содержит только arm64 native библиотеку.
+- Веб-чат пока НЕ вызывает LLM: детерминированные команды, IndexedDB, существующая библиотека, личная память, импорт/экспорт и текущий TTS не менялись. Это позволяет проверить APK/компиляцию моста отдельно до RAG/UI интеграции.
+- Последняя проверка на момент записи: GitHub Actions run 105 (`51766668152`) по commit `2a8da05cb8393cb505d76edfac618a1dd8ea5edb` находится в очереди. Не считать Android APK сборку успешной до завершения job и появления APK artifact.
+
+**Следующий точный шаг:** дождаться/проверить Actions run 105 или более свежий run текущего HEAD; проверить компиляцию Java-вызовов Kotlin suspend API, minSdk/ABI и наличие APK artifact. Исправлять только подтверждённые ошибки. После успешной сборки отдельно реализовать загрузку GGUF с SHA-256, затем RAG top-3 из IndexedDB, UI Настроек и только потом вызов LLM из пользовательского чата.
