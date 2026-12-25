@@ -617,7 +617,15 @@ public final class AlexWakeWordService extends Service {
                             }
                             return;
                         }
-                        String cmd = extractCommandIfWakeWord(heard, getWakeWord(AlexWakeWordService.this));
+                        String cmd = null;
+                        for (String candidate : matches) {
+                            String candidateCommand = extractCommandIfWakeWord(
+                                    candidate, getWakeWord(AlexWakeWordService.this));
+                            if (candidateCommand != null) {
+                                cmd = candidateCommand;
+                                break;
+                            }
+                        }
                         if (cmd != null) {
                             wakeHandledThisCycle = true;
                             if (cmd.isEmpty()) {
@@ -767,8 +775,12 @@ public final class AlexWakeWordService extends Service {
                 service.requestTransientDuckFocus();
                 service.mainHandler.removeCallbacks(service.restartRunnable);
                 service.destroyRecognizer();
-            } else if (service.running && isEnabled(service)) {
-                service.mainHandler.postDelayed(service.restartRunnable, POST_TTS_COOLDOWN_MS);
+            } else {
+                service.releaseAudioFocus();
+                if (service.running && isEnabled(service)) {
+                    service.mainHandler.postDelayed(service.restartRunnable, POST_TTS_COOLDOWN_MS);
+                }
+            }
             }
         });
     }
