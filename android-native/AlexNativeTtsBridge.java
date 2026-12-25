@@ -131,9 +131,9 @@ public class AlexNativeTtsBridge {
         return anySpeaking;
     }
 
-    public static void releaseActiveIfIdle() {
+    public static void releaseActive() {
         AlexNativeTtsBridge bridge = activeBridge;
-        if (bridge != null && !bridge.speaking.get()) bridge.release();
+        if (bridge != null) bridge.release();
     }
 
     @JavascriptInterface
