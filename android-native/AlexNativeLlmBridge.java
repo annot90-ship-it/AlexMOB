@@ -116,7 +116,7 @@ public final class AlexNativeLlmBridge {
                 String answer = "";
                 String error = null;
                 try {
-                    if (model == null || !model.isLoaded) {
+                    if (model == null || !model.isLoaded()) {
                         LlamaConfig config = new LlamaConfig(
                                 CONTEXT_SIZE,
                                 CPU_THREADS,
@@ -127,10 +127,10 @@ public final class AlexNativeLlmBridge {
                                 -1
                         );
                         model = awaitModelLoad(modelFile.getAbsolutePath(), config);
-                        modelLoaded.set(model != null && model.isLoaded);
+                        modelLoaded.set(model != null && model.isLoaded());
                     }
 
-                    if (model == null || !model.isLoaded) {
+                    if (model == null || !model.isLoaded()) {
                         throw new IllegalStateException("Не удалось загрузить локальную LLM.");
                     }
 
