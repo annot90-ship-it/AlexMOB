@@ -380,3 +380,8 @@ Workflow `.github/workflows/build-golden-dialogue-library.yml` скачивае�
 - Settings UI содержит скачивание, импорт, поле SHA-256, прогресс/статус и выгрузку модели из ОЗУ.
 - Следующий шаг: проверить APK workflow, затем на Android протестировать download/import, корректный и неверный SHA-256. Не начинать RAG/chat до проверки этапа 2.
 - Целевая версия 0.11.0; номер приложения пока не изменять.
+
+
+### Исправление Run 111 — Java imports/field — 2026-12-25
+- Run 111 (51769812338) веб-сборка прошла, Android APK завершился failure. Лог javac: 10 ошибок в AlexNativeLlmBridge.java — отсутствовали импорты android.content.Intent и android.net.Uri, а также поле pendingImportSha256.
+- Исправление ограничено двумя импортами и одним объявлением поля; логика загрузчика не менялась. Повторный Actions run обязателен до этапов 3/4.

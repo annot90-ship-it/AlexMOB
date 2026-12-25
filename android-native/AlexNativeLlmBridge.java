@@ -1,6 +1,8 @@
 package com.alexmob.assistant;
 
 import android.app.Activity;
+import android.content.Intent;
+import android.net.Uri;
 import android.os.Build;
 import android.webkit.JavascriptInterface;
 import android.webkit.WebView;
@@ -64,6 +66,7 @@ public final class AlexNativeLlmBridge {
     private LlamaModel model;
     private ScheduledFuture<?> idleUnloadFuture;
     private final Object timerLock = new Object();
+    private volatile String pendingImportSha256;
 
     public AlexNativeLlmBridge(Activity activity, WebView webView) {
         Activity safeActivity = activity;
