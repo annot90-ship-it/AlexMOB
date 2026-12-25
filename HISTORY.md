@@ -244,3 +244,12 @@
 - Изменён только benchmark script; приложение/runtime, библиотека, IndexedDB, workflow, контакты, личная память и версия 0.10.0 не затрагивались.
 - Commit: b0ac898735dc951cdfe3ada4e3054caffc89f82d. GitHub Actions push-run запущен автоматически; его статус/артефакт нужно проверить перед оценкой результата.
 - Следующий шаг: получить artifact, сравнить hybrid/fallback top-5 на всех 20 probes с исходными результатами и обновить отчёт по фактам.
+
+
+### Проверка гибридного поиска и отсева — 2026-12-25
+- Benchmark run 51761500175 завершился success, artifact 17839119124 (45,138,693 bytes); выгружен и изучен hybrid_probe_results.json для 20 контрольных запросов.
+- Стартовые пороги 0.55 semantic / 0.12 lexical приняли все 20/20 probes; false acceptance заметны на примерах: приветствие → саркастический ответ; грусть → несвязанные тематические реплики; вопрос о разряде телефона → случайные сообщения о телефонах. Значит стартовый rejection gate не работает как фильтр релевантности.
+- IVF-PQ в run 6: индекс 1,210,868 bytes (~1.15 MiB), Recall@5=0.47 относительно exact, p50 0.065 ms / p95 0.074 ms на GitHub runner. Эти цифры не являются Android замером и Recall не оценивает смысловую правильность.
+- В tools/benchmark_rubert_tiny2.py добавлен threshold sweep benchmark по semantic 0.65/0.70/0.75/0.80 и lexical 0.25/0.40/0.50/0.60; сохраняет принятые probes и reject counts в hybrid_threshold_sweep.json.
+- Это только benchmark tooling. Runtime, приложение, библиотека, IndexedDB, настройки, контакты, личная память и версия 0.10.0 не менялись.
+- Следующий шаг: проверить Actions run для threshold sweep, изучить все комбинации и принятые примеры; не утверждать, что строгий порог решает semantic quality без gold relevance labels.
