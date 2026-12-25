@@ -516,7 +516,6 @@ export function parseCloseAndOpenAppCommand(text: string): ParsedAppSwitchComman
 export function parseSequentialCommands(text: string): string[] | null {
   const clean = text.trim().replace(/^(?:сначала|сперва)\s+/i, '');
   if (!clean || parseCloseAndOpenAppCommand(clean)) return null;
-  if (parseOpenAppCommand(clean)?.wantsScrollAfter) return null;
 
   const commandLead =
     '(?:открой|запусти|закрой|сверни|выйди|нажми|кликни|тапни|выбери|пролистни|пролистай|прокрути|листай|поставь|напомни|позвони|передай|скажи|напиши|отправь|домой|назад|недавние|останови|выгрузи|прекрати|выключи|включи|переключи|заверши|положи)';
