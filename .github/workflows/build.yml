@@ -73,31 +73,39 @@ jobs:
           npx cap add android
           npx cap sync android
 
-      - name: Настройка версии APK и постоянной подписи для обновлений
+      - name: Настройка обязательной постоянной подписи release APK
         env:
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
-          set -e
-          if [ -n "$ANDROID_KEYSTORE_BASE64" ] && [ -n "$ANDROID_KEYSTORE_PASSWORD" ] && [ -n "$ANDROID_KEY_ALIAS" ] && [ -n "$ANDROID_KEY_PASSWORD" ]; then
-            echo "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/alexmob-upload.jks"
-            {
-              echo "ANDROID_KEYSTORE_PATH=$RUNNER_TEMP/alexmob-upload.jks"
-              echo "ANDROID_KEYSTORE_PASSWORD=$ANDROID_KEYSTORE_PASSWORD"
-              echo "ANDROID_KEY_ALIAS=$ANDROID_KEY_ALIAS"
-              echo "ANDROID_KEY_PASSWORD=$ANDROID_KEY_PASSWORD"
-            } >> "$GITHUB_ENV"
-            python3 - <<'PY'
+          set -euo pipefail
+          for NAME in ANDROID_KEYSTORE_BASE64 ANDROID_KEYSTORE_PASSWORD ANDROID_KEY_ALIAS ANDROID_KEY_PASSWORD; do
+            if [ -z "${!NAME:-}" ]; then
+              echo "::error::Не задан обязательный GitHub Actions secret: $NAME. Release APK не будет собран с временной debug-подписью."
+              exit 1
+            fi
+          done
+          KEYSTORE_PATH="$RUNNER_TEMP/alexmob-upload.jks"
+          printf '%s' "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$KEYSTORE_PATH"
+          test -s "$KEYSTORE_PATH"
+          {
+            echo "ANDROID_KEYSTORE_PATH=$KEYSTORE_PATH"
+            echo "ANDROID_KEYSTORE_PASSWORD=$ANDROID_KEYSTORE_PASSWORD"
+            echo "ANDROID_KEY_ALIAS=$ANDROID_KEY_ALIAS"
+            echo "ANDROID_KEY_PASSWORD=$ANDROID_KEY_PASSWORD"
+          } >> "$GITHUB_ENV"
+          python3 - <<'PY'
           from pathlib import Path
+          import re
           p = Path("android/app/build.gradle")
-          content = p.read_text(encoding="utf-8")
-          if "signingConfigs {" not in content:
+          text = p.read_text(encoding="utf-8")
+          if "signingConfigs {" not in text:
               marker = "    buildTypes {"
-              if marker not in content:
-                  raise SystemExit("Не найден блок buildTypes в app/build.gradle")
-              signing = """    signingConfigs {
+              if marker not in text:
+                  raise SystemExit("Не найден buildTypes в android/app/build.gradle")
+              block = """    signingConfigs {
                   release {
                       storeFile file(System.getenv("ANDROID_KEYSTORE_PATH"))
                       storePassword System.getenv("ANDROID_KEYSTORE_PASSWORD")
@@ -107,28 +115,16 @@ jobs:
               }
 
           """
-              content = content.replace(marker, signing + marker, 1)
-          marker = "    buildTypes {"
-          start = content.find(marker)
-          debug = content.find("        debug {", start)
-          release = content.find("        release {", start)
-          if debug != -1:
-              end = content.find("\n        }", debug)
-              if end == -1:
-                  raise SystemExit("Не удалось определить блок debug")
-              block = content[debug:end]
-              if "signingConfig" not in block:
-                  content = content[:end] + "\n            signingConfig signingConfigs.release" + content[end:]
-          elif release != -1:
-              content = content[:release] + "        debug { signingConfig signingConfigs.release }\n" + content[release:]
-          else:
-              raise SystemExit("Не найден блок debug/release в buildTypes")
-          p.write_text(content, encoding="utf-8")
+              text = text.replace(marker, block + marker, 1)
+          match = re.search(r"(?m)^(\\s*)release\\s*\\{", text)
+          if not match:
+              raise SystemExit("Не найден release buildType в android/app/build.gradle")
+          tail = text[match.end():]
+          if "signingConfig signingConfigs.release" not in tail[:500]:
+              text = text[:match.end()] + "\\n            signingConfig signingConfigs.release" + text[match.end():]
+          p.write_text(text, encoding="utf-8")
           PY
-            echo "Используется постоянный ключ подписи — обновление поверх установленной версии поддерживается."
-          else
-            echo "::warning::Секреты подписи не настроены. APK будет подписан временным debug-ключом; обновление поверх предыдущей сборки не гарантируется."
-          fi
+          echo "Постоянный release-ключ подключён. Debug APK как запасной релиз запрещён."
 
       - name: Загрузка офлайн-движка sherpa-onnx и вшивание русских голосов в APK
         run: |
@@ -361,28 +357,17 @@ jobs:
             sed -i 's|</application>|        <provider android:name="androidx.core.content.FileProvider" android:authorities="${applicationId}.fileprovider" android:exported="false" android:grantUriPermissions="true"><meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/file_paths" /></provider>\n    </application>|' "$MANIFEST"
           fi
 
-      - name: Сборка APK (с постоянной подписью, если заданы секреты)
+      - name: Сборка release APK с постоянной подписью
         working-directory: android
         env:
-          KS_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
-          KS_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
-          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          ANDROID_KEYSTORE_PATH: ${{ env.ANDROID_KEYSTORE_PATH }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ env.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ env.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ env.ANDROID_KEY_PASSWORD }}
         run: |
-          set -e
+          set -euo pipefail
           chmod +x gradlew
-          if [ -n "$KS_B64" ] && [ -n "$KS_PASSWORD" ] && [ -n "$KEY_ALIAS" ] && [ -n "$KEY_PASSWORD" ]; then
-            echo "Найдена постоянная подпись — собираем подписанный release APK для установки поверх старой версии."
-            echo "$KS_B64" | base64 --decode > "$GITHUB_WORKSPACE/android/app/release.keystore"
-            ./gradlew assembleRelease --no-daemon \
-              -Pandroid.injected.signing.store.file="$GITHUB_WORKSPACE/android/app/release.keystore" \
-              -Pandroid.injected.signing.store.password="$KS_PASSWORD" \
-              -Pandroid.injected.signing.key.alias="$KEY_ALIAS" \
-              -Pandroid.injected.signing.key.password="$KEY_PASSWORD"
-          else
-            echo "::warning::Секреты постоянной подписи не заданы (ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS, ANDROID_KEY_PASSWORD). Собираем debug APK — для обновления поверх старой версии без удаления добавьте эти 4 секрета в Settings → Secrets and variables → Actions."
-            ./gradlew assembleDebug --no-daemon
-          fi
+          ./gradlew assembleRelease --no-daemon
 
       - name: Переименование APK (AlexMOB + версия + номер сборки)
         run: |
