@@ -5,6 +5,8 @@ import android.content.res.AssetManager;
 import android.media.AudioAttributes;
 import android.media.AudioFormat;
 import android.media.AudioTrack;
+import android.os.Handler;
+import android.os.Looper;
 import android.util.Log;
 import android.webkit.JavascriptInterface;
 
@@ -39,6 +41,8 @@ public class AlexNativeTtsBridge {
     private final AtomicLong requestSeq = new AtomicLong(0);
     private final AtomicBoolean speaking = new AtomicBoolean(false);
     private static volatile boolean anySpeaking = false;
+    private static volatile AlexNativeTtsBridge activeBridge;
+    private volatile boolean released = false;
 
     private OfflineTts currentTts = null;
     private String currentModelKey = "";
@@ -47,9 +51,15 @@ public class AlexNativeTtsBridge {
     private volatile Boolean cachedAvailable = null;
 
     public AlexNativeTtsBridge(Context context) {
+        this(context, true);
+    }
+
+    private AlexNativeTtsBridge(Context context, boolean preloadDefault) {
         this.appContext = context.getApplicationContext();
-        // Мягкий прогрев модели в фоне, чтобы первое нажатие динамика не имело долгой задержки
-        if (isAvailable()) {
+        AlexNativeTtsBridge previous = activeBridge;
+        activeBridge = this;
+        if (previous != null && previous != this && !previous.speaking.get()) previous.release();
+        if (preloadDefault && isAvailable()) {
             executor.execute(() -> {
                 try {
                     ensureEngineLoaded("dmitri");
@@ -58,6 +68,35 @@ public class AlexNativeTtsBridge {
                 }
             });
         }
+    }
+
+    private static AlexNativeTtsBridge getWakeBridge(Context context) {
+        AlexNativeTtsBridge bridge = activeBridge;
+        if (bridge != null && !bridge.released) return bridge;
+        synchronized (AlexNativeTtsBridge.class) {
+            bridge = activeBridge;
+            if (bridge == null || bridge.released) bridge = new AlexNativeTtsBridge(context, false);
+            return bridge;
+        }
+    }
+
+    public static void preloadWakeVoice(Context context, String speakerId) {
+        AlexNativeTtsBridge bridge = getWakeBridge(context);
+        try {
+            bridge.executor.execute(() -> {
+                try {
+                    bridge.ensureEngineLoaded(bridge.mapSpeakerToModelKey(speakerId));
+                } catch (Throwable t) {
+                    Log.w(TAG, "Не удалось заранее подготовить выбранный голос", t);
+                }
+            });
+        } catch (RuntimeException ignored) {
+        }
+    }
+
+    public static boolean speakWakeAck(Context context, String text, String speakerId, Runnable onDone) {
+        AlexNativeTtsBridge bridge = getWakeBridge(context);
+        return bridge.speakWithCompletion(text, speakerId, "{\"volume\":0.9,\"speed\":1.0}", onDone);
     }
 
     @JavascriptInterface
@@ -99,19 +138,16 @@ public class AlexNativeTtsBridge {
 
     @JavascriptInterface
     public boolean speak(String text, String speakerId, String optionsJson) {
-        if (text == null || text.trim().isEmpty()) {
-            return false;
-        }
-        if (!isAvailable()) {
-            return false;
-        }
+        return speakWithCompletion(text, speakerId, optionsJson, null);
+    }
 
+    private boolean speakWithCompletion(String text, String speakerId, String optionsJson, Runnable onDone) {
+        if (released || text == null || text.trim().isEmpty() || !isAvailable()) return false;
         final long seq = requestSeq.incrementAndGet();
         stopCurrentTrack();
         speaking.set(true);
         anySpeaking = true;
         AlexWakeWordService.onAssistantSpeechChanged(true);
-
         double parsedVolume = 0.9;
         double parsedSpeed = 1.0;
         if (optionsJson != null && !optionsJson.isEmpty()) {
@@ -122,39 +158,40 @@ public class AlexNativeTtsBridge {
             } catch (Exception ignored) {
             }
         }
-
         final float volume = (float) Math.max(0.08, Math.min(1.0, parsedVolume));
         final float speed = (float) Math.max(0.7, Math.min(1.3, parsedSpeed));
         final String modelKey = mapSpeakerToModelKey(speakerId);
-        // Ограничиваем длину одной озвучки, чтобы длинные подсказки не задерживали старт
         final String safeText = trimForFastStart(text.trim(), 480);
-
-        executor.execute(() -> {
-            if (requestSeq.get() != seq) return;
-            try {
-                OfflineTts tts = ensureEngineLoaded(modelKey);
-                if (tts == null || requestSeq.get() != seq) return;
-
-                GeneratedAudio audio = tts.generate(safeText, 0, speed);
-                if (audio == null || requestSeq.get() != seq) return;
-
-                float[] samples = audio.getSamples();
-                int sampleRate = audio.getSampleRate();
-                if (samples == null || samples.length == 0 || sampleRate <= 0) return;
-                if (requestSeq.get() != seq) return;
-
-                playPcm(samples, sampleRate, volume, seq);
-            } catch (Throwable t) {
-                Log.e(TAG, "Ошибка офлайн-синтеза речи", t);
-            } finally {
-                if (requestSeq.get() == seq) {
-                    speaking.set(false);
-                    anySpeaking = false;
-                    AlexWakeWordService.onAssistantSpeechChanged(false);
+        try {
+            executor.execute(() -> {
+                try {
+                    if (requestSeq.get() != seq) return;
+                    OfflineTts tts = ensureEngineLoaded(modelKey);
+                    if (tts == null || requestSeq.get() != seq) return;
+                    GeneratedAudio audio = tts.generate(safeText, 0, speed);
+                    if (audio == null || requestSeq.get() != seq) return;
+                    float[] samples = audio.getSamples();
+                    int sampleRate = audio.getSampleRate();
+                    if (samples == null || samples.length == 0 || sampleRate <= 0) return;
+                    if (requestSeq.get() != seq) return;
+                    playPcm(samples, sampleRate, volume, seq);
+                } catch (Throwable error) {
+                    Log.e(TAG, "Ошибка офлайн-синтеза речи", error);
+                } finally {
+                    if (requestSeq.get() == seq) {
+                        speaking.set(false);
+                        anySpeaking = false;
+                        AlexWakeWordService.onAssistantSpeechChanged(false);
+                    }
+                    if (onDone != null) new Handler(Looper.getMainLooper()).post(onDone);
                 }
-            }
-        });
-
+            });
+        } catch (RuntimeException rejected) {
+            speaking.set(false);
+            anySpeaking = false;
+            AlexWakeWordService.onAssistantSpeechChanged(false);
+            return false;
+        }
         return true;
     }
 
@@ -168,21 +205,27 @@ public class AlexNativeTtsBridge {
     }
 
     public void release() {
+        if (released) return;
+        released = true;
+        if (activeBridge == this) activeBridge = null;
         requestSeq.incrementAndGet();
         speaking.set(false);
         anySpeaking = false;
         AlexWakeWordService.onAssistantSpeechChanged(false);
         stopCurrentTrack();
-        executor.execute(() -> {
-            if (currentTts != null) {
-                try {
-                    currentTts.release();
-                } catch (Throwable ignored) {
+        try {
+            executor.execute(() -> {
+                if (currentTts != null) {
+                    try {
+                        currentTts.release();
+                    } catch (Throwable ignored) {
+                    }
+                    currentTts = null;
+                    currentModelKey = "";
                 }
-                currentTts = null;
-                currentModelKey = "";
-            }
-        });
+            });
+        } catch (RuntimeException ignored) {
+        }
         executor.shutdown();
     }
 
