@@ -975,7 +975,6 @@ export function SettingsView({
                 device.assistantName.trim() || 'Алекс',
                 wakeChargingOnly,
                 device.voice.presetId,
-
                 wakeVolume
               );
               setWakeRunning(nextAuto && started);
@@ -1010,7 +1009,6 @@ export function SettingsView({
                   device.assistantName.trim() || 'Алекс',
                   next,
                   device.voice.presetId,
-
                   wakeVolume
                 );
               } else {
@@ -1019,7 +1017,6 @@ export function SettingsView({
                   device.assistantName.trim() || 'Алекс',
                   next,
                   device.voice.presetId,
-
                   wakeVolume
                 );
               }
