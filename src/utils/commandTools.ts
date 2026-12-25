@@ -491,6 +491,22 @@ export function parseOpenAppCommand(text: string): ParsedOpenAppCommand | null {
   return { appQuery: rest, wantsScrollAfter };
 }
 
+export interface ParsedAppSwitchCommand extends ParsedOpenAppCommand {
+  closedAppQuery: string;
+}
+
+export function parseCloseAndOpenAppCommand(text: string): ParsedAppSwitchCommand | null {
+  const clean = normalizeAppQuery(text);
+  const match = clean.match(
+    /^(?:закрой|сверни|выйди из|убери)\\s+(.+?)\\s+и\\s+(открой|запусти|включи)\\s+(.+)$/i
+  );
+  if (!match) return null;
+
+  const openCommand = parseOpenAppCommand(`${match[2]} ${match[3]}`);
+  if (!openCommand) return null;
+  return { ...openCommand, closedAppQuery: match[1].trim() };
+}
+
 export function findInstalledAppByQuery<
   T extends { packageName: string; label: string; isVpnHint?: boolean }
 >(query: string, apps: T[]): T | null {
