@@ -263,3 +263,13 @@
 - Метрики run 7: 20k embeddings — 21.88 s (~914/s); INT8 model 29,272,699 bytes; HNSW 27,931,896 bytes; IVF-PQ 1,210,868 bytes; Recall@5=0.412; p50 0.116 ms / p95 0.134 ms на GitHub runner. Android не измерялся.
 - Вывод: threshold sweep не устранил ошибку релевантности. Не внедрять RuBERT Tiny2/hybrid retrieval в runtime. Требуются gold relevance labels и отдельный benchmark на размеченных примерах.
 - По просьбе пользователя дальнейший этап не начат. Изменены только документационные файлы и отчёт; версия 0.10.0 и runtime остаются прежними.
+
+
+
+### Утверждение локальной офлайн-LLM и выбор Android AAR — 2026-12-25
+- Эксперимент RuBERT Tiny2 + lexical/semantic ranking и shortlist примерно на 500k диалогов закрыт как не прошедший ручную проверку релевантности. Модель/индекс и этот shortlist не внедрять в runtime; существующие IndexedDB-библиотеки и личную память сохранить.
+- Утверждена целевая локальная модель Qwen2.5-0.5B-Instruct Q4_K_M (около 400 МБ), отдельный GGUF во внутреннем каталоге приложения, SHA-256 перед использованием/импортом, дальнейшая Wi-Fi передача между телефонами.
+- Выбран `dev.ffmpegkit-maintained:llama-android:0.1.1`: Maven Central AAR, MIT, llama.cpp build `b9878`, CPU/NEON, `arm64-v8a`, minSdk 24. Подтверждены опубликованный AAR release и исходники Kotlin API `Llama.loadModel/complete/releaseModel`; inference API являются suspend-функциями. Зависимости POM: kotlin-stdlib 2.0.21, kotlinx-coroutines-android 1.9.0, androidx.core-ktx 1.13.1.
+- Утверждены параметры целевого устройства Redmi Note 8T 4 ГБ: context 1024, CPU threads 3, maxTokens 120, выгрузка после 45 секунд бездействия и при `onPause()`. Реальную скорость и пик RAM необходимо проверить на телефоне; параметры сами по себе не гарантируют отсутствие OOM.
+- Зафиксирован порядок: команды телефона остаются в детерминированном `commandTools.ts`; личная память выше общей; дальнейший RAG передаёт до трёх фактов из существующего IndexedDB token index и до двух последних реплик в system/user context LLM; LLM не вызывает Android-действия напрямую. TTS sherpa-onnx + Piper VITS и `ruTextNormalizer.ts` сохраняются.
+- В этом первом решенческом коммите ещё не менялись runtime и workflow. Следующий подэтап — добавить Gradle dependency в CI и реализовать/зарегистрировать `AlexNativeLlmBridge.java`; загрузчик GGUF, SHA-256, Wi-Fi transfer, RAG-интеграция и UI настроек остаются отдельными подэтапами.
