@@ -279,7 +279,9 @@ export function App() {
       shouldListenWake,
       activeDevice.assistantName.trim() || 'Алекс',
       chargingOnly,
-      activeDevice.voice.presetId
+      activeDevice.voice.presetId,
+      0.9,
+      state.settings.wakeSensitivity
     );
   }, [
     state.settings.activationMode,
@@ -287,6 +289,7 @@ export function App() {
     state.settings.micEnabled,
     activeDevice.assistantName,
     activeDevice.voice.presetId,
+    state.settings.wakeSensitivity,
   ]);
 
   // Подписка на события пробуждения из фоновой службы AlexWakeWordService
