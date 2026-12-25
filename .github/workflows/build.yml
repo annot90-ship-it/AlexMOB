@@ -328,7 +328,7 @@ jobs:
               marker = "</application>"
               if marker not in text:
                   raise SystemExit("Не найден </application> в AndroidManifest.xml")
-              text = text.replace(marker, service + "\\n    " + marker, 1)
+              text = text.replace(marker, service + "\n    " + marker, 1)
           p.write_text(text, encoding="utf-8")
           PY
           if ! grep -q "androidx.core.content.FileProvider" "$MANIFEST"; then
