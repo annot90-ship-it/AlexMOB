@@ -206,7 +206,7 @@ public final class AlexNativeLlmBridge {
         }
     }
 
-    private LlamaModel awaitModelLoad(String path, LlamaConfig config) {
+    private LlamaModel awaitModelLoad(String path, LlamaConfig config) throws InterruptedException {
         return BuildersKt.runBlocking(
                 EmptyCoroutineContext.INSTANCE,
                 new Function2<CoroutineScope, Continuation<? super LlamaModel>, Object>() {
@@ -226,7 +226,7 @@ public final class AlexNativeLlmBridge {
             String prompt,
             String systemPrompt,
             int maxTokens
-    ) {
+    ) throws InterruptedException {
         return BuildersKt.runBlocking(
                 EmptyCoroutineContext.INSTANCE,
                 new Function2<CoroutineScope, Continuation<? super LlamaResult>, Object>() {
