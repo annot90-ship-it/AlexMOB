@@ -235,6 +235,10 @@ public final class AlexAccessibilityService extends AccessibilityService {
         if (command.matches("^(?:закрой|сверни|выйди из|убери)\\s+.+\\s+и\\s+(?:открой|запусти|включи)\\s+.+$")) {
             return false;
         }
+        // Составные фразы передаём основному маршрутизатору, который выполнит шаги по очереди.
+        if (command.matches(".*(?:\\s+и\\s+|[,;]\\s*(?:(?:и|а)\\s+)?(?:затем|потом|после\\s+этого|следом)?\\s*|\\s+(?:(?:и|а)\\s+)?(?:затем|потом|после\\s+этого|следом)\\s+)(?:открой|запусти|закрой|сверни|выйди|нажми|кликни|тапни|выбери|пролистни|пролистай|прокрути|листай|поставь|напомни|позвони|передай|скажи|напиши|отправь|домой|назад|недавние|останови|выгрузи|прекрати|выключи|включи|переключи|заверши|положи)\\s+.*")) {
+            return false;
+        }
         if (isHomePhrase(command) || isBackPhrase(command) || isRecentsPhrase(command)
                 || isSwipePrevPhrase(command) || isSwipeNextPhrase(command)
                 || COUNT_SWIPE_PATTERN.matcher(command).find()
