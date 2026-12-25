@@ -211,8 +211,8 @@ jobs:
           min_sdk_ref = "minSdkVersion rootProject.ext.minSdkVersion"
           if min_sdk_ref in text:
               text = text.replace(min_sdk_ref, "minSdkVersion 24", 1)
-          elif re.search(r"minSdkVersion\\s+\\d+", text):
-              text = re.sub(r"minSdkVersion\\s+\\d+", "minSdkVersion 24", text, count=1)
+          elif re.search(r"minSdkVersion\s+\d+", text):
+              text = re.sub(r"minSdkVersion\s+\d+", "minSdkVersion 24", text, count=1)
           else:
               raise SystemExit("Не удалось безопасно установить minSdkVersion 24 для llama-android")
 
@@ -222,7 +222,7 @@ jobs:
               if idx == -1:
                   raise SystemExit("Не найден dependencies в android/app/build.gradle")
               insert_pos = idx + len(marker)
-              text = text[:insert_pos] + "\\n    implementation(\\"dev.ffmpegkit-maintained:llama-android:0.1.1\\")" + text[insert_pos:]
+              text = text[:insert_pos] + "\n    implementation('dev.ffmpegkit-maintained:llama-android:0.1.1')" + text[insert_pos:]
 
           if "org.jetbrains.kotlinx:kotlinx-coroutines-android" not in text:
               marker = "dependencies {"
@@ -230,7 +230,7 @@ jobs:
               if idx == -1:
                   raise SystemExit("Не найден dependencies для Kotlin coroutines")
               insert_pos = idx + len(marker)
-              text = text[:insert_pos] + "\\n    implementation(\\"org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0\\")" + text[insert_pos:]
+              text = text[:insert_pos] + "\n    implementation('org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0')" + text[insert_pos:]
 
           if "libs/sherpa-onnx.aar" not in text:
               marker = "dependencies {"
