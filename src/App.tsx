@@ -59,6 +59,7 @@ import {
   parseScreenClickCommand,
   parseTimerCommand,
   parsePageSwipeCommand,
+  parseSequentialCommands,
 } from './utils/commandTools';
 import {
   cancelNativeSpeech,
@@ -111,7 +112,9 @@ export function App() {
     onResult: (text: string) => void;
     onPartial?: (text: string) => void;
   } | null>(null);
-  const handleCommandRef = useRef<(rawInput: string) => void>(() => {});
+  const handleCommandRef = useRef<(rawInput: string) => Promise<void>>(async () => {});
+  const conversationHistoryRef = useRef<ConversationEntry[]>(state.history);
+  const lastCommandReplyRef = useRef<string | null>(null);
   const startVoiceRef = useRef<() => void>(() => {});
   const seenIncomingIdsRef = useRef<Set<string>>(
     new Set(state.messages.map((m) => m.id))
@@ -302,17 +305,13 @@ export function App() {
 
   const appendHistory = useCallback(
     (entry: Omit<ConversationEntry, 'id' | 'timestamp'>) => {
-      setState((prev) => ({
-        ...prev,
-        history: [
-          {
-            ...entry,
-            id: `hist-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-            timestamp: Date.now(),
-          },
-          ...prev.history,
-        ].slice(0, 50),
-      }));
+      const nextEntry: ConversationEntry = {
+        ...entry,
+        id: `hist-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        timestamp: Date.now(),
+      };
+      conversationHistoryRef.current = [nextEntry, ...conversationHistoryRef.current].slice(0, 50);
+      setState((prev) => ({ ...prev, history: conversationHistoryRef.current }));
     },
     []
   );
@@ -677,6 +676,7 @@ export function App() {
       }
 
       const reply = (text: string, source: ConversationEntry['source'] = 'local') => {
+        lastCommandReplyRef.current = text;
         appendHistory({
           role: 'assistant',
           speakerName: activeDevice.assistantName,
@@ -698,6 +698,30 @@ export function App() {
         reply('Да, слушаю.');
         return;
       }
+
+      const sequence = parseSequentialCommands(cleaned);
+      if (sequence) {
+        for (const step of sequence) {
+          lastCommandReplyRef.current = null;
+          await handleCommandRef.current(step);
+          const stepReply = lastCommandReplyRef.current;
+          if (
+            !stepReply ||
+            /не удалось|не наш[её]л|не вижу|не найден|не установлено|не дал[аи]?|не могу|не умею|не поддерж|недоступ|ошибк|сначала включите|пока не смог|не получилось/i.test(stepReply)
+          ) {
+            break;
+          }
+        }
+        return;
+      }
+
+      const previousConversation = conversationHistoryRef.current;
+      appendHistory({
+        role: 'user',
+        speakerName: activeDevice.ownerName.trim() || 'Вы',
+        text: cleaned,
+        source: 'local',
+      });
 
       const lower = cleaned.toLowerCase();
 
@@ -1036,8 +1060,8 @@ export function App() {
       if (learnCmd) {
         const scopeLabel = learnCmd.scope === 'public' ? 'общую память' : 'личную память';
         if (learnCmd.kind === 'save_last') {
-          const lastUser = state.history.find((h) => h.role === 'user');
-          const lastAssistant = state.history.find((h) => h.role === 'assistant');
+          const lastUser = previousConversation.find((h) => h.role === 'user');
+          const lastAssistant = previousConversation.find((h) => h.role === 'assistant');
           if (!lastUser || !lastAssistant) {
             reply(
               'Пока нечего запоминать — сначала задайте вопрос и получите ответ.',
@@ -1065,7 +1089,7 @@ export function App() {
           return;
         }
         if (learnCmd.kind === 'fix_last') {
-          const lastUser = state.history.find((h) => h.role === 'user');
+          const lastUser = previousConversation.find((h) => h.role === 'user');
           if (!lastUser) {
             reply(
               'Пока нет предыдущего вопроса, чтобы исправить ответ.',
@@ -1194,28 +1218,43 @@ export function App() {
       try {
         // Локальная обучаемая библиотека знаний (личная память имеет приоритет над общей)
         // с коротким таймаутом, чтобы медленный IndexedDB не блокировал ответ.
-        const knowledgeMatch = await Promise.race([
-          findKnowledgeReply(cleaned).catch(() => null),
+        const lookupKnowledge = (query: string) => Promise.race([
+          findKnowledgeReply(query).catch(() => null),
           new Promise<null>((resolve) => window.setTimeout(() => resolve(null), 1500)),
         ]);
+        const knowledgeMatch = await lookupKnowledge(cleaned);
 
         if (knowledgeMatch) {
           reply(knowledgeMatch.answer, 'local');
           return;
         }
 
-        const recentTurns = [
-          ...state.history.slice(0, 2).reverse().map((entry) => ({ role: entry.role, content: entry.text })),
-          { role: 'user' as const, content: cleaned },
-        ];
+        const previousUserTurn = previousConversation.find((entry) => entry.role === 'user');
+        const contextualKnowledgeMatch = previousUserTurn
+          ? await lookupKnowledge(`${previousUserTurn.text} ${cleaned}`)
+          : null;
+        const recentTurns = previousConversation
+          .slice(0, 2)
+          .reverse()
+          .map((entry) => ({ role: entry.role, content: entry.text }));
         const llmAnswer = await generateLocalReply({
           prompt: cleaned,
           assistantName: activeDevice.assistantName,
-          ragContext: [],
+          ragContext: contextualKnowledgeMatch
+            ? [{
+                query: contextualKnowledgeMatch.query,
+                answer: contextualKnowledgeMatch.answer,
+                scope: contextualKnowledgeMatch.scope,
+              }]
+            : [],
           history: recentTurns,
         }).catch(() => null);
         if (llmAnswer) {
           reply(llmAnswer, 'local');
+          return;
+        }
+        if (contextualKnowledgeMatch) {
+          reply(contextualKnowledgeMatch.answer, 'local');
           return;
         }
 
@@ -1467,6 +1506,8 @@ export function App() {
     setActiveCall(null);
     setScanStatusText(null);
     setLastUserQuery('');
+    conversationHistoryRef.current = [];
+    lastCommandReplyRef.current = null;
     setState(createInitialState());
   }, []);
 
