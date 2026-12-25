@@ -698,3 +698,5 @@ Workflow `.github/workflows/build-golden-dialogue-library.yml` скачивае�
 - В релиз включены изменения в `AlexWakeWordService.java`, `AlexNativeTtsBridge.java`, `AlexAccessibilityService.java`, `AlexNativeWakeBridge.java`, `package.json`, `AI_PROMPT.md`, `HISTORY.md`.
 - Проверка веб-части в Actions run #133 прошла успешно. Android job этого запуска ещё выполняется и собран на исходной версии 0.13.5 до последней правки доставки событий. Итоговую проверку всей версии 0.14.0 выполняет новый Actions run после изменения package.json; APK не объявлять готовым до успешного Android job и наличия артефакта.
 - Ограничения остаются: Android SpeechRecognizer, а не персональная KWS; образцы голоса не обучают модель; системное «Я слушаю» не использует выбранный Piper preset; ducking зависит от стороннего приложения. TikTok ANR отложен.
+
+- Промежуточная проверка Java-изменений завершена успешно: GitHub Actions run #133 (ID 51800635028) завершился с `success` для веб-job и Android APK job. Этот запуск собран на версии 0.13.5 и не включал последнюю правку retry в `AlexNativeWakeBridge`; окончательную проверку всего состава 0.14.0 выполняет run #139 (ID 51800957608).
