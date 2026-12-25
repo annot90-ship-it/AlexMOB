@@ -232,7 +232,7 @@ public final class AlexAccessibilityService extends AccessibilityService {
         final String command = clean;
         // Составное переключение приложений обрабатывает основной маршрутизатор,
         // а не общий обработчик «закрой приложение», который мог принять всю фразу за имя приложения.
-        if (command.matches("^(?:закрой|сверни|выйди из|убери)\\\\s+.+\\\\s+и\\\\s+(?:открой|запусти|включи)\\\\s+.+$")) {
+        if (command.matches("^(?:закрой|сверни|выйди из|убери)\\s+.+\\s+и\\s+(?:открой|запусти|включи)\\s+.+$")) {
             return false;
         }
         if (isHomePhrase(command) || isBackPhrase(command) || isRecentsPhrase(command)
