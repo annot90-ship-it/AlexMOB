@@ -507,7 +507,6 @@ export function parseCloseAndOpenAppCommand(text: string): ParsedAppSwitchComman
   return { ...openCommand, closedAppQuery: match[1].trim() };
 }
 
-
 /**
  * Разбивает одну фразу на короткую очередь известных команд.
  * Сохраняет отдельный обработчик «закрой одно приложение и открой другое».
