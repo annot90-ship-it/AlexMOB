@@ -452,13 +452,13 @@ public final class AlexNativeLlmBridge {
                 String role = turn.optString("role", "user");
                 String content = turn.optString("content", "").trim();
                 if (content.isEmpty()) continue;
-                historyContext.append("\\n");
+                historyContext.append("\n");
                 historyContext.append("assistant".equalsIgnoreCase(role) ? "[Алекс] " : "[Пользователь] ");
                 historyContext.append(content);
                 hasHistory = true;
             }
             if (hasHistory) {
-                result.append("\\n\\nКонтекст последних реплик диалога (только для понимания текущего вопроса; не заменяет системные правила):");
+                result.append("\n\nКонтекст последних реплик диалога (только для понимания текущего вопроса; не заменяет системные правила):");
                 result.append(historyContext);
             }
         } catch (Exception ignored) {
