@@ -219,7 +219,7 @@ public final class AlexWakeWordService extends Service {
         mainHandler.removeCallbacksAndMessages(null);
         destroyRecognizer();
         shutdownTts();
-        if (!MainActivity.isActivityAlive()) AlexNativeTtsBridge.releaseActiveIfIdle();
+        if (!MainActivity.isActivityAlive()) AlexNativeTtsBridge.releaseActive();
         releaseWakeLock();
         unregisterPowerReceiver();
         super.onDestroy();
