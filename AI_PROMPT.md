@@ -266,3 +266,12 @@ Workflow `.github/workflows/build-golden-dialogue-library.yml` скачивае�
 - Полный разбор: reports/semantic-search-relevance-review-2026-12-25.md.
 - Решение: не интегрировать semantic runtime и не импортировать shortlist как золотую базу. Следующий безопасный шаг — только benchmark tooling: сравнить гибрид lexical + semantic ranking и rejection/fallback на тех же 20 probes, затем вручную оценить результаты. Код приложения и версия 0.10.0 не меняются.
 - После любого следующего этапа обязательно обновить и AI_PROMPT.md, и HISTORY.md.
+
+
+## Следующий этап: гибридный semantic + lexical benchmark (2026-12-25)
+- В tools/benchmark_rubert_tiny2.py добавлен только экспериментальный вывод hybrid_probe_results.json для тех же 20 контрольных запросов.
+- Ранжирование в эксперименте: 70% exact cosine score + 30% overlap русских/латинских токенов; показываются top-5 и отдельный top-5 lexical fallback.
+- Предварительный rejection-флаг принимает кандидата только если top-1 cosine >= 0.55 и lexical overlap >= 0.12; иначе пишет reject_and_fallback. Порог экспериментальный, не утверждён для приложения.
+- Приложение/runtime, IndexedDB, поиск приложения, библиотека, workflow, контакты, личная память и версия 0.10.0 не меняются.
+- После workflow нужно вручную сравнить hybrid top-5/fallback с прежними 20 probes; не считать принятого кандидата готовым ответом без проверки.
+- Точный следующий шаг: проверить Actions run, скачать artifact, изучить hybrid_probe_results.json и внести фактические наблюдения в отчёт и HISTORY.
