@@ -58,6 +58,7 @@ public final class AlexWakeWordService extends Service {
     private static final String KEY_ENABLED = "wake_enabled";
     private static final String KEY_WORD = "wake_word";
     private static final String KEY_CHARGING_ONLY = "charging_only";
+    private static final String KEY_VOICE = "wake_voice";
 
     private static final String CHANNEL_ID = "alex_wake_channel";
     private static final int NOTIFICATION_ID = 4208;
@@ -67,8 +68,8 @@ public final class AlexWakeWordService extends Service {
     private static final long YIELD_CHECK_MS = 1200L;
     private static final long FOLLOW_UP_WINDOW_MS = 30_000L;
     private static final long FOLLOW_UP_RESTART_MS = 220L;
-    private static final long TTS_SAFETY_MS = 3000L;
-    private static final long POST_TTS_COOLDOWN_MS = 900L;
+    private static final long TTS_SAFETY_MS = 15000L;
+    private static final long POST_TTS_COOLDOWN_MS = 250L;
 
     private static volatile boolean running = false;
 
@@ -119,14 +120,22 @@ public final class AlexWakeWordService extends Service {
         return raw.trim();
     }
 
+    public static String getWakeVoice(Context context) {
+        return prefs(context).getString(KEY_VOICE, "male_young");
+    }
+
     public static void saveConfig(Context context, boolean enabled, String wakeWord, boolean chargingOnly) {
-        String cleanWord = (wakeWord != null && !wakeWord.trim().isEmpty())
-                ? wakeWord.trim()
-                : "алекс";
+        saveConfig(context, enabled, wakeWord, chargingOnly, getWakeVoice(context));
+    }
+
+    public static void saveConfig(Context context, boolean enabled, String wakeWord, boolean chargingOnly, String voiceId) {
+        String cleanWord = (wakeWord != null && !wakeWord.trim().isEmpty()) ? wakeWord.trim() : "алекс";
+        String cleanVoice = (voiceId != null && !voiceId.trim().isEmpty()) ? voiceId.trim() : "male_young";
         prefs(context).edit()
                 .putBoolean(KEY_ENABLED, enabled)
                 .putString(KEY_WORD, cleanWord)
                 .putBoolean(KEY_CHARGING_ONLY, chargingOnly)
+                .putString(KEY_VOICE, cleanVoice)
                 .apply();
     }
 
@@ -169,6 +178,7 @@ public final class AlexWakeWordService extends Service {
         running = true;
         activeInstance = this;
         audioManager = (AudioManager) getSystemService(Context.AUDIO_SERVICE);
+        AlexNativeTtsBridge.preloadWakeVoice(this, getWakeVoice(this));
         createNotificationChannel();
         registerPowerReceiver();
         initTts();
@@ -485,9 +495,14 @@ public final class AlexWakeWordService extends Service {
             if (done[0]) return;
             done[0] = true;
             awaitingTts = false;
+            mainHandler.removeCallbacks(restartRunnable);
             mainHandler.postDelayed(after, POST_TTS_COOLDOWN_MS);
         };
         mainHandler.postDelayed(finish, TTS_SAFETY_MS);
+        boolean piperStarted = AlexNativeTtsBridge.speakWakeAck(
+                this, text, getWakeVoice(this), () -> mainHandler.post(finish)
+        );
+        if (piperStarted) return;
 
         if (!ttsReady || tts == null) {
             mainHandler.postDelayed(finish, 260L);
@@ -612,8 +627,12 @@ public final class AlexWakeWordService extends Service {
                         if (isInFollowUp()) {
                             wakeHandledThisCycle = true;
                             followUpUntilMs = 0L;
-                            String stripped = extractCommandIfWakeWord(heard, getWakeWord(AlexWakeWordService.this));
-                            String commandToRun = stripped != null ? stripped : heard.trim();
+                            String commandToRun = "";
+                            for (String candidate : matches) {
+                                String stripped = extractCommandIfWakeWord(candidate, getWakeWord(AlexWakeWordService.this));
+                                String possible = stripped != null ? stripped : candidate.trim();
+                                if (possible.length() > commandToRun.length()) commandToRun = possible;
+                            }
                             if (commandToRun.isEmpty()) {
                                 handleBareWakeWithAck();
                             } else {
@@ -660,9 +679,9 @@ public final class AlexWakeWordService extends Service {
             intent.putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 3);
             intent.putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true);
             // Комфортная пауза, чтобы микрофон не обрывался, пока пользователь думает.
-            intent.putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 3200L);
-            intent.putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 2300L);
-            intent.putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, 2200L);
+            intent.putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 5200L);
+            intent.putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 4000L);
+            intent.putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, 1500L);
 
             isListening = true;
             recognizer.startListening(intent);
@@ -738,12 +757,12 @@ public final class AlexWakeWordService extends Service {
         mainHandler.removeCallbacks(restartRunnable);
         requestTransientDuckFocus();
         playWakeChime(true);
-        // Сначала короткий сигнал и «Я слушаю», затем 30 секунд ждём команду.
-        speakAckAndThen("Я слушаю", () -> {
+        // Сначала сигнал, затем подтверждение выбранным голосом; микрофон включается сразу после фразы.
+        mainHandler.postDelayed(() -> speakAckAndThen("Я слушаю", () -> {
             if (!running || !isEnabled(this)) return;
             followUpUntilMs = System.currentTimeMillis() + FOLLOW_UP_WINDOW_MS;
             ensureListeningLoop();
-        });
+        }), 520L);
     }
 
     private void handleWakeActivation(String command) {
@@ -784,7 +803,7 @@ public final class AlexWakeWordService extends Service {
                 service.destroyRecognizer();
             } else {
                 service.releaseAudioFocus();
-                if (service.running && isEnabled(service)) {
+                if (!service.awaitingTts && service.running && isEnabled(service)) {
                     service.mainHandler.postDelayed(service.restartRunnable, POST_TTS_COOLDOWN_MS);
                 }
             }
