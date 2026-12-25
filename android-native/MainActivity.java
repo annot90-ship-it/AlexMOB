@@ -10,6 +10,7 @@ public class MainActivity extends BridgeActivity {
     private AlexNativeAppsBridge appsBridge;
     private AlexNativeLibraryBridge libraryBridge;
     private AlexNativeLlmBridge llmBridge;
+    private AlexNativeAccessibilityBridge accessibilityBridge;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -20,12 +21,14 @@ public class MainActivity extends BridgeActivity {
             appsBridge = new AlexNativeAppsBridge(this);
             libraryBridge = new AlexNativeLibraryBridge(this);
             llmBridge = new AlexNativeLlmBridge(this, this.bridge.getWebView());
+            accessibilityBridge = new AlexNativeAccessibilityBridge(this);
 
             this.bridge.getWebView().addJavascriptInterface(ttsBridge, "AlexNativeTTS");
             this.bridge.getWebView().addJavascriptInterface(speechBridge, "AlexNativeSpeech");
             this.bridge.getWebView().addJavascriptInterface(appsBridge, "AlexNativeApps");
             this.bridge.getWebView().addJavascriptInterface(libraryBridge, "AlexNativeLibrary");
             this.bridge.getWebView().addJavascriptInterface(llmBridge, "AlexNativeLLM");
+            this.bridge.getWebView().addJavascriptInterface(accessibilityBridge, "AlexNativeAccessibility");
         }
     }
 
@@ -55,6 +58,7 @@ public class MainActivity extends BridgeActivity {
         }
         appsBridge = null;
         libraryBridge = null;
+        accessibilityBridge = null;
         if (llmBridge != null) {
             llmBridge.release();
             llmBridge = null;

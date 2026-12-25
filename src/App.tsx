@@ -819,10 +819,10 @@ export function App() {
         return;
       }
 
-      const recentTurns = state.history
-        .slice(0, 2)
-        .reverse()
-        .map((entry) => ({ role: entry.role, content: entry.text }));
+      const recentTurns = [
+        ...state.history.slice(0, 1).reverse().map((entry) => ({ role: entry.role, content: entry.text })),
+        { role: 'user' as const, content: cleaned },
+      ];
       const ragContext = knowledgeMatch
         ? [{ query: knowledgeMatch.query, answer: knowledgeMatch.answer, scope: knowledgeMatch.scope }]
         : [];
