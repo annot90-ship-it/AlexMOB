@@ -88,6 +88,8 @@ public final class AlexWakeWordService extends Service {
     };
     private static volatile AlexWakeWordService activeInstance;
     private volatile boolean ttsReady = false;
+    private boolean ttsInitializing = false;
+    private Runnable pendingTtsReadyCallback;
     private volatile boolean awaitingTts = false;
     private long followUpUntilMs = 0L;
     private boolean powerReceiverRegistered = false;
@@ -199,7 +201,6 @@ public final class AlexWakeWordService extends Service {
         AlexNativeTtsBridge.preloadWakeVoice(this, getWakeVoice(this));
         createNotificationChannel();
         registerPowerReceiver();
-        initTts();
     }
 
     @Override
@@ -452,9 +453,20 @@ public final class AlexWakeWordService extends Service {
         return followUpUntilMs > 0L && System.currentTimeMillis() < followUpUntilMs;
     }
 
-    private void initTts() {
+    private void initTts(Runnable onReady) {
+        if (ttsReady && tts != null) {
+            if (onReady != null) onReady.run();
+            return;
+        }
+        if (ttsInitializing) {
+            pendingTtsReadyCallback = onReady;
+            return;
+        }
+        ttsInitializing = true;
+        pendingTtsReadyCallback = onReady;
         try {
             tts = new TextToSpeech(this, status -> {
+                ttsInitializing = false;
                 if (status == TextToSpeech.SUCCESS && tts != null) {
                     try {
                         tts.setLanguage(new Locale("ru", "RU"));
@@ -466,14 +478,23 @@ public final class AlexWakeWordService extends Service {
                 } else {
                     ttsReady = false;
                 }
+                Runnable callback = pendingTtsReadyCallback;
+                pendingTtsReadyCallback = null;
+                if (callback != null) mainHandler.post(callback);
             });
         } catch (Throwable ignored) {
+            ttsInitializing = false;
             ttsReady = false;
+            Runnable callback = pendingTtsReadyCallback;
+            pendingTtsReadyCallback = null;
+            if (callback != null) mainHandler.post(callback);
         }
     }
 
     private void shutdownTts() {
         ttsReady = false;
+        ttsInitializing = false;
+        pendingTtsReadyCallback = null;
         if (tts != null) {
             try {
                 tts.stop();
@@ -526,6 +547,16 @@ public final class AlexWakeWordService extends Service {
         );
         if (piperStarted) return;
 
+        if (!ttsReady || tts == null) {
+            initTts(() -> {
+                if (!done[0]) speakSystemTts(text, finish);
+            });
+            return;
+        }
+        speakSystemTts(text, finish);
+    }
+
+    private void speakSystemTts(String text, Runnable finish) {
         if (!ttsReady || tts == null) {
             mainHandler.postDelayed(finish, 260L);
             return;

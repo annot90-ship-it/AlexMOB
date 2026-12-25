@@ -3,6 +3,7 @@ package com.alexmob.assistant;
 import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageManager;
+import android.content.pm.ApplicationInfo;
 import android.content.pm.ResolveInfo;
 import android.webkit.JavascriptInterface;
 
@@ -88,11 +89,14 @@ public class AlexNativeAppsBridge {
             appContext.startActivity(launch);
             if (!packageName.trim().equals(appContext.getPackageName())) {
                 String targetPackage = packageName.trim().toLowerCase(java.util.Locale.ROOT);
-                if (targetPackage.contains("tiktok")
+                boolean shortVideoApp = targetPackage.contains("tiktok")
                         || targetPackage.contains("musically")
                         || targetPackage.contains("trill")
-                        || targetPackage.contains("youtube")) {
+                        || targetPackage.contains("youtube");
+                if (isMemoryHeavyApp(targetPackage)) {
                     AlexNativeLlmBridge.unloadActiveModel();
+                }
+                if (shortVideoApp) {
                     AlexWakeWordService.enterAppLaunchCooldown();
                 }
                 android.app.ActivityManager manager =
@@ -107,6 +111,33 @@ public class AlexNativeAppsBridge {
         } catch (Throwable t) {
             return false;
         }
+    }
+
+    private boolean isMemoryHeavyApp(String packageName) {
+        String haystack = packageName == null ? "" : packageName.toLowerCase(java.util.Locale.ROOT);
+        try {
+            PackageManager pm = appContext.getPackageManager();
+            ApplicationInfo info = pm.getApplicationInfo(packageName, 0);
+            if (info.category == ApplicationInfo.CATEGORY_GAME) return true;
+            CharSequence label = pm.getApplicationLabel(info);
+            if (label != null) {
+                haystack += " " + label.toString().toLowerCase(java.util.Locale.ROOT);
+            }
+        } catch (Throwable ignored) {
+        }
+
+        String[] hints = {
+                "browser", "chrome", "firefox", "opera", "brave", "edge", "yandex",
+                "maps", "navigation", "navigator", "waze", "2gis", "camera", "камера",
+                "video", "player", "видео", "плеер", "netflix", "vlc", "mxplayer",
+                "twitch", "game", "игр", "telegram", "whatsapp", "messenger", "signal",
+                "viber", "discord", "skype", "teams", "wechat", "line", "imo",
+                "tiktok", "musically", "trill", "youtube"
+        };
+        for (String hint : hints) {
+            if (haystack.contains(hint)) return true;
+        }
+        return false;
     }
 
     private boolean matchesVpnHint(String label, String pkg) {

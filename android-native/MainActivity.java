@@ -1,6 +1,7 @@
 package com.alexmob.assistant;
 
 import android.content.Intent;
+import android.content.ComponentCallbacks2;
 import android.os.Build;
 import android.os.Bundle;
 import android.view.WindowManager;
@@ -98,6 +99,14 @@ public class MainActivity extends BridgeActivity {
         }
         if (wakeBridge != null) {
             wakeBridge.onPermissionResult(requestCode, grantResults);
+        }
+    }
+
+    @Override
+    public void onTrimMemory(int level) {
+        super.onTrimMemory(level);
+        if (level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW) {
+            AlexNativeLlmBridge.unloadActiveModel();
         }
     }
 
