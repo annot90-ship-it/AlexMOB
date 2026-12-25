@@ -510,8 +510,7 @@ export function parseCloseAndOpenAppCommand(text: string): ParsedAppSwitchComman
 
 /**
  * Разбивает одну фразу на короткую очередь известных команд.
- * Не перехватывает существующие команды «открой приложение и пролистни»
- * и «закрой одно приложение и открой другое».
+ * Сохраняет отдельный обработчик «закрой одно приложение и открой другое».
  */
 export function parseSequentialCommands(text: string): string[] | null {
   const clean = text.trim().replace(/^(?:сначала|сперва)\s+/i, '');
