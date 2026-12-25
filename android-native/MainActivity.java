@@ -1,6 +1,7 @@
 package com.alexmob.assistant;
 
 import android.os.Bundle;
+import android.content.Intent;
 import com.getcapacitor.BridgeActivity;
 
 public class MainActivity extends BridgeActivity {
@@ -34,6 +35,12 @@ public class MainActivity extends BridgeActivity {
         if (speechBridge != null) {
             speechBridge.onPermissionResult(requestCode, grantResults);
         }
+    }
+
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (llmBridge != null) llmBridge.handleImportActivityResult(requestCode, resultCode, data);
     }
 
     @Override

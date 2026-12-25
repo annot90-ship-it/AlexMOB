@@ -370,3 +370,13 @@ Workflow `.github/workflows/build-golden-dialogue-library.yml` скачивае�
 - Параметры модели оставлены без изменений: context 1024, CPU threads 3, max tokens 120.
 - Следующий шаг: проверить GitHub Actions APK build для этого изменения. Только после успешной сборки переходить к этапу 2 — загрузка/импорт GGUF, SHA-256 и прогресс.
 - Целевая версия всего набора изменений — 0.11.0; номер приложения не повышать до завершения согласованных этапов и финальной проверки.
+
+
+### Run 110 и этап 2 — нативный GGUF downloader/importer — 2026-12-25
+
+- Run 110 (51769223730), commit 7855ff44fffca9dfd2d1868ecf52810c06c1bce5: conclusion success. TypeScript/web build и Android APK job success; artifact alexmob-android-apk id 17841748055, 221670347 bytes; alexmob-web-dist id 17842212700.
+- Этап 2 добавляет нативные HTTPS download через HttpURLConnection и импорт через ContentResolver/ACTION_OPEN_DOCUMENT. Оба потока пишут напрямую в filesDir/llm-models через 64 KiB buffer в .part, считают SHA-256 через MessageDigest и устанавливают файл только после проверки. WebView получает только alex-llm-model-progress event.
+- Модель: bartowski Qwen2.5-0.5B-Instruct Q4_K_M, 398 MB. URL: https://huggingface.co/bartowski/Qwen2.5-0.5B-Instruct-GGUF/resolve/main/Qwen2.5-0.5B-Instruct-Q4_K_M.gguf. SHA-256: 6eb923e7d26e9cea28811e1a8e852009b21242fb157b26149d3b188f3a8c8653.
+- Settings UI содержит скачивание, импорт, поле SHA-256, прогресс/статус и выгрузку модели из ОЗУ.
+- Следующий шаг: проверить APK workflow, затем на Android протестировать download/import, корректный и неверный SHA-256. Не начинать RAG/chat до проверки этапа 2.
+- Целевая версия 0.11.0; номер приложения пока не изменять.

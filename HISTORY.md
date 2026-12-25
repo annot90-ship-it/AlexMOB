@@ -313,3 +313,13 @@
 - Лимиты не изменялись: n_ctx=1024, threads=3, max_tokens=120.
 - Это только этап 1. Загрузка/передача GGUF, SHA-256, RAG, чатовая связка и AccessibilityService пока не реализованы.
 - Целевая версия полного набора — 0.11.0; bump версии отложен до завершения этапов и итоговой APK-сборки.
+
+
+### Run 110 и этап 2: потоковый GGUF download/import — 2026-12-25
+- Run 110 (51769223730) завершён success: web build и Android APK build success; APK artifact id 17841748055, 221670347 bytes.
+- AlexNativeLlmBridge.java: нативные HTTPS download (HttpURLConnection) и import (ContentResolver + ACTION_OPEN_DOCUMENT), буфер 64 KiB, потоковая запись во временный .part в filesDir/llm-models, SHA-256 через MessageDigest, установка только после совпадения checksum. WebView получает только alex-llm-model-progress event.
+- MainActivity.java передаёт onActivityResult в LLM bridge.
+- SettingsView.tsx: UI загрузки/импорта/выгрузки, SHA-256, статус и прогресс.
+- Источник модели: bartowski Qwen2.5-0.5B-Instruct Q4_K_M, 398 MB, SHA-256 6eb923e7d26e9cea28811e1a8e852009b21242fb157b26149d3b188f3a8c8653.
+- Следующий шаг: проверить Actions APK; затем проверить на устройстве успешную загрузку/импорт и отрицательный тест неверной checksum. RAG/chat пока не начинать.
+- Целевая версия 0.11.0; versionName пока не изменять.

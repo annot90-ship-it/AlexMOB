@@ -69,6 +69,11 @@ export function SettingsView({
   onKnowledgeChanged,
 }: SettingsViewProps) {
   const [showSamples, setShowSamples] = useState(false);
+  const [llmProgress, setLlmProgress] = useState<number | null>(null);
+  const [llmStatus, setLlmStatus] = useState('Проверка локальной модели…');
+  const [llmSha256, setLlmSha256] = useState('6eb923e7d26e9cea28811e1a8e852009b21242fb157b26149d3b188f3a8c8653');
+  const llmDownloadUrl = 'https://huggingface.co/bartowski/Qwen2.5-0.5B-Instruct-GGUF/resolve/main/Qwen2.5-0.5B-Instruct-Q4_K_M.gguf';
+
 
   // Состояние окна выбора установленного VPN-приложения
   const [showVpnPicker, setShowVpnPicker] = useState(false);
@@ -91,6 +96,28 @@ export function SettingsView({
   const voices = getRussianVoices();
   const voiceSamples = device.voiceSamples ?? [];
   const nativeAppsAvailable = isNativeAppsReady();
+
+
+  useEffect(() => {
+    const native = (window as unknown as { AlexNativeLLM?: { getModelStatus?: () => string } }).AlexNativeLLM;
+    if (!native) { setLlmStatus('Управление моделью доступно в Android APK.'); return; }
+    try {
+      const status = JSON.parse(native.getModelStatus?.() || '{}') as { available?: boolean; loaded?: boolean; sizeBytes?: number };
+      setLlmStatus(status.available ? `Модель установлена · ${Math.round((status.sizeBytes ?? 0) / 1048576)} МБ${status.loaded ? ' · загружена в ОЗУ' : ''}` : 'Модель ещё не установлена.');
+    } catch { setLlmStatus('Не удалось прочитать состояние модели.'); }
+    const onProgress = (event: Event) => {
+      const detail = (event as CustomEvent<{ stage: string; percent: number; error?: string | null; bytes: number }>).detail;
+      if (detail.stage === 'error') { setLlmProgress(null); setLlmStatus(detail.error || 'Ошибка обработки модели.'); }
+      else if (detail.stage === 'cancelled') { setLlmProgress(null); setLlmStatus('Импорт отменён.'); }
+      else if (detail.stage === 'complete') { setLlmProgress(null); setLlmStatus('Модель проверена SHA-256 и сохранена.'); }
+      else {
+        setLlmProgress(detail.percent >= 0 ? detail.percent : null);
+        setLlmStatus(detail.percent >= 0 ? `Обработка файла: ${detail.percent}%` : `Обработка файла: ${Math.round(detail.bytes / 1048576)} МБ`);
+      }
+    };
+    window.addEventListener('alex-llm-model-progress', onProgress);
+    return () => window.removeEventListener('alex-llm-model-progress', onProgress);
+  }, []);
 
   useEffect(() => {
     return () => {
@@ -756,6 +783,33 @@ export function SettingsView({
             )}
           </div>
         </div>
+      </section>
+
+
+      <section className="rounded-[2rem] border border-[#DCEBFF] bg-white p-6 shadow-[0_8px_28px_rgba(14,96,204,0.05)]">
+        <h2 className="text-base font-bold text-[#0B2242]">Локальная модель Qwen</h2>
+        <p className="mt-1 text-xs leading-relaxed text-[#4A6B94]">Файл около 398 МБ сохраняется во внутреннюю память приложения. Java проверяет SHA-256 и записывает файл чанками 64 КБ; WebView не загружает файл в память.</p>
+        <p className="mt-3 text-sm font-semibold text-[#0B2242]">{llmStatus}</p>
+        {llmProgress !== null && <div className="mt-2"><div className="h-2 overflow-hidden rounded-full bg-[#E6F1FF]"><div className="h-full rounded-full bg-[#0E7BFF]" style={{ width: `${llmProgress}%` }} /></div><p className="mt-1 text-right text-xs text-[#4A6B94]">{llmProgress}%</p></div>}
+        <label className="mt-4 block text-xs font-semibold text-[#4A6B94]">SHA-256 контрольная сумма</label>
+        <input value={llmSha256} onChange={(event) => setLlmSha256(event.target.value.trim())} spellCheck={false} className="mt-1 min-h-[42px] w-full rounded-xl border border-[#C9E0FF] bg-[#F8FBFF] px-3 font-mono text-xs text-[#0B2242]" />
+        <div className="mt-3 flex flex-wrap gap-2">
+          <button type="button" onClick={() => {
+            const api = (window as unknown as { AlexNativeLLM?: { startModelDownload?: (url: string, sha: string) => boolean } }).AlexNativeLLM;
+            if (!api?.startModelDownload || !api.startModelDownload(llmDownloadUrl, llmSha256)) setLlmStatus('Не удалось начать загрузку. Проверьте SHA-256 и Android APK.');
+            else { setLlmStatus('Загрузка началась в фоновом потоке Android.'); setLlmProgress(0); }
+          }} className="min-h-[44px] rounded-xl bg-[#0E7BFF] px-4 text-sm font-semibold text-white">Скачать модель</button>
+          <button type="button" onClick={() => {
+            const api = (window as unknown as { AlexNativeLLM?: { beginModelImport?: (sha: string) => boolean } }).AlexNativeLLM;
+            if (!api?.beginModelImport || !api.beginModelImport(llmSha256)) setLlmStatus('Не удалось открыть выбор файла.');
+            else { setLlmStatus('Выберите GGUF-файл на телефоне или полученный с другого устройства.'); setLlmProgress(0); }
+          }} className="min-h-[44px] rounded-xl border border-[#C9E0FF] bg-[#F5F9FF] px-4 text-sm font-semibold text-[#0B2242]">Импортировать GGUF</button>
+          <button type="button" onClick={() => {
+            const api = (window as unknown as { AlexNativeLLM?: { unloadModel?: () => void } }).AlexNativeLLM;
+            api?.unloadModel?.(); setLlmStatus('Отправлена команда выгрузки модели из ОЗУ.');
+          }} className="min-h-[44px] rounded-xl border border-[#C9E0FF] bg-white px-4 text-sm font-semibold text-[#4A6B94]">Выгрузить из ОЗУ</button>
+        </div>
+        <p className="mt-2 text-[11px] leading-relaxed text-[#6B85A6]">При импорте с другого телефона выберите файл .gguf и укажите его SHA-256. Для загрузки используется файл Q4_K_M из репозитория bartowski.</p>
       </section>
 
       {/* Отдельный раздел: Библиотека знаний, обучение и кнопка «Передать библиотеку» */}

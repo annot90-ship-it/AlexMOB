@@ -20,6 +20,13 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
+import java.io.InputStream;
+import java.net.HttpURLConnection;
+import java.net.URL;
+import java.security.MessageDigest;
+import java.util.Locale;
 import java.lang.ref.WeakReference;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.ScheduledThreadPoolExecutor;
@@ -38,6 +45,8 @@ public final class AlexNativeLlmBridge {
     private static final String TAG = "AlexNativeLLM";
     private static final String MODEL_DIRECTORY = "llm-models";
     private static final String MODEL_FILE = "qwen2.5-0.5b-instruct-q4_k_m.gguf";
+    public static final int MODEL_IMPORT_REQUEST_CODE = 7314;
+    private static final int IO_BUFFER_SIZE = 64 * 1024;
     private static final int CONTEXT_SIZE = 1024;
     private static final int CPU_THREADS = 3;
     private static final int MAX_TOKENS = 120;
@@ -65,6 +74,177 @@ public final class AlexNativeLlmBridge {
                 MODEL_FILE
         );
         worker.setRemoveOnCancelPolicy(true);
+    }
+
+
+    @JavascriptInterface
+    public boolean startModelDownload(String sourceUrl, String expectedSha256) {
+        if (destroyed.get() || sourceUrl == null || !sourceUrl.startsWith("https://")
+                || !isValidSha256(expectedSha256)) return false;
+        try {
+            worker.execute(() -> {
+                HttpURLConnection connection = null;
+                try {
+                    File part = preparePartFile();
+                    connection = (HttpURLConnection) new URL(sourceUrl).openConnection();
+                    connection.setInstanceFollowRedirects(true);
+                    connection.setConnectTimeout(20000);
+                    connection.setReadTimeout(30000);
+                    connection.setRequestProperty("User-Agent", "AlexMOB-Android");
+                    connection.connect();
+                    if (connection.getResponseCode() < 200 || connection.getResponseCode() >= 300)
+                        throw new IllegalStateException("HTTP " + connection.getResponseCode());
+                    if (connection.getURL() == null || !"https".equalsIgnoreCase(connection.getURL().getProtocol()))
+                        throw new SecurityException("Разрешена только HTTPS-загрузка.");
+                    long total = connection.getContentLengthLong();
+                    try (InputStream input = connection.getInputStream();
+                         FileOutputStream output = new FileOutputStream(part, false)) {
+                        copyAndDigest(input, output, total, expectedSha256);
+                    }
+                    verifyAndInstall(part, expectedSha256);
+                    dispatchModelProgress("complete", 100, modelFile.length(), modelFile.length(), sha256File(modelFile), null);
+                } catch (Throwable error) {
+                    deletePartFile();
+                    dispatchModelProgress("error", -1, 0, -1, null, safeErrorMessage(error));
+                } finally {
+                    if (connection != null) connection.disconnect();
+                }
+            });
+            return true;
+        } catch (RuntimeException rejected) { return false; }
+    }
+
+    @JavascriptInterface
+    public boolean beginModelImport(String expectedSha256) {
+        if (destroyed.get() || !isValidSha256(expectedSha256)) return false;
+        Activity activity = activityRef.get();
+        if (activity == null) return false;
+        pendingImportSha256 = expectedSha256.toLowerCase(Locale.ROOT);
+        activity.runOnUiThread(() -> {
+            Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+            intent.addCategory(Intent.CATEGORY_OPENABLE);
+            intent.setType("*/*");
+            intent.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            activity.startActivityForResult(intent, MODEL_IMPORT_REQUEST_CODE);
+        });
+        return true;
+    }
+
+    public void handleImportActivityResult(int requestCode, int resultCode, Intent data) {
+        if (requestCode != MODEL_IMPORT_REQUEST_CODE) return;
+        String expected = pendingImportSha256;
+        pendingImportSha256 = null;
+        if (resultCode != Activity.RESULT_OK || data == null || data.getData() == null || expected == null) {
+            dispatchModelProgress("cancelled", -1, 0, -1, null, null);
+            return;
+        }
+        Uri uri = data.getData();
+        try {
+            worker.execute(() -> {
+                try {
+                    Activity activity = activityRef.get();
+                    if (activity == null) throw new IllegalStateException("Приложение закрыто.");
+                    try (InputStream input = activity.getContentResolver().openInputStream(uri);
+                         FileOutputStream output = new FileOutputStream(preparePartFile(), false)) {
+                        if (input == null) throw new IllegalStateException("Не удалось открыть выбранный файл.");
+                        copyAndDigest(input, output, -1, expected);
+                    }
+                    File part = partFile();
+                    verifyAndInstall(part, expected);
+                    dispatchModelProgress("complete", 100, modelFile.length(), modelFile.length(), sha256File(modelFile), null);
+                } catch (Throwable error) {
+                    deletePartFile();
+                    dispatchModelProgress("error", -1, 0, -1, null, safeErrorMessage(error));
+                }
+            });
+        } catch (RuntimeException rejected) {
+            dispatchModelProgress("error", -1, 0, -1, null, "Не удалось запустить импорт.");
+        }
+    }
+
+    private File partFile() { return new File(modelFile.getParentFile(), MODEL_FILE + ".part"); }
+
+    private File preparePartFile() throws Exception {
+        File directory = modelFile.getParentFile();
+        if (!directory.exists() && !directory.mkdirs()) throw new IllegalStateException("Не удалось создать папку модели.");
+        File part = partFile();
+        if (part.exists() && !part.delete()) throw new IllegalStateException("Не удалось очистить временный файл.");
+        return part;
+    }
+
+    private void deletePartFile() {
+        File part = partFile();
+        if (part.exists()) part.delete();
+    }
+
+    private void copyAndDigest(InputStream input, FileOutputStream output, long totalBytes,
+                               String expectedSha256) throws Exception {
+        MessageDigest digest = MessageDigest.getInstance("SHA-256");
+        byte[] buffer = new byte[IO_BUFFER_SIZE];
+        long copied = 0;
+        int count;
+        while ((count = input.read(buffer)) != -1) {
+            if (destroyed.get()) throw new InterruptedException("Операция отменена.");
+            output.write(buffer, 0, count);
+            digest.update(buffer, 0, count);
+            copied += count;
+            int percent = totalBytes > 0 ? (int) Math.min(99, copied * 100L / totalBytes) : -1;
+            dispatchModelProgress("copy", percent, copied, totalBytes, null, null);
+        }
+        output.flush();
+        String actual = toHex(digest.digest());
+        if (!actual.equalsIgnoreCase(expectedSha256))
+            throw new SecurityException("SHA-256 не совпадает. Файл отклонён.");
+        output.getFD().sync();
+    }
+
+    private void verifyAndInstall(File part, String expectedSha256) throws Exception {
+        if (!part.isFile() || part.length() == 0) throw new IllegalStateException("Получен пустой файл модели.");
+        if (!sha256File(part).equalsIgnoreCase(expectedSha256))
+            throw new SecurityException("SHA-256 не совпадает. Файл отклонён.");
+        if (model != null) releaseCurrentModel();
+        if (modelFile.exists() && !modelFile.delete())
+            throw new IllegalStateException("Не удалось заменить старую модель.");
+        if (!part.renameTo(modelFile)) throw new IllegalStateException("Не удалось сохранить проверенную модель.");
+        modelLoaded.set(false);
+    }
+
+    private String sha256File(File file) throws Exception {
+        MessageDigest digest = MessageDigest.getInstance("SHA-256");
+        try (InputStream input = new FileInputStream(file)) {
+            byte[] buffer = new byte[IO_BUFFER_SIZE];
+            int count;
+            while ((count = input.read(buffer)) != -1) digest.update(buffer, 0, count);
+        }
+        return toHex(digest.digest());
+    }
+
+    private boolean isValidSha256(String value) {
+        return value != null && value.matches("(?i)[0-9a-f]{64}");
+    }
+
+    private String toHex(byte[] bytes) {
+        StringBuilder result = new StringBuilder(bytes.length * 2);
+        for (byte value : bytes) result.append(String.format(Locale.ROOT, "%02x", value & 0xff));
+        return result.toString();
+    }
+
+    private void dispatchModelProgress(String stage, int percent, long bytes, long total,
+                                       String sha256, String error) {
+        Activity activity = activityRef.get();
+        WebView webView = webViewRef.get();
+        if (activity == null || webView == null || destroyed.get()) return;
+        JSONObject payload = new JSONObject();
+        try {
+            payload.put("stage", stage);
+            payload.put("percent", percent);
+            payload.put("bytes", bytes);
+            payload.put("totalBytes", total);
+            payload.put("sha256", sha256 == null ? JSONObject.NULL : sha256);
+            payload.put("error", error == null ? JSONObject.NULL : error);
+        } catch (Exception ignored) { return; }
+        String script = "window.dispatchEvent(new CustomEvent('alex-llm-model-progress',{detail:" + payload + "}));";
+        activity.runOnUiThread(() -> { if (!destroyed.get()) webView.evaluateJavascript(script, null); });
     }
 
     @JavascriptInterface
