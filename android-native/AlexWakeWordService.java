@@ -566,15 +566,18 @@ public final class AlexWakeWordService extends Service {
                         return;
                     }
                     if (error == SpeechRecognizer.ERROR_RECOGNIZER_BUSY) {
+                        if (!isInFollowUp()) releaseAudioFocus();
                         scheduleRestart(isInFollowUp() ? 700L : RESTART_BUSY_MS);
                         return;
                     }
                     if (error == SpeechRecognizer.ERROR_NO_MATCH
                             || error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT) {
                         // В режиме ожидания команды продолжаем слушать, не обрывая микрофон.
+                        if (!isInFollowUp()) releaseAudioFocus();
                         scheduleRestart(isInFollowUp() ? FOLLOW_UP_RESTART_MS : RESTART_NORMAL_MS);
                         return;
                     }
+                    if (!isInFollowUp()) releaseAudioFocus();
                     scheduleRestart(isInFollowUp() ? 900L : RESTART_ERROR_MS);
                 }
 
@@ -641,6 +644,7 @@ public final class AlexWakeWordService extends Service {
                             return;
                         }
                     }
+                    if (!isInFollowUp()) releaseAudioFocus();
                     scheduleRestart(isInFollowUp() ? FOLLOW_UP_RESTART_MS : RESTART_NORMAL_MS);
                 }
 
@@ -734,7 +738,7 @@ public final class AlexWakeWordService extends Service {
         mainHandler.removeCallbacks(restartRunnable);
         requestTransientDuckFocus();
         playWakeChime(true);
-        // Сначала короткий «билинь» и «Я слушаю», потом 10 секунд слушаем команду без обрыва!
+        // Сначала короткий сигнал и «Я слушаю», затем 30 секунд ждём команду.
         speakAckAndThen("Я слушаю", () -> {
             if (!running || !isEnabled(this)) return;
             followUpUntilMs = System.currentTimeMillis() + FOLLOW_UP_WINDOW_MS;
