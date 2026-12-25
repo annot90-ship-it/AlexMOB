@@ -86,6 +86,15 @@ public class AlexNativeAppsBridge {
             if (launch == null) return false;
             launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
             appContext.startActivity(launch);
+            if (!packageName.trim().equals(appContext.getPackageName())) {
+                android.app.ActivityManager manager =
+                        (android.app.ActivityManager) appContext.getSystemService(Context.ACTIVITY_SERVICE);
+                if (manager != null) {
+                    for (android.app.ActivityManager.AppTask task : manager.getAppTasks()) {
+                        task.finishAndRemoveTask();
+                    }
+                }
+            }
             return true;
         } catch (Throwable t) {
             return false;
