@@ -13,6 +13,8 @@ import android.content.IntentFilter;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.content.pm.ServiceInfo;
+import android.media.AudioAttributes;
+import android.media.AudioFocusRequest;
 import android.media.AudioManager;
 import android.media.ToneGenerator;
 import android.os.BatteryManager;
@@ -63,9 +65,10 @@ public final class AlexWakeWordService extends Service {
     private static final long RESTART_BUSY_MS = 1600L;
     private static final long RESTART_ERROR_MS = 2600L;
     private static final long YIELD_CHECK_MS = 1200L;
-    private static final long FOLLOW_UP_WINDOW_MS = 10_000L;
+    private static final long FOLLOW_UP_WINDOW_MS = 30_000L;
     private static final long FOLLOW_UP_RESTART_MS = 220L;
-    private static final long TTS_SAFETY_MS = 1800L;
+    private static final long TTS_SAFETY_MS = 3000L;
+    private static final long POST_TTS_COOLDOWN_MS = 900L;
 
     private static volatile boolean running = false;
 
@@ -73,6 +76,12 @@ public final class AlexWakeWordService extends Service {
     private SpeechRecognizer recognizer;
     private PowerManager.WakeLock wakeLock;
     private TextToSpeech tts;
+    private AudioManager audioManager;
+    private AudioFocusRequest audioFocusRequest;
+    private final AudioManager.OnAudioFocusChangeListener audioFocusChangeListener = focusChange -> {
+        if (focusChange == AudioManager.AUDIOFOCUS_LOSS) releaseAudioFocus();
+    };
+    private static volatile AlexWakeWordService activeInstance;
     private volatile boolean ttsReady = false;
     private volatile boolean awaitingTts = false;
     private long followUpUntilMs = 0L;
@@ -158,6 +167,8 @@ public final class AlexWakeWordService extends Service {
     public void onCreate() {
         super.onCreate();
         running = true;
+        activeInstance = this;
+        audioManager = (AudioManager) getSystemService(Context.AUDIO_SERVICE);
         createNotificationChannel();
         registerPowerReceiver();
         initTts();
@@ -191,8 +202,10 @@ public final class AlexWakeWordService extends Service {
     @Override
     public void onDestroy() {
         running = false;
+        if (activeInstance == this) activeInstance = null;
         awaitingTts = false;
         followUpUntilMs = 0L;
+        releaseAudioFocus();
         mainHandler.removeCallbacksAndMessages(null);
         destroyRecognizer();
         shutdownTts();
@@ -203,6 +216,7 @@ public final class AlexWakeWordService extends Service {
 
     private void stopSelfCleanly() {
         running = false;
+        releaseAudioFocus();
         mainHandler.removeCallbacksAndMessages(null);
         destroyRecognizer();
         releaseWakeLock();
@@ -386,8 +400,14 @@ public final class AlexWakeWordService extends Service {
             scheduleRestart(RESTART_ERROR_MS);
             return;
         }
-        if (awaitingTts) {
+        if (awaitingTts || AlexNativeTtsBridge.isAnySpeaking()) {
+            destroyRecognizer();
+            if (AlexNativeTtsBridge.isAnySpeaking()) scheduleRestart(500L);
             return;
+        }
+        if (followUpUntilMs > 0L && !isInFollowUp()) {
+            followUpUntilMs = 0L;
+            releaseAudioFocus();
         }
         if (isListening) return;
 
@@ -465,7 +485,7 @@ public final class AlexWakeWordService extends Service {
             if (done[0]) return;
             done[0] = true;
             awaitingTts = false;
-            mainHandler.post(after);
+            mainHandler.postDelayed(after, POST_TTS_COOLDOWN_MS);
         };
         mainHandler.postDelayed(finish, TTS_SAFETY_MS);
 
@@ -622,7 +642,7 @@ public final class AlexWakeWordService extends Service {
             intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE, "ru-RU");
             intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, "ru-RU");
             intent.putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true);
-            intent.putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1);
+            intent.putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 3);
             intent.putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true);
             // Комфортная пауза, чтобы микрофон не обрывался, пока пользователь думает.
             intent.putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 3200L);
@@ -701,6 +721,7 @@ public final class AlexWakeWordService extends Service {
 
     private void handleBareWakeWithAck() {
         mainHandler.removeCallbacks(restartRunnable);
+        requestTransientDuckFocus();
         playWakeChime(true);
         // Сначала короткий «билинь» и «Я слушаю», потом 10 секунд слушаем команду без обрыва!
         speakAckAndThen("Я слушаю", () -> {
@@ -711,6 +732,7 @@ public final class AlexWakeWordService extends Service {
     }
 
     private void handleWakeActivation(String command) {
+        releaseAudioFocus();
         String safeCmd = command != null ? command.trim() : "";
 
         // 1. Прямые команды управления питанием / памятью работают мгновенно даже при блокировке.
@@ -735,6 +757,56 @@ public final class AlexWakeWordService extends Service {
 
         // 3. Остальные команды или просто вызов «Алекс» пробуждают и открывают MainActivity.
         openMainActivity(safeCmd.isEmpty(), safeCmd);
+    }
+
+    public static void onAssistantSpeechChanged(boolean speaking) {
+        AlexWakeWordService service = activeInstance;
+        if (service == null) return;
+        service.mainHandler.post(() -> {
+            if (speaking) {
+                service.requestTransientDuckFocus();
+                service.mainHandler.removeCallbacks(service.restartRunnable);
+                service.destroyRecognizer();
+            } else if (service.running && isEnabled(service)) {
+                service.mainHandler.postDelayed(service.restartRunnable, POST_TTS_COOLDOWN_MS);
+            }
+        });
+    }
+
+    private void requestTransientDuckFocus() {
+        if (audioManager == null) return;
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                if (audioFocusRequest == null) {
+                    AudioAttributes attributes = new AudioAttributes.Builder()
+                            .setUsage(AudioAttributes.USAGE_ASSISTANCE_ACCESSIBILITY)
+                            .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                            .build();
+                    audioFocusRequest = new AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
+                            .setAudioAttributes(attributes)
+                            .setOnAudioFocusChangeListener(audioFocusChangeListener, mainHandler)
+                            .build();
+                }
+                audioManager.requestAudioFocus(audioFocusRequest);
+            } else {
+                audioManager.requestAudioFocus(audioFocusChangeListener, AudioManager.STREAM_MUSIC,
+                        AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK);
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private void releaseAudioFocus() {
+        if (audioManager == null) return;
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && audioFocusRequest != null) {
+                audioManager.abandonAudioFocusRequest(audioFocusRequest);
+                audioFocusRequest = null;
+            } else {
+                audioManager.abandonAudioFocus(audioFocusChangeListener);
+            }
+        } catch (Throwable ignored) {
+        }
     }
 
     private boolean isUnloadModelCommand(String clean) {
