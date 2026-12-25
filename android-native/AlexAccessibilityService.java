@@ -789,6 +789,7 @@ public final class AlexAccessibilityService extends AccessibilityService {
         if (q.contains("камер")) return "camera";
         if (q.contains("галере")) return "gallery";
         if (q.contains("калькулятор")) return "calculator";
+        if (q.contains("проводник") || q.contains("файловый") || q.contains("файлы")) return "file";
         return null;
     }
 
