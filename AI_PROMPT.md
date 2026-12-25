@@ -350,3 +350,13 @@ Workflow `.github/workflows/build-golden-dialogue-library.yml` скачивае�
 - Контрольный run 108 (51766768702) использует актуальный commit a3927f44f1c17a215d1f7d91ad8c9a7d70308b59: веб TypeScript/build — success; Android доходит до assembleDebug. На момент этой записи job ещё in_progress, APK artifact не подтверждён.
 - Не объявлять нативную интеграцию проверенной сборкой APK, пока run 108 не завершится с conclusion=success и в artifacts не появится alexmob-android-apk.
 - Следующий шаг: проверить итог run 108 и APK artifact. Если build success — завершить проверку, затем отдельным шагом реализовать скачивание GGUF в filesDir/llm-models/ с SHA-256 и сохранением при обновлении. Если build failure — исправить только фактическую ошибку из лога.
+
+
+
+### Исправление Java coroutine API и текущий статус CI — 2026-12-25
+
+- Run 108 (51766768702) выявил два одинаковых Java compile errors: Kotlin coroutines BuildersKt.runBlocking объявляет InterruptedException. Изменены только сигнатуры внутренних методов awaitModelLoad(...) и awaitCompletion(...): добавлено throws InterruptedException; worker generation уже перехватывает Throwable и отправляет ошибку через штатное событие.
+- Commit кода: 5b0293e12a301679fc6a5765fb0a110180e38576.
+- После этой правки запущен run 109 (51767171730). Веб TypeScript/build — success; Android job создан и пока queued. APK artifact ещё не проверен.
+- Предыдущая ошибка MainActivity.onPause() (protected/public) исправлена commit a3927f44f1c17a215d1f7d91ad8c9a7d70308b59. В run 108 именно checked InterruptedException была следующей и единственной выявленной ошибкой Java-компиляции.
+- Следующий точный шаг: проверить Android job run 109 и наличие alexmob-android-apk. Не переходить к GGUF downloader/RAG/UI, пока сборка текущего моста не пройдёт.

@@ -296,3 +296,11 @@
 - Run 108 (51766768702) от исправленного commit: TypeScript и web build success; Android прошёл подготовку Capacitor и TTS assets, подключил мосты и находится на assembleDebug. На момент записи run ещё in_progress; APK artifact отсутствует/не подтверждён. Поэтому итоговую APK-сборку не объявлять успешной.
 - Source version в package.json осталась 0.10.0; команды, IndexedDB, .alexlib.json, TTS и пользовательский чат не менялись.
 - Следующий шаг: проверить conclusion run 108 и наличие artifact alexmob-android-apk; затем приступить к отдельному подэтапу скачивания GGUF с проверкой SHA-256.
+
+
+
+### Исправление checked exception в llama bridge — 2026-12-25
+- Run 108 (51766768702) завершился failure: после исправления доступа onPause компилятор указал два checked exceptions InterruptedException в вызовах BuildersKt.runBlocking в AlexNativeLlmBridge.java (методы awaitModelLoad и awaitCompletion).
+- Минимальное исправление: добавлено throws InterruptedException к двум методам; commit 5b0293e12a301679fc6a5765fb0a110180e38576. Остальная логика моста не менялась.
+- Run 109 (51767171730) создан с этим исправлением. Веб TypeScript и сборка dist завершились success; Android job на момент записи queued. APK artifact пока отсутствует/не подтверждён.
+- Следующий шаг: проверить Android job run 109 до conclusion и наличие APK artifact; только после этого считать нативный мост собранным и переходить к загрузчику GGUF/SHA-256.
