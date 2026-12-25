@@ -498,7 +498,7 @@ export interface ParsedAppSwitchCommand extends ParsedOpenAppCommand {
 export function parseCloseAndOpenAppCommand(text: string): ParsedAppSwitchCommand | null {
   const clean = normalizeAppQuery(text);
   const match = clean.match(
-    /^(?:закрой|сверни|выйди из|убери)\\s+(.+?)\\s+и\\s+(открой|запусти|включи)\\s+(.+)$/i
+    /^(?:закрой|сверни|выйди из|убери)\s+(.+?)\\s+и\\s+(открой|запусти|включи)\\s+(.+)$/i
   );
   if (!match) return null;
 
