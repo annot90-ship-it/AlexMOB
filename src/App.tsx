@@ -30,21 +30,41 @@ import {
   saveOwnerKnowledgePair,
 } from './utils/knowledgeStore';
 import { ALEX_WIFI_PROTOCOL_VERSION } from './utils/wifiProtocol';
-import { performAccessibilitySwipe } from './utils/accessibility';
-import { generateLocalReply } from './utils/nativeLlm';
+import {
+  clickAccessibilityText,
+  performAccessibilityGlobalAction,
+  performAccessibilitySwipe,
+} from './utils/accessibility';
+import { generateLocalReply, unloadLocalModel } from './utils/nativeLlm';
+import {
+  configureNativeWake,
+  enterNativeStandby,
+  isNativeWakeAvailable,
+  isNativeWakeChargingOnly,
+  subscribeWakeEvents,
+} from './utils/wake';
 import {
   createAssistantRuntime,
+  detectUnsupportedInAppAction,
+  findInstalledAppByQuery,
   findOfflineGuide,
   findTargetDevice,
   formatPoliteMessage,
   matchSmallTalkReply,
+  parseGlobalNavCommand,
+  parseOpenAppCommand,
+  parsePowerCommand,
+  parseScreenClickCommand,
   parseTimerCommand,
   parsePageSwipeCommand,
 } from './utils/commandTools';
 import {
   cancelNativeSpeech,
   createRussianRecognizer,
+  isNativeAppsReady,
   isNativeSpeechReady,
+  launchAndroidApp,
+  listInstalledAndroidApps,
   speakRussian,
   startNativeSpeech,
   stopNativeSpeech,
@@ -90,6 +110,7 @@ export function App() {
     onPartial?: (text: string) => void;
   } | null>(null);
   const handleCommandRef = useRef<(rawInput: string) => void>(() => {});
+  const startVoiceRef = useRef<() => void>(() => {});
   const seenIncomingIdsRef = useRef<Set<string>>(
     new Set(state.messages.map((m) => m.id))
   );
@@ -232,6 +253,40 @@ export function App() {
       }
     });
   }, [clearSpeechTimeout, showSpeechNotice]);
+
+  // Синхронизация фоновой службы отклика с переключателем режима «По имени помощника»
+  useEffect(() => {
+    if (!isNativeWakeAvailable()) return;
+    const shouldListenWake =
+      state.settings.activationMode === 'auto' &&
+      state.settings.listeningEnabled &&
+      state.settings.micEnabled;
+    const chargingOnly = isNativeWakeChargingOnly();
+    configureNativeWake(
+      shouldListenWake,
+      activeDevice.assistantName.trim() || 'Алекс',
+      chargingOnly
+    );
+  }, [
+    state.settings.activationMode,
+    state.settings.listeningEnabled,
+    state.settings.micEnabled,
+    activeDevice.assistantName,
+  ]);
+
+  // Подписка на события пробуждения из фоновой службы AlexWakeWordService
+  useEffect(() => {
+    return subscribeWakeEvents((type, command) => {
+      if (type === 'command' && command.trim()) {
+        handleCommandRef.current(command);
+        return;
+      }
+      if (type === 'wake') {
+        setActiveTab('home');
+        startVoiceRef.current();
+      }
+    });
+  }, []);
 
   const appendHistory = useCallback(
     (entry: Omit<ConversationEntry, 'id' | 'timestamp'>) => {
@@ -583,6 +638,67 @@ export function App() {
 
       const lower = cleaned.toLowerCase();
 
+      // Команды управления моделью и режимом ожидания («останови модель», «прекрати работу»)
+      const powerCmd = parsePowerCommand(cleaned);
+      if (powerCmd === 'unload_model') {
+        const unloaded = unloadLocalModel();
+        reply(
+          unloaded
+            ? 'Локальную модель выгрузил из памяти телефона. Когда снова понадобится — она загрузится сама.'
+            : 'Сейчас локальная модель не запущена или недоступна в браузере.',
+          'tool'
+        );
+        return;
+      }
+      if (powerCmd === 'standby') {
+        stopSpeaking();
+        resetAllSpeech(true);
+        unloadLocalModel();
+        enterNativeStandby();
+        setState((prev) => ({
+          ...prev,
+          settings: { ...prev.settings, activationMode: 'manual' },
+        }));
+        appendHistory({
+          role: 'assistant',
+          speakerName: activeDevice.assistantName,
+          text: 'Перехожу в ждущий режим: фоновая прослушка, плавающая кнопка и модель остановлены. Когда понадоблюсь — откройте приложение и нажмите кнопку.',
+          source: 'tool',
+          nightPhase: nextNightPhase,
+        });
+        return;
+      }
+
+      // Системная навигация («домой», «выйди», «недавние»)
+      const globalNav = parseGlobalNavCommand(cleaned);
+      if (globalNav) {
+        const performed = performAccessibilityGlobalAction(globalNav);
+        reply(
+          performed
+            ? globalNav === 'home'
+              ? 'Перехожу на рабочий стол.'
+              : globalNav === 'back'
+                ? 'Возвращаюсь на шаг назад.'
+                : 'Открываю список открытых приложений.'
+            : 'Чтобы я мог возвращаться домой и закрывать окна, один раз включите службу «Алекс — управление экраном» в Настройках.',
+          'tool'
+        );
+        return;
+      }
+
+      // Нажатие видимой кнопки или пункта меню на экране («нажми настройки»)
+      const screenClickTarget = parseScreenClickCommand(cleaned);
+      if (screenClickTarget) {
+        const clicked = clickAccessibilityText(screenClickTarget);
+        reply(
+          clicked
+            ? `Нажал «${screenClickTarget}».`
+            : `Не вижу на экране кнопку «${screenClickTarget}». Откройте нужное приложение и нажмите плавающую кнопку микрофона сбоку экрана.`,
+          'tool'
+        );
+        return;
+      }
+
       // Быстрые команды перелистывания выполняются нативной службой Accessibility без LLM.
       const pageSwipe = parsePageSwipeCommand(cleaned);
       if (pageSwipe) {
@@ -828,6 +944,49 @@ export function App() {
         }
       }
 
+      // Честное объяснение для сложных многошаговых действий внутри чужих приложений
+      const unsupportedInAppReply = detectUnsupportedInAppAction(cleaned);
+      if (unsupportedInAppReply) {
+        reply(unsupportedInAppReply, 'local');
+        return;
+      }
+
+      // Открытие установленного приложения на Android (например, «открой TikTok» или «тикток открой»)
+      const openAppCmd = parseOpenAppCommand(cleaned);
+      if (openAppCmd) {
+        if (!isNativeAppsReady()) {
+          reply(
+            `Открытие приложений («${openAppCmd.appQuery}») работает только в установленном Android-приложении. В браузере я не могу запускать программы на телефоне.`,
+            'tool'
+          );
+          return;
+        }
+        const installedApps = listInstalledAndroidApps();
+        const targetApp = findInstalledAppByQuery(openAppCmd.appQuery, installedApps);
+        if (!targetApp) {
+          reply(
+            `Не нашёл на телефоне приложение «${openAppCmd.appQuery}». Проверьте, что оно установлено и называется похоже.`,
+            'tool'
+          );
+          return;
+        }
+        const launched = launchAndroidApp(targetApp.packageName);
+        if (!launched) {
+          reply(
+            `Нашёл ${targetApp.label}, но Android не дал его открыть. Попробуйте открыть его с рабочего стола.`,
+            'tool'
+          );
+          return;
+        }
+        reply(
+          openAppCmd.wantsScrollAfter
+            ? `Открываю ${targetApp.label}. Когда загрузится, скажите «пролистни» или «дальше».`
+            : `Открываю ${targetApp.label}.`,
+          'tool'
+        );
+        return;
+      }
+
       // Офлайн-подсказки
       const guide = findOfflineGuide(cleaned, OFFLINE_GUIDES);
       if (guide) {
@@ -881,8 +1040,8 @@ export function App() {
         }
 
         reply(
-          'В локальной базе точной подсказки нет. Нажмите значок «i» в правом верхнем углу, чтобы открыть безопасный короткий поиск.',
-          'web_hint'
+          'Я пока не понял эту просьбу. Попробуйте сказать проще — например: «открой TikTok», «поставь таймер на 5 минут», «посчитай 25 плюс 17» или «что ты умеешь». Если хотите, я объясню подробнее — просто спросите.',
+          'local'
         );
       } finally {
         setIsThinking(false);
@@ -907,6 +1066,7 @@ export function App() {
       handleAckTimer,
       handleStartCall,
       handleSendMessage,
+      resetAllSpeech,
     ]
   );
 
@@ -990,6 +1150,10 @@ export function App() {
     showSpeechNotice,
     handleCommand,
   ]);
+
+  useEffect(() => {
+    startVoiceRef.current = handleStartVoice;
+  }, [handleStartVoice]);
 
   const handleStopVoice = useCallback(() => {
     if (isNativeSpeechReady() && speechModeRef.current === 'command') {

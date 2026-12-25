@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { ExternalLink, Search, ShieldCheck, Square, Volume2, X } from 'lucide-react';
 import type { OfflineGuide } from '../types';
 import { buildSafeSearchUrl } from '../utils/commandTools';
+import { ALEX_APP_VERSION } from '../utils/wifiProtocol';
 
 interface InfoModalProps {
   guides: OfflineGuide[];
@@ -19,7 +20,10 @@ export function InfoModal({
   onStopSpeak,
 }: InfoModalProps) {
   const [query, setQuery] = useState('');
+  const [selectedCategory, setSelectedCategory] = useState<string>('Все');
   const [speakingGuideId, setSpeakingGuideId] = useState<string | null>(null);
+
+  const categories = ['Все', ...Array.from(new Set(guides.map((g) => g.category)))];
 
   const handleClose = () => {
     setSpeakingGuideId(null);
@@ -44,12 +48,17 @@ export function InfoModal({
   }, [onClose, onStopSpeak]);
 
   const filtered = guides.filter((g) => {
-    const q = query.trim().toLowerCase();
+    if (selectedCategory !== 'Все' && g.category !== selectedCategory) {
+      return false;
+    }
+    const q = query.trim().toLowerCase().replace(/ё/g, 'е');
     if (!q) return true;
     return (
-      g.title.toLowerCase().includes(q) ||
-      g.summary.toLowerCase().includes(q) ||
-      g.keywords.some((kw) => kw.toLowerCase().includes(q))
+      g.title.toLowerCase().replace(/ё/g, 'е').includes(q) ||
+      g.summary.toLowerCase().replace(/ё/g, 'е').includes(q) ||
+      g.category.toLowerCase().replace(/ё/g, 'е').includes(q) ||
+      g.steps.some((s) => s.toLowerCase().replace(/ё/g, 'е').includes(q)) ||
+      g.keywords.some((kw) => kw.toLowerCase().replace(/ё/g, 'е').includes(q))
     );
   });
 
@@ -86,9 +95,14 @@ export function InfoModal({
     >
       <div className="flex max-h-[88vh] w-full max-w-2xl flex-col overflow-hidden rounded-[2rem] border border-[#DCEBFF] bg-white shadow-2xl">
         <header className="hero-wave-bg flex items-center justify-between border-b border-[#DCEBFF] px-6 py-4">
-          <h2 className="text-xl font-bold text-[#0B2242]">
-            Справка и подсказки
-          </h2>
+          <div className="flex items-baseline gap-2.5">
+            <h2 className="text-xl font-bold text-[#0B2242]">
+              Справка и подсказки
+            </h2>
+            <span className="font-mono text-xs font-medium text-[#4A6B94]">
+              v{ALEX_APP_VERSION}
+            </span>
+          </div>
           <button
             type="button"
             onClick={handleClose}
@@ -106,9 +120,29 @@ export function InfoModal({
               type="text"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
-              placeholder="Поиск подсказки простыми словами…"
+              placeholder="Поиск подсказки: кнопка, TikTok, автозапуск…"
               className="min-h-[46px] w-full rounded-2xl border border-[#C9E0FF] bg-[#F5F9FF] pr-4 pl-11 text-sm text-[#0B2242] focus:border-[#0E7BFF] focus:bg-white focus:outline-none"
             />
+          </div>
+
+          <div className="flex flex-wrap gap-2">
+            {categories.map((cat) => {
+              const active = selectedCategory === cat;
+              return (
+                <button
+                  key={cat}
+                  type="button"
+                  onClick={() => setSelectedCategory(cat)}
+                  className={`min-h-[38px] rounded-xl px-3.5 text-xs font-semibold transition-colors ${
+                    active
+                      ? 'bg-[#0E7BFF] text-white shadow-sm'
+                      : 'border border-[#C9E0FF] bg-[#F5F9FF] text-[#0B2242] hover:bg-[#EAF3FF]'
+                  }`}
+                >
+                  {cat}
+                </button>
+              );
+            })}
           </div>
 
           <div className="flex flex-col justify-between gap-3 rounded-2xl bg-[#EEF5FF] p-4 sm:flex-row sm:items-center">
@@ -138,9 +172,17 @@ export function InfoModal({
                   className="rounded-2xl border border-[#DCEBFF] bg-[#F8FBFF] p-4"
                 >
                   <div className="flex items-start justify-between gap-3">
-                    <h3 className="text-base font-bold text-[#0B2242]">
-                      {guide.title}
-                    </h3>
+                    <div>
+                      <span className="text-[11px] font-semibold uppercase tracking-wide text-[#0E7BFF]">
+                        {guide.category}
+                      </span>
+                      <h3 className="mt-0.5 text-base font-bold text-[#0B2242]">
+                        {guide.title}
+                      </h3>
+                      <p className="mt-1 text-xs leading-relaxed text-[#4A6B94]">
+                        {guide.summary}
+                      </p>
+                    </div>
                     <button
                       type="button"
                       onClick={() => handleToggleGuideSpeech(guide)}
@@ -159,7 +201,7 @@ export function InfoModal({
                       )}
                     </button>
                   </div>
-                  <ol className="mt-2 space-y-1.5 text-sm text-[#0B2242]">
+                  <ol className="mt-2.5 space-y-1.5 text-sm text-[#0B2242]">
                     {guide.steps.map((step, idx) => (
                       <li key={step} className="flex gap-2">
                         <span className="font-mono text-xs font-semibold text-[#0E7BFF]">
@@ -172,6 +214,11 @@ export function InfoModal({
                 </article>
               );
             })}
+            {filtered.length === 0 && (
+              <p className="rounded-2xl border border-[#DCEBFF] bg-[#F8FBFF] p-4 text-center text-sm text-[#4A6B94]">
+                По этому запросу подсказок не нашлось. Попробуйте другое слово или выберите «Все».
+              </p>
+            )}
           </div>
         </div>
       </div>

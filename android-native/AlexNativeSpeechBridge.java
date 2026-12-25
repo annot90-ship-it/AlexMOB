@@ -28,12 +28,17 @@ import java.util.concurrent.atomic.AtomicLong;
 public class AlexNativeSpeechBridge {
     public static final int REQ_RECORD_AUDIO = 4201;
 
+    private static volatile boolean foregroundListening = false;
     private final Activity activity;
     private final WebView webView;
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private final AtomicLong sessionSeq = new AtomicLong(0);
     private SpeechRecognizer recognizer;
     private String pendingMode = null;
+
+    public static boolean isForegroundListening() {
+        return foregroundListening;
+    }
 
     public AlexNativeSpeechBridge(Activity activity, WebView webView) {
         this.activity = activity;
@@ -189,6 +194,7 @@ public class AlexNativeSpeechBridge {
             intent.putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1);
             intent.putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true);
 
+            foregroundListening = true;
             recognizer.startListening(intent);
         } catch (Throwable t) {
             if (sessionSeq.get() == mySession) {
@@ -219,6 +225,7 @@ public class AlexNativeSpeechBridge {
     }
 
     private void destroyRecognizer() {
+        foregroundListening = false;
         if (recognizer != null) {
             try {
                 recognizer.cancel();

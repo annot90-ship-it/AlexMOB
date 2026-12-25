@@ -3,6 +3,19 @@ import type { KnowledgeScope } from '../types';
 interface NativeLlmBridge {
   isModelAvailable?: () => boolean;
   generate: (prompt: string, systemPrompt: string, historyJson: string, requestId: string) => boolean;
+  unloadModel?: () => void;
+}
+
+export function unloadLocalModel(): boolean {
+  if (typeof window === 'undefined') return false;
+  const bridge = (window as unknown as { AlexNativeLLM?: NativeLlmBridge }).AlexNativeLLM;
+  if (!bridge || typeof bridge.unloadModel !== 'function') return false;
+  try {
+    bridge.unloadModel();
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 interface LocalReplyInput {

@@ -63,6 +63,7 @@ public final class AlexNativeLlmBridge {
     private final AtomicBoolean modelLoaded = new AtomicBoolean(false);
     private final AtomicBoolean destroyed = new AtomicBoolean(false);
 
+    private static volatile AlexNativeLlmBridge activeInstance;
     // Accessed by the single worker thread, except cancellation under timerLock.
     private LlamaModel model;
     private ScheduledFuture<?> idleUnloadFuture;
@@ -79,6 +80,14 @@ public final class AlexNativeLlmBridge {
         );
         worker.setRemoveOnCancelPolicy(true);
         fileWorker.setRemoveOnCancelPolicy(true);
+        activeInstance = this;
+    }
+
+    public static boolean unloadActiveModel() {
+        AlexNativeLlmBridge bridge = activeInstance;
+        if (bridge == null || bridge.destroyed.get()) return false;
+        bridge.unloadModel();
+        return true;
     }
 
 
@@ -374,6 +383,7 @@ public final class AlexNativeLlmBridge {
 
     public void release() {
         if (!destroyed.compareAndSet(false, true)) return;
+        if (activeInstance == this) activeInstance = null;
         cancelIdleUnload();
         fileWorker.shutdownNow();
         try {

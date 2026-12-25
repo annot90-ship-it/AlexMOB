@@ -51,19 +51,36 @@ export function findOfflineGuide(
   query: string,
   guides: OfflineGuide[]
 ): OfflineGuide | null {
-  const q = query.toLowerCase();
+  const q = query
+    .toLowerCase()
+    .replace(/ё/g, 'е')
+    .replace(/[!?.…,;:«»"()]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!q) return null;
+
   let best: OfflineGuide | null = null;
   let bestScore = 0;
 
   for (const guide of guides) {
     let score = 0;
+    const titleNorm = guide.title
+      .toLowerCase()
+      .replace(/ё/g, 'е')
+      .replace(/[!?.…,;:«»"()]+/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+
     for (const kw of guide.keywords) {
-      if (q.includes(kw.toLowerCase())) {
-        score += kw.length > 5 ? 3 : 2;
+      const kwNorm = kw.toLowerCase().replace(/ё/g, 'е').trim();
+      if (kwNorm && q.includes(kwNorm)) {
+        score += kwNorm.includes(' ') ? 6 : kwNorm.length >= 6 ? 3 : 2;
       }
     }
-    if (guide.title.toLowerCase().includes(q) && q.length > 3) {
-      score += 4;
+    if (titleNorm.includes(q) && q.length > 4) {
+      score += 5;
+    } else if (q.length > 6 && titleNorm.length > 6 && q.includes(titleNorm)) {
+      score += 6;
     }
     if (score > bestScore) {
       bestScore = score;
@@ -196,7 +213,20 @@ export function matchSmallTalkReply(
     clean.includes('чем поможешь') ||
     /^(помощь|помоги|нужна помощь|справка)$/.test(clean)
   ) {
-    return 'Могу поставить таймер, посчитать пример, подсказать по настройкам телефона, прочитать входящие сообщения в чате и связать вас по Wi-Fi.';
+    return 'Я умею открывать приложения (например, скажите «открой TikTok» или «тикток открой»), листать экран («пролистни», «дальше», «назад»), ставить таймеры, считать примеры, читать входящие сообщения и просто разговаривать. Фоновый отклик по имени и клики внутри меню других приложений пока в разработке.';
+  }
+
+  if (
+    clean.includes('такой функции нет') ||
+    clean.includes('нет такой функции') ||
+    clean.includes('не получается') ||
+    clean.includes('не выходит') ||
+    clean.includes('не работает') ||
+    clean.includes('почему не откры') ||
+    clean.includes('почему ты не можешь') ||
+    clean.includes('что мне делать')
+  ) {
+    return 'Понимаю, сейчас я честно скажу, что могу: открыть приложение по команде вроде «открой TikTok», поставить таймер или посчитать. А вот нажимать кнопки внутри настроек чужих программ и отзываться из фона на имя я пока не умею — это нужно доработать. Если хотите, скажите название приложения, и я попробую его открыть.';
   }
 
   if (clean.includes('спокойной ночи') || clean.includes('доброй ночи')) {
@@ -255,15 +285,316 @@ export function createAssistantRuntime(guides: OfflineGuide[]): {
 export function parsePageSwipeCommand(
   text: string
 ): { direction: 'up' | 'down'; count: number } | null {
-  const clean = text.toLowerCase().replace(/ё/g, 'е').trim();
-  if (/^(дальше|следующая|следующую|листай вниз|листаи вниз|вниз)$/.test(clean)) {
+  const clean = text
+    .toLowerCase()
+    .replace(/ё/g, 'е')
+    .replace(/[!?.…,;:«»"()]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (
+    /^(дальше|дальше давай|следующая|следующую|следующее|листай|листай вниз|листай дальше|пролистни|пролистай|пролистать|прокрути|прокрути вниз|подтяни|подтяни вниз|вниз|еще)$/.test(
+      clean
+    )
+  ) {
     return { direction: 'up', count: 1 };
   }
-  if (/^(вернись|назад|предыдущая|предыдущую|вверх)$/.test(clean)) {
+  if (
+    /^(вернись|верни назад|назад|предыдущая|предыдущую|предыдущее|вверх|выше|листай вверх|листай назад|пролистни вверх|пролистай вверх|пролистай назад|прокрути вверх|подтяни вверх)$/.test(
+      clean
+    )
+  ) {
     return { direction: 'down', count: 1 };
   }
-  const match = clean.match(/(?:на )?(\d{1,2}) (?:страниц\w* )?(выше|ниже)/);
+  const match = clean.match(/(?:на )?(\d{1,2}) (?:страниц\w* |видео |ролик\w* )?(выше|ниже|вверх|вниз|вперед|назад)/);
   if (!match) return null;
   const count = Math.max(1, Math.min(20, Number(match[1])));
-  return { direction: match[2] === 'ниже' ? 'up' : 'down', count };
+  const dirWord = match[2];
+  return {
+    direction: dirWord === 'выше' || dirWord === 'вверх' || dirWord === 'назад' ? 'down' : 'up',
+    count,
+  };
 }
+
+const APP_ALIASES: Array<{ keys: string[]; tokens: string[] }> = [
+  { keys: ['тикток', 'тик ток', 'тик-ток', 'tiktok', 'тиктоке', 'тик токе'], tokens: ['tiktok', 'musically', 'trill'] },
+  { keys: ['ютуб', 'ютюб', 'youtube', 'ютубе'], tokens: ['youtube'] },
+  { keys: ['телеграм', 'телеграмм', 'телега', 'тг', 'telegram'], tokens: ['telegram'] },
+  { keys: ['ватсап', 'вотсап', 'вотцап', 'вацап', 'whatsapp'], tokens: ['whatsapp'] },
+  { keys: ['вайбер', 'viber'], tokens: ['viber'] },
+  { keys: ['вконтакте', 'вк', 'vk', 'vkontakte'], tokens: ['vkontakte', 'com.vk'] },
+  { keys: ['инстаграм', 'инста', 'instagram'], tokens: ['instagram'] },
+  { keys: ['хром', 'chrome', 'гугл хром', 'браузер'], tokens: ['chrome', 'browser'] },
+  { keys: ['камера', 'камеру', 'camera'], tokens: ['camera'] },
+  { keys: ['галерея', 'галерею', 'фотографии', 'фото', 'gallery', 'photos'], tokens: ['gallery', 'photos'] },
+  { keys: ['калькулятор', 'calculator'], tokens: ['calculator'] },
+  { keys: ['карты', 'яндекс карты', 'гугл карты', 'навигатор', 'maps'], tokens: ['maps', 'navi', '2gis'] },
+  { keys: ['музыка', 'музыку', 'music', 'спотифай', 'spotify'], tokens: ['music', 'spotify', 'zvuk'] },
+  { keys: ['часы', 'будильник', 'clock'], tokens: ['clock', 'deskclock', 'alarm'] },
+  { keys: ['настройки', 'настройки телефона', 'settings'], tokens: ['settings'] },
+  { keys: ['телефон', 'звонилка', 'контакты', 'phone', 'contacts'], tokens: ['dialer', 'contacts', 'telecom'] },
+  { keys: ['сообщения', 'смс', 'messages', 'sms'], tokens: ['messaging', 'mms', 'messages'] },
+  { keys: ['плей маркет', 'маркет', 'гугл плей', 'google play', 'play market'], tokens: ['vending', 'play store'] },
+  { keys: ['яндекс', 'yandex'], tokens: ['yandex'] },
+  { keys: ['госуслуги', 'gosuslugi'], tokens: ['gosuslugi'] },
+  { keys: ['сбер', 'сбербанк', 'сбербанк онлайн', 'sber'], tokens: ['sberbank'] },
+  { keys: ['озон', 'ozon'], tokens: ['ozon'] },
+  { keys: ['вайлдберриз', 'вб', 'wildberries'], tokens: ['wildberries'] },
+  { keys: ['авито', 'avito'], tokens: ['avito'] },
+  { keys: ['впн', 'vpn'], tokens: ['vpn'] },
+];
+
+const INTERNAL_TOGGLE_WORDS = [
+  'громкую',
+  'громкая',
+  'динамик',
+  'микрофон',
+  'ночной',
+  'чтение',
+  'звук',
+  'видеозвонок',
+  'камеру',
+  'заднюю',
+  'переднюю',
+  'тихий',
+  'справку',
+  'подсказку',
+  'чат',
+];
+
+const RU_LAT_MAP: Record<string, string> = {
+  а: 'a', б: 'b', в: 'v', г: 'g', д: 'd', е: 'e', ё: 'e', ж: 'zh', з: 'z',
+  и: 'i', й: 'y', к: 'k', л: 'l', м: 'm', н: 'n', о: 'o', п: 'p', р: 'r',
+  с: 's', т: 't', у: 'u', ф: 'f', х: 'h', ц: 'ts', ч: 'ch', ш: 'sh', щ: 'sch',
+  ъ: '', ы: 'y', ь: '', э: 'e', ю: 'yu', я: 'ya',
+};
+
+function normalizeAppQuery(value: string): string {
+  return value
+    .toLowerCase()
+    .replace(/ё/g, 'е')
+    .replace(/[!?.…,;:«»"()]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function compactText(value: string): string {
+  return value.toLowerCase().replace(/[^a-zа-я0-9]+/g, '');
+}
+
+function transliterateRuToLat(value: string): string {
+  return value
+    .toLowerCase()
+    .split('')
+    .map((ch) => (ch in RU_LAT_MAP ? RU_LAT_MAP[ch] : ch))
+    .join('');
+}
+
+export interface ParsedOpenAppCommand {
+  appQuery: string;
+  wantsScrollAfter: boolean;
+}
+
+export function detectUnsupportedInAppAction(text: string): string | null {
+  const clean = normalizeAppQuery(text);
+  if (!clean) return null;
+
+  const isInAppDeepTask =
+    clean.includes('офлайн видео') ||
+    clean.includes('оффлайн видео') ||
+    clean.includes('очисти историю') ||
+    clean.includes('очистить историю') ||
+    clean.includes('загрузи видео') ||
+    clean.includes('скачай видео') ||
+    clean.includes('настройки тикток') ||
+    clean.includes('настройки тик ток') ||
+    clean.includes('настройки ютуб') ||
+    clean.includes('настройки телеграм') ||
+    clean.includes('настройки ватсап') ||
+    clean.includes('настройки вотсап');
+
+  if (!isInAppDeepTask) return null;
+
+  return 'Я пока не умею сам заходить в меню внутри других приложений и нажимать там пункты вроде «офлайн-видео» или «очистить историю». Пока я могу только открыть само приложение — например, скажите «открой TikTok». После этого нужный пункт в настройках придётся нажать вручную.';
+}
+
+export function parseOpenAppCommand(text: string): ParsedOpenAppCommand | null {
+  const clean = normalizeAppQuery(text);
+
+  let rest = '';
+  let wantsScrollAfter = false;
+
+  const verbFirst = clean.match(
+    /^(?:пожалуйста\s+)?(?:открой|открыть|запусти|запустить|включи|включить|зайди\s+в|войди\s+в)(?:\s+мне|\s+пожалуйста)?\s+(.+)$/i
+  );
+  const appFirst = clean.match(
+    /^(.+?)\s+(?:открой|открыть|запусти|запустить|включи|включить)(?:\s+пожалуйста|\s+мне)?$/i
+  );
+
+  if (verbFirst) {
+    rest = verbFirst[1].trim();
+  } else if (appFirst) {
+    rest = appFirst[1].trim();
+  } else {
+    return null;
+  }
+
+  const scrollTailMatch = rest.match(/\s+и\s+(?:начни\s+)?(?:листай|листать|пролистни|пролистай|пролистать|прокрути|прокручивать|подтяни|дальше|вниз).*$/i);
+  if (scrollTailMatch) {
+    wantsScrollAfter = true;
+    rest = rest.slice(0, scrollTailMatch.index).trim();
+  }
+
+  rest = rest
+    .replace(/^(?:приложение|программу|прогу|апп)\s+/i, '')
+    .replace(/\s+(?:приложение|программу|пожалуйста|мне|сейчас)$/i, '')
+    .trim();
+
+  if (!rest || rest.length < 2) return null;
+  if (
+    INTERNAL_TOGGLE_WORDS.some((word) => rest === word || rest.startsWith(`${word} `))
+  ) {
+    return null;
+  }
+
+  // Если фраза слишком длинная и не похожа на название приложения — не перехватываем
+  if (rest.split(' ').length > 4) return null;
+
+  return { appQuery: rest, wantsScrollAfter };
+}
+
+export function findInstalledAppByQuery<
+  T extends { packageName: string; label: string; isVpnHint?: boolean }
+>(query: string, apps: T[]): T | null {
+  const qNorm = normalizeAppQuery(query);
+  if (!qNorm || apps.length === 0) return null;
+
+  const qCompact = compactText(qNorm);
+  const qLatCompact = compactText(transliterateRuToLat(qNorm));
+  const wantsLite = qNorm.includes('лайт') || qNorm.includes('lite');
+
+  const aliasTokens = new Set<string>();
+  for (const alias of APP_ALIASES) {
+    if (
+      alias.keys.some(
+        (key) => key === qNorm || compactText(key) === qCompact || qNorm.includes(key)
+      )
+    ) {
+      alias.tokens.forEach((t) => aliasTokens.add(t));
+    }
+  }
+
+  let bestApp: T | null = null;
+  let bestScore = 0;
+
+  for (const app of apps) {
+    const labelNorm = normalizeAppQuery(app.label);
+    const labelCompact = compactText(labelNorm);
+    const pkgLower = app.packageName.toLowerCase();
+    const pkgCompact = compactText(pkgLower);
+    const isLite = labelNorm.includes('lite') || pkgLower.includes('lite');
+
+    let score = 0;
+
+    if (labelNorm === qNorm || labelCompact === qCompact) {
+      score = 100;
+    } else if (qLatCompact.length >= 3 && labelCompact === qLatCompact) {
+      score = 95;
+    } else if (qCompact.length >= 3 && labelCompact.includes(qCompact)) {
+      score = 80;
+    } else if (qLatCompact.length >= 3 && (labelCompact.includes(qLatCompact) || pkgCompact.includes(qLatCompact))) {
+      score = 75;
+    } else if (
+      aliasTokens.size > 0 &&
+      Array.from(aliasTokens).some(
+        (token) => labelNorm.includes(token) || pkgLower.includes(token)
+      )
+    ) {
+      score = 70;
+    } else if (qCompact === 'vpn' || qNorm === 'впн') {
+      if (app.isVpnHint) score = 60;
+    }
+
+    if (score > 0) {
+      if (wantsLite && isLite) score += 10;
+      if (!wantsLite && isLite) score -= 12;
+      // Предпочитаем более короткое точное имя (например, «TikTok» вместо «TikTok Studio»).
+      score -= Math.min(8, Math.max(0, labelNorm.length - qNorm.length) * 0.2);
+
+      if (score > bestScore) {
+        bestScore = score;
+        bestApp = app;
+      }
+    }
+  }
+
+  return bestApp;
+}
+
+export function parseGlobalNavCommand(
+  text: string
+): 'back' | 'home' | 'recents' | null {
+  const clean = normalizeAppQuery(text);
+  if (
+    clean === 'домой' ||
+    clean === 'на главную' ||
+    clean === 'рабочий стол' ||
+    clean === 'главный экран'
+  ) {
+    return 'home';
+  }
+  if (
+    clean === 'выйди' ||
+    clean === 'выйти' ||
+    clean === 'закрой' ||
+    clean === 'шаг назад'
+  ) {
+    return 'back';
+  }
+  if (clean === 'недавние' || clean === 'список приложений') {
+    return 'recents';
+  }
+  return null;
+}
+
+export function parseScreenClickCommand(text: string): string | null {
+  const clean = normalizeAppQuery(text);
+  const match = clean.match(
+    /^(?:нажми|кликни|тапни|выбери)(?:\s+(?:на|пункт|кнопку))?\s+(.+)$/i
+  );
+  if (!match) return null;
+  const target = match[1].trim();
+  if (!target || target.length < 2) return null;
+  return target;
+}
+
+export function parsePowerCommand(
+  text: string
+): 'unload_model' | 'standby' | null {
+  const clean = normalizeAppQuery(text);
+  if (
+    clean.includes('останови модель') ||
+    clean.includes('выгрузи модель') ||
+    clean.includes('останови ии') ||
+    clean.includes('выключи модель') ||
+    clean.includes('очисти модель')
+  ) {
+    return 'unload_model';
+  }
+  if (
+    clean.includes('прекрати работу') ||
+    clean.includes('ждущий режим') ||
+    clean.includes('спящий режим') ||
+    clean.includes('выключи прослушку') ||
+    clean.includes('отключи прослушку') ||
+    clean.includes('останови прослушку') ||
+    clean === 'пауза' ||
+    clean === 'засыпай' ||
+    clean === 'выключись'
+  ) {
+    return 'standby';
+  }
+  return null;
+}
+
+
+

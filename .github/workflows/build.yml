@@ -176,6 +176,8 @@ jobs:
           cp android-native/AlexNativeLlmBridge.java "$JAVA_DIR/AlexNativeLlmBridge.java"
           cp android-native/AlexAccessibilityService.java "$JAVA_DIR/AlexAccessibilityService.java"
           cp android-native/AlexNativeAccessibilityBridge.java "$JAVA_DIR/AlexNativeAccessibilityBridge.java"
+          cp android-native/AlexWakeWordService.java "$JAVA_DIR/AlexWakeWordService.java"
+          cp android-native/AlexNativeWakeBridge.java "$JAVA_DIR/AlexNativeWakeBridge.java"
           cp android-native/MainActivity.java "$JAVA_DIR/MainActivity.java"
 
           python3 - << 'PY'
@@ -282,6 +284,25 @@ jobs:
           elif ! grep -q "android.speech.RecognitionService" "$MANIFEST"; then
             sed -i 's|</queries>|        <intent>\n            <action android:name="android.speech.RecognitionService" />\n        </intent>\n    </queries>|' "$MANIFEST"
           fi
+          python3 - "$MANIFEST" <<'PY'
+          from pathlib import Path
+          import sys
+          p = Path(sys.argv[1])
+          text = p.read_text(encoding="utf-8")
+          perms = [
+              "android.permission.FOREGROUND_SERVICE",
+              "android.permission.FOREGROUND_SERVICE_MICROPHONE",
+              "android.permission.WAKE_LOCK",
+              "android.permission.POST_NOTIFICATIONS",
+          ]
+          missing = [perm for perm in perms if perm not in text]
+          if missing:
+              anchor = '<uses-permission android:name="android.permission.INTERNET" />'
+              if anchor in text:
+                  insert = "\n".join(f'    <uses-permission android:name="{perm}" />' for perm in missing)
+                  text = text.replace(anchor, anchor + "\n" + insert, 1)
+                  p.write_text(text, encoding="utf-8")
+          PY
           # Гарантируем доступ FileProvider к папке cache/shared-libraries для меню «Поделиться»
           mkdir -p android/app/src/main/res/xml
           FP_XML="android/app/src/main/res/xml/file_paths.xml"
@@ -325,6 +346,15 @@ jobs:
               if marker not in text:
                   raise SystemExit("Не найден </application> в AndroidManifest.xml")
               text = text.replace(marker, service + "\n    " + marker, 1)
+          wake_service = '''
+                  <service
+                      android:name=".AlexWakeWordService"
+                      android:exported="false"
+                      android:foregroundServiceType="microphone" />
+          '''
+          if "AlexWakeWordService" not in text:
+              marker = "</application>"
+              text = text.replace(marker, wake_service + "\n    " + marker, 1)
           p.write_text(text, encoding="utf-8")
           PY
           if ! grep -q "androidx.core.content.FileProvider" "$MANIFEST"; then

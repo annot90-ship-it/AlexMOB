@@ -1,7 +1,9 @@
 package com.alexmob.assistant;
 
-import android.os.Bundle;
 import android.content.Intent;
+import android.os.Build;
+import android.os.Bundle;
+import android.view.WindowManager;
 import com.getcapacitor.BridgeActivity;
 
 public class MainActivity extends BridgeActivity {
@@ -11,6 +13,7 @@ public class MainActivity extends BridgeActivity {
     private AlexNativeLibraryBridge libraryBridge;
     private AlexNativeLlmBridge llmBridge;
     private AlexNativeAccessibilityBridge accessibilityBridge;
+    private AlexNativeWakeBridge wakeBridge;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -22,6 +25,7 @@ public class MainActivity extends BridgeActivity {
             libraryBridge = new AlexNativeLibraryBridge(this);
             llmBridge = new AlexNativeLlmBridge(this, this.bridge.getWebView());
             accessibilityBridge = new AlexNativeAccessibilityBridge(this);
+            wakeBridge = new AlexNativeWakeBridge(this, this.bridge.getWebView());
 
             this.bridge.getWebView().addJavascriptInterface(ttsBridge, "AlexNativeTTS");
             this.bridge.getWebView().addJavascriptInterface(speechBridge, "AlexNativeSpeech");
@@ -29,6 +33,51 @@ public class MainActivity extends BridgeActivity {
             this.bridge.getWebView().addJavascriptInterface(libraryBridge, "AlexNativeLibrary");
             this.bridge.getWebView().addJavascriptInterface(llmBridge, "AlexNativeLLM");
             this.bridge.getWebView().addJavascriptInterface(accessibilityBridge, "AlexNativeAccessibility");
+            this.bridge.getWebView().addJavascriptInterface(wakeBridge, "AlexNativeWake");
+        }
+        handleWakeIntent(getIntent());
+    }
+
+    @Override
+    protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        setIntent(intent);
+        handleWakeIntent(intent);
+    }
+
+    private void handleWakeIntent(Intent intent) {
+        if (intent == null) return;
+        boolean trigger = intent.getBooleanExtra(AlexWakeWordService.EXTRA_WAKE_TRIGGER, false);
+        String command = intent.getStringExtra(AlexWakeWordService.EXTRA_WAKE_COMMAND);
+        boolean hasCommand = command != null && !command.trim().isEmpty();
+        if (!trigger && !hasCommand) return;
+
+        // Позволяем показать экран Алекса поверх блокировки при голосовом вызове.
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
+            setShowWhenLocked(true);
+            setTurnScreenOn(true);
+        } else {
+            getWindow().addFlags(
+                    WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED
+                            | WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON
+            );
+        }
+
+        // Убираем флаги, чтобы не сработали повторно при повороте экрана.
+        intent.removeExtra(AlexWakeWordService.EXTRA_WAKE_TRIGGER);
+        intent.removeExtra(AlexWakeWordService.EXTRA_WAKE_COMMAND);
+
+        if (wakeBridge != null) {
+            final String eventType = hasCommand ? "command" : "wake";
+            final String payload = hasCommand ? command.trim() : "";
+            getWindow().getDecorView().postDelayed(
+                    () -> {
+                        if (wakeBridge != null) {
+                            wakeBridge.dispatchWakeEvent(eventType, payload);
+                        }
+                    },
+                    600L
+            );
         }
     }
 
@@ -37,6 +86,9 @@ public class MainActivity extends BridgeActivity {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults);
         if (speechBridge != null) {
             speechBridge.onPermissionResult(requestCode, grantResults);
+        }
+        if (wakeBridge != null) {
+            wakeBridge.onPermissionResult(requestCode, grantResults);
         }
     }
 
@@ -59,6 +111,7 @@ public class MainActivity extends BridgeActivity {
         appsBridge = null;
         libraryBridge = null;
         accessibilityBridge = null;
+        wakeBridge = null;
         if (llmBridge != null) {
             llmBridge.release();
             llmBridge = null;

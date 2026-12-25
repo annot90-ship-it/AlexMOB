@@ -26,7 +26,20 @@ import {
   type NightSpeakMode,
 } from '../utils/speech';
 import type { KnowledgeEntry } from '../types';
-import { isNativeAccessibilityEnabled, openNativeAccessibilitySettings } from '../utils/accessibility';
+import {
+  isFloatingMicEnabled,
+  isNativeAccessibilityAvailable,
+  isNativeAccessibilityEnabled,
+  openNativeAccessibilitySettings,
+  setFloatingMicEnabled,
+} from '../utils/accessibility';
+import {
+  configureNativeWake,
+  enterNativeStandby,
+  isNativeWakeChargingOnly,
+  isNativeWakeRunning,
+} from '../utils/wake';
+import { ALEX_APP_VERSION } from '../utils/wifiProtocol';
 import { KnowledgeLibrarySection } from './KnowledgeLibrarySection';
 import { RobotMascot } from './RobotMascot';
 import sampleThreeImg from '../assets/images/telegram_chat_three_screens_1798133341067.jpg';
@@ -73,6 +86,9 @@ export function SettingsView({
   const [llmProgress, setLlmProgress] = useState<number | null>(null);
   const [llmStatus, setLlmStatus] = useState('Проверка локальной модели…');
   const [accessibilityEnabled, setAccessibilityEnabled] = useState(false);
+  const [floatingMicOn, setFloatingMicOn] = useState(true);
+  const [wakeRunning, setWakeRunning] = useState(false);
+  const [wakeChargingOnly, setWakeChargingOnly] = useState(false);
   const [llmSha256, setLlmSha256] = useState('6eb923e7d26e9cea28811e1a8e852009b21242fb157b26149d3b188f3a8c8653');
   const llmDownloadUrl = 'https://huggingface.co/bartowski/Qwen2.5-0.5B-Instruct-GGUF/resolve/main/Qwen2.5-0.5B-Instruct-Q4_K_M.gguf';
 
@@ -111,6 +127,9 @@ export function SettingsView({
 
   useEffect(() => {
     setAccessibilityEnabled(isNativeAccessibilityEnabled());
+    setFloatingMicOn(isFloatingMicEnabled());
+    setWakeRunning(isNativeWakeRunning());
+    setWakeChargingOnly(isNativeWakeChargingOnly());
   }, []);
 
   useEffect(() => {
@@ -828,22 +847,179 @@ export function SettingsView({
       </section>
 
       <section className="rounded-[2rem] border border-[#DCEBFF] bg-white p-6 shadow-[0_8px_28px_rgba(14,96,204,0.05)]">
-        <h2 className="text-base font-bold text-[#0B2242]">Управление экраном</h2>
-        <p className="mt-1 text-xs leading-relaxed text-[#4A6B94]">
+        <h2 className="text-base font-bold text-[#0B2242]">
+          Голос поверх TikTok и других приложений
+        </h2>
+        <p className="mt-1.5 text-xs leading-relaxed text-[#4A6B94]">
           {accessibilityEnabled
-            ? 'Служба специальных возможностей включена. Алекс может перелистывать страницы голосовыми командами.'
-            : 'Для голосового перелистывания разрешите Алексу управление жестами в системных настройках Android.'}
+            ? 'Служба включена! Когда вы выходите из Алекса в TikTok или другую программу, сбоку экрана появляется маленькая синяя кнопка микрофона. Нажмите на неё один раз и говорите: «пролистни», «назад», «нажми настройки», «домой» или «открой телеграм».'
+            : 'Чтобы листать TikTok и нажимать кнопки голосом прямо поверх других программ, один раз включите службу «Алекс — управление экраном». После этого сбоку экрана появится удобная синяя кнопка микрофона.'}
         </p>
-        <div className="mt-3 flex flex-wrap gap-2">
-          <button type="button" onClick={() => { openNativeAccessibilitySettings(); }}
-            className="min-h-[44px] rounded-xl bg-[#0E7BFF] px-4 text-sm font-semibold text-white">
-            Открыть специальные возможности
+
+        <div className="mt-3 flex flex-col gap-2 rounded-2xl bg-[#F5F9FF] p-3.5 sm:flex-row sm:items-center sm:justify-between">
+          <div>
+            <p className="text-sm font-semibold text-[#0B2242]">
+              Плавающая кнопка микрофона
+            </p>
+            <p className="text-xs text-[#4A6B94]">
+              Прячется внутри Алекса и появляется в других приложениях. Удерживайте её — вернётесь к Алексу.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => {
+              const next = !floatingMicOn;
+              setFloatingMicOn(next);
+              setFloatingMicEnabled(next);
+            }}
+            className={`min-h-[40px] shrink-0 whitespace-nowrap rounded-xl px-4 text-xs font-semibold transition-colors ${
+              floatingMicOn
+                ? 'bg-[#0E7BFF] text-white'
+                : 'bg-[#DDE6F2] text-[#4A6B94]'
+            }`}
+          >
+            {floatingMicOn ? 'Включена' : 'Выключена'}
           </button>
-          <button type="button" onClick={() => setAccessibilityEnabled(isNativeAccessibilityEnabled())}
-            className="min-h-[44px] rounded-xl border border-[#C9E0FF] bg-[#F5F9FF] px-4 text-sm font-semibold text-[#4A6B94]">
+        </div>
+
+        <div className="mt-3 flex flex-wrap gap-2">
+          <button
+            type="button"
+            onClick={() => {
+              openNativeAccessibilitySettings();
+            }}
+            className="min-h-[44px] rounded-xl bg-[#0E7BFF] px-4 text-sm font-semibold text-white"
+          >
+            {accessibilityEnabled
+              ? 'Открыть специальные возможности'
+              : 'Включить управление экраном'}
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setAccessibilityEnabled(isNativeAccessibilityEnabled());
+              setFloatingMicOn(isFloatingMicEnabled());
+            }}
+            className="min-h-[44px] rounded-xl border border-[#C9E0FF] bg-[#F5F9FF] px-4 text-sm font-semibold text-[#4A6B94]"
+          >
             Проверить статус
           </button>
         </div>
+
+        {!isNativeAccessibilityAvailable() && (
+          <p className="mt-2 text-[11px] text-[#6B85A6]">
+            В браузере служба недоступна — она включается в установленном Android APK (версия {ALEX_APP_VERSION}).
+          </p>
+        )}
+      </section>
+
+      <section className="rounded-[2rem] border border-[#DCEBFF] bg-white p-6 shadow-[0_8px_28px_rgba(14,96,204,0.05)]">
+        <h2 className="text-base font-bold text-[#0B2242]">
+          Фоновый отклик на имя (и на зарядке)
+        </h2>
+        <p className="mt-1.5 text-xs leading-relaxed text-[#4A6B94]">
+          {wakeRunning
+            ? `Служба работает в фоне и ждёт имя «${device.assistantName || 'Алекс'}». В шторке уведомлений есть кнопка «Пауза». Также можно сказать голосом «останови модель» или «прекрати работу».`
+            : `Когда включён режим «По имени помощника», Алекс держит фоновую службу и слушает имя «${device.assistantName || 'Алекс'}» даже при заблокированном экране и на зарядке.`}
+        </p>
+
+        <div className="mt-3 flex flex-col gap-2 rounded-2xl bg-[#F5F9FF] p-3.5 sm:flex-row sm:items-center sm:justify-between">
+          <div>
+            <p className="text-sm font-semibold text-[#0B2242]">
+              Слушать имя в фоне
+            </p>
+            <p className="text-xs text-[#4A6B94]">
+              Статус: {wakeRunning ? 'активна' : 'выключена'}.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => {
+              const nextAuto = settings.activationMode !== 'auto';
+              onUpdateSettings({ activationMode: nextAuto ? 'auto' : 'manual' });
+              const started = configureNativeWake(
+                nextAuto,
+                device.assistantName.trim() || 'Алекс',
+                wakeChargingOnly
+              );
+              setWakeRunning(nextAuto && started);
+            }}
+            className={`min-h-[40px] shrink-0 whitespace-nowrap rounded-xl px-4 text-xs font-semibold transition-colors ${
+              settings.activationMode === 'auto'
+                ? 'bg-[#0E7BFF] text-white'
+                : 'bg-[#DDE6F2] text-[#4A6B94]'
+            }`}
+          >
+            {settings.activationMode === 'auto' ? 'Включено' : 'Выключено'}
+          </button>
+        </div>
+
+        <div className="mt-2 flex flex-col gap-2 rounded-2xl bg-[#F5F9FF] p-3.5 sm:flex-row sm:items-center sm:justify-between">
+          <div>
+            <p className="text-sm font-semibold text-[#0B2242]">
+              Только на зарядке (экономия батареи)
+            </p>
+            <p className="text-xs text-[#4A6B94]">
+              Без провода служба спит и не разряжает телефон; как только подключите зарядку — снова слушает имя.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => {
+              const next = !wakeChargingOnly;
+              setWakeChargingOnly(next);
+              if (settings.activationMode === 'auto') {
+                configureNativeWake(
+                  true,
+                  device.assistantName.trim() || 'Алекс',
+                  next
+                );
+              } else {
+                configureNativeWake(
+                  false,
+                  device.assistantName.trim() || 'Алекс',
+                  next
+                );
+              }
+            }}
+            className={`min-h-[40px] shrink-0 whitespace-nowrap rounded-xl px-4 text-xs font-semibold transition-colors ${
+              wakeChargingOnly
+                ? 'bg-[#0E7BFF] text-white'
+                : 'bg-[#DDE6F2] text-[#4A6B94]'
+            }`}
+          >
+            {wakeChargingOnly ? 'Да' : 'Нет'}
+          </button>
+        </div>
+
+        <div className="mt-3 flex flex-wrap gap-2">
+          <button
+            type="button"
+            onClick={() => {
+              setWakeRunning(isNativeWakeRunning());
+              setWakeChargingOnly(isNativeWakeChargingOnly());
+            }}
+            className="min-h-[42px] rounded-xl border border-[#C9E0FF] bg-[#F5F9FF] px-4 text-xs font-semibold text-[#4A6B94]"
+          >
+            Проверить службу
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              enterNativeStandby();
+              onUpdateSettings({ activationMode: 'manual' });
+              setWakeRunning(false);
+              setFloatingMicOn(false);
+            }}
+            className="min-h-[42px] rounded-xl border border-[#FECACA] bg-[#FEF2F2] px-4 text-xs font-semibold text-[#B91C1C]"
+          >
+            Ждущий режим
+          </button>
+        </div>
+
+        <p className="mt-2.5 text-[11px] leading-relaxed text-[#6B85A6]">
+          Честное замечание: используется системное распознавание речи Android в цикле (не аппаратный чип «Окей, Google»). На Xiaomi / MIUI 12.5 для работы при заблокированном экране включите для Алекса «Автозапуск» и «Без ограничений» в контроле активности. Записанные выше образцы вашего голоса пока сохраняются локально для будущей персональной модели пробуждения.
+        </p>
       </section>
 
       {/* Отдельный раздел: Библиотека знаний, обучение и кнопка «Передать библиотеку» */}
@@ -894,6 +1070,10 @@ export function SettingsView({
           </div>
         )}
       </section>
+
+      <p className="pb-2 text-center text-xs font-medium text-[#6B85A6]">
+        Алекс · версия {ALEX_APP_VERSION}
+      </p>
 
       {/* Модальное окно выбора установленного VPN-приложения */}
       {showVpnPicker && (

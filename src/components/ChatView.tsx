@@ -107,6 +107,7 @@ export function ChatView({
   const createdObjectUrlsRef = useRef<Set<string>>(new Set());
   const audioCacheRef = useRef<Map<string, HTMLAudioElement>>(new Map());
   const activeAudioRef = useRef<HTMLAudioElement | null>(null);
+  const lastPlayTapRef = useRef<{ id: string; at: number }>({ id: '', at: 0 });
 
   const showVoiceNotice = useCallback((text: string) => {
     setVoiceNotice(text);
@@ -433,6 +434,16 @@ export function ChatView({
   };
 
   const playVoiceNote = (msg: ChatMessage) => {
+    const now = Date.now();
+    // Защита от двойного срабатывания одного касания (touch + synthetic click)
+    if (
+      lastPlayTapRef.current.id === msg.id &&
+      now - lastPlayTapRef.current.at < 450
+    ) {
+      return;
+    }
+    lastPlayTapRef.current = { id: msg.id, at: now };
+
     if (playingMessageId === msg.id && activeAudioRef.current) {
       activeAudioRef.current.pause();
       activeAudioRef.current.currentTime = 0;

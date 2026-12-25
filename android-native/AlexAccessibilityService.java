@@ -1,35 +1,133 @@
 package com.alexmob.assistant;
 
+import android.Manifest;
 import android.accessibilityservice.AccessibilityService;
 import android.accessibilityservice.GestureDescription;
+import android.content.Context;
+import android.content.Intent;
+import android.content.SharedPreferences;
+import android.content.pm.PackageManager;
+import android.content.pm.ResolveInfo;
+import android.graphics.Color;
 import android.graphics.Path;
+import android.graphics.PixelFormat;
 import android.graphics.Rect;
+import android.graphics.drawable.GradientDrawable;
+import android.os.Build;
+import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.speech.RecognitionListener;
+import android.speech.RecognizerIntent;
+import android.speech.SpeechRecognizer;
 import android.util.DisplayMetrics;
+import android.util.TypedValue;
+import android.view.Gravity;
+import android.view.MotionEvent;
+import android.view.View;
 import android.view.WindowManager;
 import android.view.accessibility.AccessibilityEvent;
+import android.view.accessibility.AccessibilityNodeInfo;
+import android.widget.ImageView;
+import android.widget.TextView;
 
+import androidx.core.content.ContextCompat;
+
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+
+/**
+ * Служба специальных возможностей Алекса:
+ * - жесты перелистывания экранов (TikTok и любые другие приложения);
+ * - поиск и нажатие видимых кнопок/пунктов меню по тексту («нажми настройки»);
+ * - системные действия («домой», «выйди», «недавние»);
+ * - компактная плавающая кнопка микрофона (TYPE_ACCESSIBILITY_OVERLAY, без отдельного
+ *   разрешения SYSTEM_ALERT_WINDOW), автоматически скрывается внутри самого Алекса
+ *   и появляется в других приложениях.
+ */
 public final class AlexAccessibilityService extends AccessibilityService {
+    private static final String PREFS_NAME = "alex_overlay_prefs";
+    private static final String KEY_FLOATING_MIC = "floating_mic_enabled";
+    private static final int MAX_SWIPE_COUNT = 20;
+    private static final int MAX_TREE_DEPTH = 24;
+    private static final int MAX_TREE_NODES = 450;
+    private static final long LONG_PRESS_MS = 650L;
+
+    private static final Pattern COUNT_SWIPE_PATTERN = Pattern.compile(
+            "(?:на )?(\\d{1,2}) (?:страниц\\S* |видео |ролик\\S* )?(выше|ниже|вверх|вниз|вперед|назад)"
+    );
+
+    private static final Map<String, String[]> UI_SYNONYMS = new HashMap<>();
+    static {
+        UI_SYNONYMS.put("профиль", new String[]{"profile", "профиль", "я", "me"});
+        UI_SYNONYMS.put("настройки", new String[]{"settings", "настройки", "параметры"});
+        UI_SYNONYMS.put("поиск", new String[]{"search", "поиск", "найти"});
+        UI_SYNONYMS.put("офлайн", new String[]{"offline", "офлайн", "оффлайн"});
+        UI_SYNONYMS.put("оффлайн", new String[]{"offline", "офлайн", "оффлайн"});
+        UI_SYNONYMS.put("очистить", new String[]{"clear", "очистить", "удалить"});
+        UI_SYNONYMS.put("скачать", new String[]{"download", "скачать", "загрузить"});
+        UI_SYNONYMS.put("загрузить", new String[]{"download", "скачать", "загрузить"});
+        UI_SYNONYMS.put("меню", new String[]{"menu", "меню", "ещё", "more"});
+        UI_SYNONYMS.put("главная", new String[]{"home", "главная", "рекомендации"});
+    }
+
     private static volatile AlexAccessibilityService instance;
+
     private final Handler handler = new Handler(Looper.getMainLooper());
+    private WindowManager windowManager;
+    private ImageView floatingButton;
+    private WindowManager.LayoutParams floatingParams;
+    private TextView statusPill;
+    private WindowManager.LayoutParams statusParams;
+    private SpeechRecognizer speechRecognizer;
+    private boolean isListening = false;
+    private String currentPackage = "";
+    private boolean longPressTriggered = false;
+    private final Runnable hideStatusRunnable = this::hideStatusPill;
+    private final Runnable longPressRunnable = () -> {
+        longPressTriggered = true;
+        openAlexApp();
+    };
 
     @Override
     protected void onServiceConnected() {
         super.onServiceConnected();
         instance = this;
+        windowManager = (WindowManager) getSystemService(WINDOW_SERVICE);
+        handler.post(this::syncOverlayVisibility);
     }
 
     @Override
-    public void onAccessibilityEvent(AccessibilityEvent event) { }
+    public void onAccessibilityEvent(AccessibilityEvent event) {
+        if (event == null) return;
+        if (event.getEventType() == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
+            CharSequence pkg = event.getPackageName();
+            if (pkg != null) {
+                String pkgStr = pkg.toString();
+                if (!pkgStr.isEmpty() && !pkgStr.equals(currentPackage)) {
+                    currentPackage = pkgStr;
+                    handler.post(this::syncOverlayVisibility);
+                }
+            }
+        }
+    }
 
     @Override
-    public void onInterrupt() { }
+    public void onInterrupt() {
+        handler.post(this::stopOverlayListening);
+    }
 
     @Override
     public void onDestroy() {
         if (instance == this) instance = null;
         handler.removeCallbacksAndMessages(null);
+        stopOverlayListening();
+        removeOverlayViews();
         super.onDestroy();
     }
 
@@ -37,29 +135,684 @@ public final class AlexAccessibilityService extends AccessibilityService {
         return instance != null;
     }
 
+    public static boolean isFloatingMicEnabled(Context context) {
+        SharedPreferences prefs = context.getApplicationContext()
+                .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+        return prefs.getBoolean(KEY_FLOATING_MIC, true);
+    }
+
+    public static void setFloatingMicEnabled(Context context, boolean enabled) {
+        SharedPreferences prefs = context.getApplicationContext()
+                .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+        prefs.edit().putBoolean(KEY_FLOATING_MIC, enabled).apply();
+        AlexAccessibilityService service = instance;
+        if (service != null) {
+            service.handler.post(service::syncOverlayVisibility);
+        }
+    }
+
     public static boolean swipePages(String direction, int count) {
         AlexAccessibilityService service = instance;
         if (service == null || (!"up".equals(direction) && !"down".equals(direction))) return false;
-        int safeCount = Math.max(1, Math.min(20, count));
+        int safeCount = Math.max(1, Math.min(MAX_SWIPE_COUNT, count));
         return service.dispatchSwipe(direction, safeCount);
+    }
+
+    public static boolean clickNodeByText(String query) {
+        AlexAccessibilityService service = instance;
+        if (service == null || query == null || query.trim().isEmpty()) return false;
+        return service.performClickByText(query.trim());
+    }
+
+    public static boolean performGlobalActionByName(String action) {
+        AlexAccessibilityService service = instance;
+        if (service == null || action == null) return false;
+        switch (action.trim().toLowerCase(Locale.ROOT)) {
+            case "back":
+                return service.performGlobalAction(GLOBAL_ACTION_BACK);
+            case "home":
+                return service.performGlobalAction(GLOBAL_ACTION_HOME);
+            case "recents":
+                return service.performGlobalAction(GLOBAL_ACTION_RECENTS);
+            default:
+                return false;
+        }
+    }
+
+    public static boolean isOverlayListening() {
+        AlexAccessibilityService service = instance;
+        return service != null && service.isListening;
+    }
+
+    public static boolean executeCommandFromWake(String raw) {
+        AlexAccessibilityService service = instance;
+        if (service == null || raw == null || raw.trim().isEmpty()) return false;
+        final String clean = raw.toLowerCase(Locale.ROOT)
+                .replace('ё', 'е')
+                .replaceAll("[!?.…,;:«»\"()]+", " ")
+                .replaceAll("\\s+", " ")
+                .trim();
+        if (clean.equals("домой") || clean.equals("на главную") || clean.equals("рабочий стол")
+                || clean.equals("главный экран") || clean.equals("выйди") || clean.equals("выйти")
+                || clean.equals("закрой") || clean.equals("шаг назад")
+                || clean.equals("недавние") || clean.equals("список приложений")
+                || clean.matches("^(дальше|дальше давай|следующая|следующую|следующее|листай|листай вниз|листай дальше|пролистни|пролистай|пролистать|прокрути|прокрути вниз|подтяни|подтяни вниз|вниз|еще)$")
+                || clean.matches("^(вернись|верни назад|назад|предыдущая|предыдущую|предыдущее|вверх|выше|листай вверх|листай назад|пролистни вверх|пролистай вверх|пролистай назад|прокрути вверх|подтяни вверх)$")
+                || COUNT_SWIPE_PATTERN.matcher(clean).find()
+                || clean.startsWith("нажми ") || clean.startsWith("кликни ")
+                || clean.startsWith("тапни ") || clean.startsWith("выбери ")) {
+            service.handler.post(() -> service.handleOverlayVoiceCommand(clean));
+            return true;
+        }
+        return false;
+    }
+
+    private int dp(int value) {
+        return Math.round(TypedValue.applyDimension(
+                TypedValue.COMPLEX_UNIT_DIP,
+                value,
+                getResources().getDisplayMetrics()
+        ));
+    }
+
+    private int[] getScreenSize() {
+        int width = 1080;
+        int height = 2340;
+        if (windowManager == null) return new int[]{width, height};
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                Rect bounds = windowManager.getCurrentWindowMetrics().getBounds();
+                width = bounds.width();
+                height = bounds.height();
+            } else {
+                DisplayMetrics metrics = new DisplayMetrics();
+                windowManager.getDefaultDisplay().getRealMetrics(metrics);
+                width = metrics.widthPixels;
+                height = metrics.heightPixels;
+            }
+        } catch (Throwable ignored) {
+        }
+        return new int[]{width, height};
+    }
+
+    private void syncOverlayVisibility() {
+        boolean enabled = isFloatingMicEnabled(this);
+        boolean insideAlex = getPackageName().equals(currentPackage);
+        if (!enabled || insideAlex) {
+            stopOverlayListening();
+            removeOverlayViews();
+            return;
+        }
+        ensureOverlayButton();
+    }
+
+    private void ensureOverlayButton() {
+        if (windowManager == null || floatingButton != null) return;
+        try {
+            int size = dp(56);
+            int[] screen = getScreenSize();
+
+            ImageView btn = new ImageView(this);
+            btn.setImageResource(android.R.drawable.ic_btn_speak_now);
+            btn.setColorFilter(Color.WHITE);
+            btn.setScaleType(ImageView.ScaleType.CENTER_INSIDE);
+            int pad = dp(13);
+            btn.setPadding(pad, pad, pad, pad);
+            btn.setContentDescription("Голосовая кнопка Алекса");
+            btn.setBackground(makeCircleDrawable("#0E7BFF"));
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+                btn.setElevation(dp(8));
+            }
+
+            WindowManager.LayoutParams lp = new WindowManager.LayoutParams(
+                    size,
+                    size,
+                    WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+                    WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
+                            | WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
+                    PixelFormat.TRANSLUCENT
+            );
+            lp.gravity = Gravity.TOP | Gravity.START;
+            lp.x = Math.max(dp(8), screen[0] - size - dp(12));
+            lp.y = Math.max(dp(120), Math.round(screen[1] * 0.56f));
+
+            btn.setOnTouchListener(new View.OnTouchListener() {
+                private int startX;
+                private int startY;
+                private float touchStartX;
+                private float touchStartY;
+                private boolean moved;
+                private final int slop = dp(10);
+
+                @Override
+                public boolean onTouch(View v, MotionEvent event) {
+                    if (floatingParams == null || windowManager == null) return false;
+                    switch (event.getActionMasked()) {
+                        case MotionEvent.ACTION_DOWN:
+                            startX = floatingParams.x;
+                            startY = floatingParams.y;
+                            touchStartX = event.getRawX();
+                            touchStartY = event.getRawY();
+                            moved = false;
+                            longPressTriggered = false;
+                            handler.removeCallbacks(longPressRunnable);
+                            handler.postDelayed(longPressRunnable, LONG_PRESS_MS);
+                            return true;
+                        case MotionEvent.ACTION_MOVE: {
+                            int dx = Math.round(event.getRawX() - touchStartX);
+                            int dy = Math.round(event.getRawY() - touchStartY);
+                            if (Math.abs(dx) > slop || Math.abs(dy) > slop) {
+                                moved = true;
+                                handler.removeCallbacks(longPressRunnable);
+                            }
+                            if (moved) {
+                                int[] s = getScreenSize();
+                                int maxX = Math.max(0, s[0] - floatingParams.width);
+                                int maxY = Math.max(0, s[1] - floatingParams.height);
+                                floatingParams.x = Math.max(0, Math.min(maxX, startX + dx));
+                                floatingParams.y = Math.max(dp(40), Math.min(maxY - dp(40), startY + dy));
+                                try {
+                                    windowManager.updateViewLayout(v, floatingParams);
+                                } catch (Throwable ignored) {
+                                }
+                            }
+                            return true;
+                        }
+                        case MotionEvent.ACTION_UP:
+                            handler.removeCallbacks(longPressRunnable);
+                            if (longPressTriggered) {
+                                return true;
+                            }
+                            if (moved) {
+                                int[] s = getScreenSize();
+                                int maxX = Math.max(dp(8), s[0] - floatingParams.width - dp(8));
+                                floatingParams.x = (floatingParams.x + floatingParams.width / 2 < s[0] / 2)
+                                        ? dp(8)
+                                        : maxX;
+                                try {
+                                    windowManager.updateViewLayout(v, floatingParams);
+                                } catch (Throwable ignored) {
+                                }
+                            } else {
+                                toggleOverlayListening();
+                            }
+                            return true;
+                        case MotionEvent.ACTION_CANCEL:
+                            handler.removeCallbacks(longPressRunnable);
+                            return true;
+                        default:
+                            return false;
+                    }
+                }
+            });
+
+            windowManager.addView(btn, lp);
+            floatingButton = btn;
+            floatingParams = lp;
+        } catch (Throwable ignored) {
+            floatingButton = null;
+            floatingParams = null;
+        }
+    }
+
+    private void removeOverlayViews() {
+        hideStatusPill();
+        if (windowManager != null && floatingButton != null) {
+            try {
+                windowManager.removeView(floatingButton);
+            } catch (Throwable ignored) {
+            }
+        }
+        floatingButton = null;
+        floatingParams = null;
+    }
+
+    private GradientDrawable makeCircleDrawable(String hexColor) {
+        GradientDrawable d = new GradientDrawable();
+        d.setShape(GradientDrawable.OVAL);
+        d.setColor(Color.parseColor(hexColor));
+        d.setStroke(dp(2), Color.WHITE);
+        return d;
+    }
+
+    private void updateFloatingButtonColor() {
+        if (floatingButton == null) return;
+        floatingButton.setBackground(makeCircleDrawable(isListening ? "#DC2626" : "#0E7BFF"));
+    }
+
+    private void showStatusPill(String text, long durationMs) {
+        if (windowManager == null || text == null || text.isEmpty()) return;
+        handler.removeCallbacks(hideStatusRunnable);
+        try {
+            if (statusPill == null) {
+                TextView tv = new TextView(this);
+                tv.setTextColor(Color.WHITE);
+                tv.setTextSize(TypedValue.COMPLEX_UNIT_SP, 14);
+                tv.setPadding(dp(14), dp(8), dp(14), dp(8));
+                GradientDrawable bg = new GradientDrawable();
+                bg.setShape(GradientDrawable.RECTANGLE);
+                bg.setCornerRadius(dp(18));
+                bg.setColor(Color.parseColor("#E60B2242"));
+                tv.setBackground(bg);
+
+                WindowManager.LayoutParams lp = new WindowManager.LayoutParams(
+                        WindowManager.LayoutParams.WRAP_CONTENT,
+                        WindowManager.LayoutParams.WRAP_CONTENT,
+                        WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+                        WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
+                                | WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE,
+                        PixelFormat.TRANSLUCENT
+                );
+                lp.gravity = Gravity.TOP | Gravity.CENTER_HORIZONTAL;
+                lp.y = dp(92);
+
+                windowManager.addView(tv, lp);
+                statusPill = tv;
+                statusParams = lp;
+            }
+            statusPill.setText(text);
+            statusPill.setVisibility(View.VISIBLE);
+            if (durationMs > 0) {
+                handler.postDelayed(hideStatusRunnable, durationMs);
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private void hideStatusPill() {
+        if (windowManager != null && statusPill != null) {
+            try {
+                windowManager.removeView(statusPill);
+            } catch (Throwable ignored) {
+            }
+        }
+        statusPill = null;
+        statusParams = null;
+    }
+
+    private void toggleOverlayListening() {
+        if (isListening) {
+            stopOverlayListening();
+            return;
+        }
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO)
+                != PackageManager.PERMISSION_GRANTED) {
+            showStatusPill("Сначала разрешите микрофон в Алексе", 2800);
+            openAlexApp();
+            return;
+        }
+        if (!SpeechRecognizer.isRecognitionAvailable(this)) {
+            showStatusPill("На телефоне нет распознавания речи", 2800);
+            return;
+        }
+        startOverlayListening();
+    }
+
+    private void startOverlayListening() {
+        stopOverlayListening();
+        try {
+            speechRecognizer = SpeechRecognizer.createSpeechRecognizer(this);
+            speechRecognizer.setRecognitionListener(new RecognitionListener() {
+                @Override
+                public void onReadyForSpeech(Bundle params) {
+                    isListening = true;
+                    updateFloatingButtonColor();
+                    showStatusPill("Слушаю… скажите команду", 0);
+                }
+
+                @Override
+                public void onBeginningOfSpeech() {}
+
+                @Override
+                public void onRmsChanged(float rmsdB) {}
+
+                @Override
+                public void onBufferReceived(byte[] buffer) {}
+
+                @Override
+                public void onEndOfSpeech() {}
+
+                @Override
+                public void onError(int error) {
+                    stopOverlayListening();
+                    if (error != SpeechRecognizer.ERROR_NO_MATCH
+                            && error != SpeechRecognizer.ERROR_SPEECH_TIMEOUT) {
+                        showStatusPill("Не удалось услышать, попробуйте ещё раз", 2000);
+                    } else {
+                        hideStatusPill();
+                    }
+                }
+
+                @Override
+                public void onResults(Bundle results) {
+                    ArrayList<String> matches =
+                            results.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION);
+                    stopOverlayListening();
+                    if (matches != null && !matches.isEmpty()) {
+                        handleOverlayVoiceCommand(matches.get(0));
+                    } else {
+                        hideStatusPill();
+                    }
+                }
+
+                @Override
+                public void onPartialResults(Bundle partialResults) {}
+
+                @Override
+                public void onEvent(int eventType, Bundle params) {}
+            });
+
+            Intent intent = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
+            intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM);
+            intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE, "ru-RU");
+            intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, "ru-RU");
+            intent.putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1);
+            intent.putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true);
+
+            isListening = true;
+            updateFloatingButtonColor();
+            showStatusPill("Слушаю…", 0);
+            speechRecognizer.startListening(intent);
+        } catch (Throwable t) {
+            stopOverlayListening();
+            showStatusPill("Не удалось включить микрофон", 2200);
+        }
+    }
+
+    private void stopOverlayListening() {
+        isListening = false;
+        updateFloatingButtonColor();
+        if (speechRecognizer != null) {
+            try {
+                speechRecognizer.cancel();
+            } catch (Throwable ignored) {
+            }
+            try {
+                speechRecognizer.destroy();
+            } catch (Throwable ignored) {
+            }
+            speechRecognizer = null;
+        }
+    }
+
+    private void handleOverlayVoiceCommand(String raw) {
+        if (raw == null) return;
+        String clean = raw.toLowerCase(Locale.ROOT)
+                .replace('ё', 'е')
+                .replaceAll("[!?.…,;:«»\"()]+", " ")
+                .replaceAll("\\s+", " ")
+                .trim();
+        // Убираем необязательное обращение «алекс» в начале.
+        if (clean.startsWith("алекс ")) {
+            clean = clean.substring("алекс ".length()).trim();
+        } else if ("алекс".equals(clean)) {
+            showStatusPill("Я слушаю. Скажите «пролистни», «назад» или «домой».", 2400);
+            return;
+        }
+        if (clean.isEmpty()) return;
+
+        // 1. Системная навигация
+        if (clean.equals("домой") || clean.equals("на главную") || clean.equals("рабочий стол")
+                || clean.equals("главный экран")) {
+            performGlobalAction(GLOBAL_ACTION_HOME);
+            showStatusPill("Домой", 1400);
+            return;
+        }
+        if (clean.equals("выйди") || clean.equals("выйти") || clean.equals("закрой")
+                || clean.equals("шаг назад")) {
+            performGlobalAction(GLOBAL_ACTION_BACK);
+            showStatusPill("Назад", 1400);
+            return;
+        }
+        if (clean.equals("недавние") || clean.equals("список приложений")) {
+            performGlobalAction(GLOBAL_ACTION_RECENTS);
+            showStatusPill("Недавние приложения", 1400);
+            return;
+        }
+
+        // 2. Перелистывание экрана / видео
+        if (clean.matches("^(дальше|дальше давай|следующая|следующую|следующее|листай|листай вниз|листай дальше|пролистни|пролистай|пролистать|прокрути|прокрути вниз|подтяни|подтяни вниз|вниз|еще)$")) {
+            boolean ok = dispatchSwipe("up", 1);
+            showStatusPill(ok ? "Дальше" : "Не удалось пролистнуть", 1300);
+            return;
+        }
+        if (clean.matches("^(вернись|верни назад|назад|предыдущая|предыдущую|предыдущее|вверх|выше|листай вверх|листай назад|пролистни вверх|пролистай вверх|пролистай назад|прокрути вверх|подтяни вверх)$")) {
+            boolean ok = dispatchSwipe("down", 1);
+            showStatusPill(ok ? "Назад" : "Не удалось пролистнуть", 1300);
+            return;
+        }
+        Matcher m = COUNT_SWIPE_PATTERN.matcher(clean);
+        if (m.find()) {
+            int count = 1;
+            try {
+                count = Math.max(1, Math.min(MAX_SWIPE_COUNT, Integer.parseInt(m.group(1))));
+            } catch (Throwable ignored) {
+            }
+            String dirWord = m.group(2);
+            String direction = ("выше".equals(dirWord) || "вверх".equals(dirWord) || "назад".equals(dirWord))
+                    ? "down" : "up";
+            boolean ok = dispatchSwipe(direction, count);
+            showStatusPill(ok ? ("Листаю (" + count + ")") : "Не удалось пролистнуть", 1500);
+            return;
+        }
+
+        // 3. Нажатие видимой кнопки или пункта меню на текущем экране
+        if (clean.startsWith("нажми ") || clean.startsWith("кликни ")
+                || clean.startsWith("тапни ") || clean.startsWith("выбери ")) {
+            String target = clean.replaceFirst("^(нажми|кликни|тапни|выбери)\\s+(?:на\\s+|пункт\\s+|кнопку\\s+)?", "").trim();
+            boolean clicked = performClickByText(target);
+            showStatusPill(clicked ? ("Нажал: " + target) : ("Не нашёл кнопку «" + target + "»"), 2000);
+            return;
+        }
+
+        // 4. «открой X» / «зайди в X» / «запусти X»:
+        //    сначала пытаемся нажать видимый пункт на текущем экране (например, «Настройки» в TikTok),
+        //    если не нашли — открываем установленное приложение по названию.
+        if (clean.startsWith("открой ") || clean.startsWith("запусти ")
+                || clean.startsWith("включи ") || clean.startsWith("зайди в ")
+                || clean.startsWith("войди в ")) {
+            String target = clean
+                    .replaceFirst("^(открой|запусти|включи|зайди в|войди в)\\s+(?:мне\\s+|приложение\\s+|программу\\s+)?", "")
+                    .trim();
+            if ("алекс".equals(target) || "помощника".equals(target)) {
+                openAlexApp();
+                return;
+            }
+            if (performClickByText(target)) {
+                showStatusPill("Открыл: " + target, 1800);
+                return;
+            }
+            String launchedLabel = launchAppByVoiceQuery(target);
+            if (launchedLabel != null) {
+                showStatusPill("Открываю " + launchedLabel, 1800);
+                return;
+            }
+            showStatusPill("Не нашёл «" + target + "»", 2200);
+            return;
+        }
+
+        // 5. Непонятая команда: показываем короткую подсказку прямо поверх экрана
+        showStatusPill("Скажите: «пролистни», «назад», «нажми …» или «домой»", 2600);
+    }
+
+    private void openAlexApp() {
+        try {
+            Intent launch = getPackageManager().getLaunchIntentForPackage(getPackageName());
+            if (launch != null) {
+                launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+                startActivity(launch);
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private String launchAppByVoiceQuery(String query) {
+        if (query == null || query.isEmpty()) return null;
+        try {
+            PackageManager pm = getPackageManager();
+            Intent mainIntent = new Intent(Intent.ACTION_MAIN, null);
+            mainIntent.addCategory(Intent.CATEGORY_LAUNCHER);
+            List<ResolveInfo> apps = pm.queryIntentActivities(mainIntent, 0);
+
+            String q = query.toLowerCase(Locale.ROOT).replace('ё', 'е').replaceAll("[^a-zа-я0-9]+", "");
+            String aliasToken = mapPopularAlias(query);
+
+            String bestPkg = null;
+            String bestLabel = null;
+            int bestScore = 0;
+
+            for (ResolveInfo info : apps) {
+                if (info.activityInfo == null) continue;
+                String pkg = info.activityInfo.packageName;
+                if (pkg == null) continue;
+                CharSequence rawLabel = info.loadLabel(pm);
+                String label = rawLabel != null ? rawLabel.toString().trim() : pkg;
+                String labelLower = label.toLowerCase(Locale.ROOT);
+                String labelCompact = labelLower.replaceAll("[^a-zа-я0-9]+", "");
+                String pkgLower = pkg.toLowerCase(Locale.ROOT);
+                boolean isLite = labelLower.contains("lite") || pkgLower.contains("lite");
+
+                int score = 0;
+                if (labelCompact.equals(q) && !q.isEmpty()) {
+                    score = 100;
+                } else if (!q.isEmpty() && q.length() >= 3 && labelCompact.contains(q)) {
+                    score = 80;
+                } else if (aliasToken != null && (labelLower.contains(aliasToken) || pkgLower.contains(aliasToken))) {
+                    score = 70;
+                }
+
+                if (score > 0) {
+                    if (isLite && !query.contains("лайт") && !query.contains("lite")) score -= 12;
+                    if (score > bestScore) {
+                        bestScore = score;
+                        bestPkg = pkg;
+                        bestLabel = label;
+                    }
+                }
+            }
+
+            if (bestPkg != null) {
+                Intent launch = pm.getLaunchIntentForPackage(bestPkg);
+                if (launch != null) {
+                    launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                    startActivity(launch);
+                    return bestLabel;
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        return null;
+    }
+
+    private String mapPopularAlias(String query) {
+        String q = query.toLowerCase(Locale.ROOT).replace('ё', 'е');
+        if (q.contains("тикток") || q.contains("тик ток") || q.contains("тик-ток") || q.contains("tiktok")) return "musically";
+        if (q.contains("ютуб") || q.contains("ютюб") || q.contains("youtube")) return "youtube";
+        if (q.contains("телеграм") || q.contains("телега") || q.equals("тг")) return "telegram";
+        if (q.contains("ватсап") || q.contains("вотсап") || q.contains("вацап")) return "whatsapp";
+        if (q.contains("вайбер")) return "viber";
+        if (q.contains("вконтакте") || q.equals("вк")) return "vkontakte";
+        if (q.contains("инстаграм") || q.contains("инста")) return "instagram";
+        if (q.contains("хром") || q.contains("браузер")) return "chrome";
+        if (q.contains("настройки")) return "settings";
+        if (q.contains("камер")) return "camera";
+        if (q.contains("галере")) return "gallery";
+        if (q.contains("калькулятор")) return "calculator";
+        return null;
+    }
+
+    private boolean performClickByText(String rawQuery) {
+        AccessibilityNodeInfo root = getRootInActiveWindow();
+        if (root == null) return false;
+
+        String qNorm = rawQuery.toLowerCase(Locale.ROOT).replace('ё', 'е').trim();
+        if (qNorm.isEmpty()) return false;
+
+        List<String> candidates = new ArrayList<>();
+        candidates.add(qNorm);
+        for (Map.Entry<String, String[]> entry : UI_SYNONYMS.entrySet()) {
+            if (qNorm.contains(entry.getKey())) {
+                for (String syn : entry.getValue()) {
+                    if (!candidates.contains(syn)) candidates.add(syn);
+                }
+            }
+        }
+
+        MatchHolder best = new MatchHolder();
+        int[] visited = new int[]{0};
+        findBestClickableNode(root, candidates, 0, visited, best);
+
+        if (best.node == null) return false;
+        AccessibilityNodeInfo clickable = findClickableAncestor(best.node);
+        if (clickable != null) {
+            return clickable.performAction(AccessibilityNodeInfo.ACTION_CLICK);
+        }
+        return best.node.performAction(AccessibilityNodeInfo.ACTION_CLICK);
+    }
+
+    private void findBestClickableNode(
+            AccessibilityNodeInfo node,
+            List<String> candidates,
+            int depth,
+            int[] visited,
+            MatchHolder best
+    ) {
+        if (node == null || depth > MAX_TREE_DEPTH || visited[0] >= MAX_TREE_NODES) return;
+        visited[0]++;
+
+        CharSequence textSeq = node.getText();
+        CharSequence descSeq = node.getContentDescription();
+        String label = textSeq != null ? textSeq.toString().trim() : "";
+        String desc = descSeq != null ? descSeq.toString().trim() : "";
+
+        int score = Math.max(scoreLabel(label, candidates), scoreLabel(desc, candidates));
+        if (score > 0 && node.isVisibleToUser()) {
+            if (node.isClickable()) score += 5;
+            if (score > best.score) {
+                best.score = score;
+                best.node = node;
+            }
+        }
+
+        int childCount = node.getChildCount();
+        for (int i = 0; i < childCount; i++) {
+            AccessibilityNodeInfo child = node.getChild(i);
+            if (child != null) {
+                findBestClickableNode(child, candidates, depth + 1, visited, best);
+            }
+        }
+    }
+
+    private int scoreLabel(String raw, List<String> candidates) {
+        if (raw == null || raw.isEmpty()) return 0;
+        String lower = raw.toLowerCase(Locale.ROOT).replace('ё', 'е').trim();
+        int best = 0;
+        for (String c : candidates) {
+            if (lower.equals(c)) {
+                best = Math.max(best, 100);
+            } else if (lower.startsWith(c)) {
+                best = Math.max(best, 85);
+            } else if (c.length() >= 3 && lower.contains(c)) {
+                best = Math.max(best, 70);
+            }
+        }
+        return best;
+    }
+
+    private AccessibilityNodeInfo findClickableAncestor(AccessibilityNodeInfo node) {
+        AccessibilityNodeInfo cur = node;
+        for (int i = 0; i < 6 && cur != null; i++) {
+            if (cur.isClickable()) return cur;
+            cur = cur.getParent();
+        }
+        return null;
     }
 
     private boolean dispatchSwipe(String direction, int remaining) {
         if (remaining <= 0) return false;
-        WindowManager manager = (WindowManager) getSystemService(WINDOW_SERVICE);
-        if (manager == null) return false;
-        int width;
-        int height;
-        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) {
-            Rect bounds = manager.getCurrentWindowMetrics().getBounds();
-            width = bounds.width();
-            height = bounds.height();
-        } else {
-            DisplayMetrics metrics = new DisplayMetrics();
-            manager.getDefaultDisplay().getRealMetrics(metrics);
-            width = metrics.widthPixels;
-            height = metrics.heightPixels;
-        }
+        int[] screen = getScreenSize();
+        int width = screen[0];
+        int height = screen[1];
         float x = width * 0.5f;
         float startY = "up".equals(direction) ? height * 0.78f : height * 0.25f;
         float endY = "up".equals(direction) ? height * 0.25f : height * 0.78f;
@@ -67,13 +820,18 @@ public final class AlexAccessibilityService extends AccessibilityService {
         path.moveTo(x, startY);
         path.lineTo(x, endY);
         GestureDescription gesture = new GestureDescription.Builder()
-                .addStroke(new GestureDescription.StrokeDescription(path, 0, 350))
+                .addStroke(new GestureDescription.StrokeDescription(path, 0, 320))
                 .build();
         return dispatchGesture(gesture, new GestureResultCallback() {
             @Override
             public void onCompleted(GestureDescription description) {
-                if (remaining > 1) handler.postDelayed(() -> dispatchSwipe(direction, remaining - 1), 300);
+                if (remaining > 1) handler.postDelayed(() -> dispatchSwipe(direction, remaining - 1), 320);
             }
         }, handler);
+    }
+
+    private static final class MatchHolder {
+        AccessibilityNodeInfo node;
+        int score = 0;
     }
 }

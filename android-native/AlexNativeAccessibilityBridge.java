@@ -4,11 +4,7 @@ import android.app.Activity;
 import android.content.ComponentName;
 import android.content.Intent;
 import android.provider.Settings;
-import android.text.TextUtils;
-import android.view.accessibility.AccessibilityManager;
 import android.webkit.JavascriptInterface;
-
-import java.util.List;
 
 public final class AlexNativeAccessibilityBridge {
     private final Activity activity;
@@ -40,5 +36,25 @@ public final class AlexNativeAccessibilityBridge {
     @JavascriptInterface
     public boolean swipe(String direction, int count) {
         return isEnabled() && AlexAccessibilityService.swipePages(direction, count);
+    }
+
+    @JavascriptInterface
+    public boolean clickByText(String text) {
+        return isEnabled() && AlexAccessibilityService.clickNodeByText(text);
+    }
+
+    @JavascriptInterface
+    public boolean performGlobalAction(String action) {
+        return isEnabled() && AlexAccessibilityService.performGlobalActionByName(action);
+    }
+
+    @JavascriptInterface
+    public boolean isFloatingMicEnabled() {
+        return AlexAccessibilityService.isFloatingMicEnabled(activity);
+    }
+
+    @JavascriptInterface
+    public void setFloatingMicEnabled(boolean enabled) {
+        AlexAccessibilityService.setFloatingMicEnabled(activity, enabled);
     }
 }
