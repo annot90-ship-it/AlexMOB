@@ -220,17 +220,24 @@ public final class AlexAccessibilityService extends AccessibilityService {
     public static boolean executeCommandFromWake(String raw) {
         AlexAccessibilityService service = instance;
         if (service == null || raw == null || raw.trim().isEmpty()) return false;
-        final String clean = raw.toLowerCase(Locale.ROOT)
+        String clean = raw.toLowerCase(Locale.ROOT)
                 .replace('ё', 'е')
-                .replaceAll("[!?.…,;:«»\"()]+", " ")
-                .replaceAll("\\s+", " ")
+                .replaceAll("[!?.…,;:«»\\\"()]+", " ")
+                .replaceAll("\\\\s+", " ")
                 .trim();
-        if (isHomePhrase(clean) || isBackPhrase(clean) || isRecentsPhrase(clean)
-                || isSwipePrevPhrase(clean) || isSwipeNextPhrase(clean)
-                || COUNT_SWIPE_PATTERN.matcher(clean).find()
-                || clean.startsWith("нажми ") || clean.startsWith("кликни ")
-                || clean.startsWith("тапни ") || clean.startsWith("выбери ")) {
-            service.handler.post(() -> service.handleOverlayVoiceCommand(clean));
+        if (clean.matches("^(пролистни|пролистай|перелистни|пролесни|прокрути|подтяни|листай)\\\\s+.*\\\\s+(тикток|тик ток|тик-ток|tiktok|ютуб|ютюб|youtube|телеграм|telegram)$")) {
+            clean = clean.replaceFirst("\\\\s+(тикток|тик ток|тик-ток|tiktok|ютуб|ютюб|youtube|телеграм|telegram)$", "");
+        }
+        final String command = clean;
+        if (isHomePhrase(command) || isBackPhrase(command) || isRecentsPhrase(command)
+                || isSwipePrevPhrase(command) || isSwipeNextPhrase(command)
+                || COUNT_SWIPE_PATTERN.matcher(command).find()
+                || command.startsWith("нажми ") || command.startsWith("кликни ")
+                || command.startsWith("тапни ") || command.startsWith("выбери ")
+                || command.startsWith("открой ") || command.startsWith("запусти ")
+                || command.startsWith("включи ") || command.startsWith("зайди в ")
+                || command.startsWith("войди в ")) {
+            service.handler.post(() -> service.handleOverlayVoiceCommand(command));
             return true;
         }
         return false;
