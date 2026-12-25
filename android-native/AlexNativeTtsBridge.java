@@ -38,6 +38,7 @@ public class AlexNativeTtsBridge {
     private final ExecutorService executor = Executors.newSingleThreadExecutor();
     private final AtomicLong requestSeq = new AtomicLong(0);
     private final AtomicBoolean speaking = new AtomicBoolean(false);
+    private static volatile boolean anySpeaking = false;
 
     private OfflineTts currentTts = null;
     private String currentModelKey = "";
@@ -87,6 +88,10 @@ public class AlexNativeTtsBridge {
         return speaking.get();
     }
 
+    public static boolean isAnySpeaking() {
+        return anySpeaking;
+    }
+
     @JavascriptInterface
     public String getEngineName() {
         return "sherpa-onnx-offline";
@@ -104,6 +109,8 @@ public class AlexNativeTtsBridge {
         final long seq = requestSeq.incrementAndGet();
         stopCurrentTrack();
         speaking.set(true);
+        anySpeaking = true;
+        AlexWakeWordService.onAssistantSpeechChanged(true);
 
         double parsedVolume = 0.9;
         double parsedSpeed = 1.0;
@@ -142,6 +149,8 @@ public class AlexNativeTtsBridge {
             } finally {
                 if (requestSeq.get() == seq) {
                     speaking.set(false);
+                    anySpeaking = false;
+                    AlexWakeWordService.onAssistantSpeechChanged(false);
                 }
             }
         });
@@ -153,6 +162,8 @@ public class AlexNativeTtsBridge {
     public void stop() {
         requestSeq.incrementAndGet();
         speaking.set(false);
+        anySpeaking = false;
+        AlexWakeWordService.onAssistantSpeechChanged(false);
         stopCurrentTrack();
     }
 
