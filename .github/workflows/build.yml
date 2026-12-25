@@ -116,12 +116,18 @@ jobs:
 
           """
               text = text.replace(marker, block + marker, 1)
-          match = re.search(r"(?m)^(\\s*)release\\s*\\{", text)
+          build_types_idx = text.find("    buildTypes {")
+          if build_types_idx < 0:
+              raise SystemExit("Не найден buildTypes в android/app/build.gradle")
+          head = text[:build_types_idx]
+          build_types = text[build_types_idx:]
+          match = re.search(r"(?m)^(\s*)release\s*\{", build_types)
           if not match:
               raise SystemExit("Не найден release buildType в android/app/build.gradle")
-          tail = text[match.end():]
+          tail = build_types[match.end():]
           if "signingConfig signingConfigs.release" not in tail[:500]:
-              text = text[:match.end()] + "\\n            signingConfig signingConfigs.release" + text[match.end():]
+              build_types = build_types[:match.end()] + "\n            signingConfig signingConfigs.release" + build_types[match.end():]
+          text = head + build_types
           p.write_text(text, encoding="utf-8")
           PY
           echo "Постоянный release-ключ подключён. Debug APK как запасной релиз запрещён."
