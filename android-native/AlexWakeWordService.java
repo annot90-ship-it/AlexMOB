@@ -60,6 +60,7 @@ public final class AlexWakeWordService extends Service {
     private static final String KEY_CHARGING_ONLY = "charging_only";
     private static final String KEY_VOICE = "wake_voice";
     private static final String KEY_WAKE_VOLUME = "wake_voice_volume";
+    private static final String KEY_WAKE_SENSITIVITY = "wake_sensitivity";
 
     private static final String CHANNEL_ID = "alex_wake_channel";
     private static final int NOTIFICATION_ID = 4208;
@@ -130,6 +131,10 @@ public final class AlexWakeWordService extends Service {
         return raw.trim();
     }
 
+    public static int getWakeSensitivity(Context context) {
+        return Math.max(15, Math.min(100, prefs(context).getInt(KEY_WAKE_SENSITIVITY, 50)));
+    }
+
     public static String getWakeVoice(Context context) {
         return prefs(context).getString(KEY_VOICE, "male_young");
     }
@@ -147,6 +152,10 @@ public final class AlexWakeWordService extends Service {
     }
 
     public static void saveConfig(Context context, boolean enabled, String wakeWord, boolean chargingOnly, String voiceId, float voiceVolume) {
+        saveConfig(context, enabled, wakeWord, chargingOnly, voiceId, voiceVolume, getWakeSensitivity(context));
+    }
+
+    public static void saveConfig(Context context, boolean enabled, String wakeWord, boolean chargingOnly, String voiceId, float voiceVolume, int wakeSensitivity) {
         String cleanWord = (wakeWord != null && !wakeWord.trim().isEmpty()) ? wakeWord.trim() : "алекс";
         String cleanVoice = (voiceId != null && !voiceId.trim().isEmpty()) ? voiceId.trim() : "male_young";
         float cleanVolume = Math.max(0.08f, Math.min(1.0f, voiceVolume));
@@ -156,6 +165,7 @@ public final class AlexWakeWordService extends Service {
                 .putBoolean(KEY_CHARGING_ONLY, chargingOnly)
                 .putString(KEY_VOICE, cleanVoice)
                 .putFloat(KEY_WAKE_VOLUME, cleanVolume)
+                .putInt(KEY_WAKE_SENSITIVITY, Math.max(15, Math.min(100, wakeSensitivity)))
                 .apply();
     }
 
@@ -764,48 +774,101 @@ public final class AlexWakeWordService extends Service {
 
     private String extractCommandIfWakeWord(String raw, String configuredWakeWord) {
         if (raw == null) return null;
-        String clean = raw.toLowerCase(Locale.ROOT)
-                .replace('ё', 'е')
-                .replaceAll("[!?.…,;:«»\"()]+", " ")
-                .replaceAll("\\s+", " ")
-                .trim();
+        String clean = normalizeWakeText(raw);
         if (clean.isEmpty()) return null;
 
-        String target = (configuredWakeWord != null ? configuredWakeWord : "алекс")
-                .toLowerCase(Locale.ROOT)
-                .replace('ё', 'е')
-                .trim();
+        String target = normalizeWakeText(configuredWakeWord != null ? configuredWakeWord : "алекс");
         if (target.isEmpty()) target = "алекс";
 
-        ArrayList<String> variants = new ArrayList<>();
-        variants.add(target);
-        if ("алекс".equals(target)) {
-            variants.add("алекса");
-            variants.add("алексу");
-            variants.add("алексе");
-            variants.add("алик");
-            variants.add("alex");
-        }
+        String[] heardWords = clean.split(" ");
+        String[] targetWords = target.split(" ");
+        int sensitivity = getWakeSensitivity(this);
+        int cursor = 0;
 
-        for (String v : variants) {
-            if (clean.equals(v)) {
-                return "";
-            }
-            if (clean.startsWith(v + " ")) {
-                return clean.substring(v.length()).trim();
-            }
-            // Поддержка «эй алекс ...» / «привет алекс ...»
-            String prefixed = " " + v;
-            int idx = clean.indexOf(prefixed);
-            if (idx > 0 && idx <= 10) {
-                int end = idx + prefixed.length();
-                if (end == clean.length()) return "";
-                if (clean.charAt(end) == ' ') {
-                    return clean.substring(end).trim();
+        for (int start = 0; start + targetWords.length <= heardWords.length; start++) {
+            int startIndex = clean.indexOf(heardWords[start], cursor);
+            if (startIndex < 0) break;
+            cursor = startIndex + heardWords[start].length();
+
+            String prefix = clean.substring(0, startIndex).trim();
+            if (start > 0 && (prefix.isEmpty() || prefix.length() > 10)) continue;
+
+            boolean matches = true;
+            for (int offset = 0; offset < targetWords.length; offset++) {
+                if (!matchesWakeWordToken(heardWords[start + offset], targetWords[offset], sensitivity)) {
+                    matches = false;
+                    break;
                 }
             }
+            if (!matches) continue;
+
+            int lastIndex = clean.indexOf(heardWords[start + targetWords.length - 1], startIndex);
+            int end = lastIndex + heardWords[start + targetWords.length - 1].length();
+            return clean.substring(end).trim();
         }
         return null;
+    }
+
+    private String normalizeWakeText(String value) {
+        return value.toLowerCase(Locale.ROOT)
+                .replace('ё', 'е')
+                .replaceAll("[!?.…,;:«»\\"()]+", " ")
+                .replaceAll("\\s+", " ")
+                .trim();
+    }
+
+    private boolean matchesWakeWordToken(String heard, String target, int sensitivity) {
+        if (heard.equals(target) || matchesDeclinedWakeWord(heard, target)) return true;
+        if (sensitivity < 55 || heard.length() < 4 || target.length() < 4) return false;
+        int maxDistance = sensitivity >= 80 ? 2 : 1;
+        return levenshteinDistance(heard, target, maxDistance) <= maxDistance;
+    }
+
+    private boolean matchesDeclinedWakeWord(String heard, String target) {
+        if (target.length() < 2) return false;
+        String stem = target;
+        String[] endings;
+        char last = target.charAt(target.length() - 1);
+        if (last == 'а') {
+            stem = target.substring(0, target.length() - 1);
+            endings = new String[]{"а", "у", "е", "ой", "ою", "ы", "ам", "ами"};
+        } else if (last == 'я') {
+            stem = target.substring(0, target.length() - 1);
+            endings = new String[]{"я", "ю", "е", "ей", "и", "ям", "ями"};
+        } else if (last == 'й' || last == 'ь') {
+            stem = target.substring(0, target.length() - 1);
+            endings = new String[]{"й", "я", "ю", "е", "ем", "и", "ей", "ям", "ями"};
+        } else {
+            endings = new String[]{"а", "у", "е", "ом", "ем", "ы", "и", "ов", "ам", "ами"};
+        }
+        for (String ending : endings) {
+            if ((stem + ending).equals(heard)) return true;
+        }
+        return false;
+    }
+
+    private int levenshteinDistance(String left, String right, int stopAfter) {
+        if (Math.abs(left.length() - right.length()) > stopAfter) return stopAfter + 1;
+        int[] previous = new int[right.length() + 1];
+        int[] current = new int[right.length() + 1];
+        for (int j = 0; j <= right.length(); j++) previous[j] = j;
+        for (int i = 1; i <= left.length(); i++) {
+            current[0] = i;
+            int rowMin = current[0];
+            for (int j = 1; j <= right.length(); j++) {
+                int cost = left.charAt(i - 1) == right.charAt(j - 1) ? 0 : 1;
+                current[j] = Math.min(
+                        Math.min(current[j - 1] + 1, previous[j] + 1),
+                        previous[j - 1] + cost
+                );
+                rowMin = Math.min(rowMin, current[j]);
+            }
+            if (rowMin > stopAfter) return stopAfter + 1;
+            int[] swap = previous;
+            previous = current;
+            current = swap;
+        }
+        return previous[right.length()];
     }
 
     private void handleBareWakeWithAck() {
