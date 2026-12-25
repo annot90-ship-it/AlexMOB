@@ -131,6 +131,11 @@ public class AlexNativeTtsBridge {
         return anySpeaking;
     }
 
+    public static void releaseActiveIfIdle() {
+        AlexNativeTtsBridge bridge = activeBridge;
+        if (bridge != null && !bridge.speaking.get()) bridge.release();
+    }
+
     @JavascriptInterface
     public String getEngineName() {
         return "sherpa-onnx-offline";
