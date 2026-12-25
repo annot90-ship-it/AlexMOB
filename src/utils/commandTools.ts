@@ -507,6 +507,31 @@ export function parseCloseAndOpenAppCommand(text: string): ParsedAppSwitchComman
   return { ...openCommand, closedAppQuery: match[1].trim() };
 }
 
+
+/**
+ * Разбивает одну фразу на короткую очередь известных команд.
+ * Не перехватывает существующие команды «открой приложение и пролистни»
+ * и «закрой одно приложение и открой другое».
+ */
+export function parseSequentialCommands(text: string): string[] | null {
+  const clean = text.trim();
+  if (!clean || parseCloseAndOpenAppCommand(clean)) return null;
+  if (parseOpenAppCommand(clean)?.wantsScrollAfter) return null;
+
+  const commandLead =
+    '(?:открой|запусти|закрой|сверни|выйди|нажми|кликни|тапни|выбери|пролистни|пролистай|прокрути|листай|поставь|напомни|позвони|передай|скажи|напиши|отправь|домой|назад|недавние|останови|выгрузи|прекрати|выключи|включи|переключи|заверши|положи)';
+  const separator = new RegExp(
+    `(?:[,;]\\s*(?:(?:и\\s+)?(?:затем|потом|после\\s+этого)\\s*)?|\\s+(?:(?:и\\s+)?(?:затем|потом|после\\s+этого)|и)\\s+)(?=${commandLead}(?:\\s|$))`,
+    'gi'
+  );
+  const startPattern = new RegExp(`^${commandLead}(?:\\s|$)`, 'i');
+  const parts = clean.split(separator).map((part) => part.trim()).filter(Boolean);
+
+  if (parts.length < 2 || parts.length > 4) return null;
+  if (parts.some((part) => !startPattern.test(normalizeAppQuery(part)))) return null;
+  return parts;
+}
+
 export function findInstalledAppByQuery<
   T extends { packageName: string; label: string; isVpnHint?: boolean }
 >(query: string, apps: T[]): T | null {
