@@ -25,56 +25,51 @@ interface LocalReplyInput {
   history: Array<{ role: 'user' | 'assistant'; content: string }>;
 }
 
-function isAnswerRelated(prompt: string, answer: string): boolean {
-  const question = prompt.toLowerCase().replace(/ё/g, 'е');
-  const response = answer.toLowerCase().replace(/ё/g, 'е');
-  if (answer.length > 900 || !/[а-я]/i.test(answer)) return false;
-
-  const unrelatedTopics = [
-    { answer: /опасност|угроз|риск/, question: /опасност|угроз|риск/ },
-    { answer: /скача|загруз|установ/, question: /скача|загруз|установ|файл|приложен/ },
-    { answer: /тикток|tiktok|ютуб|youtube|телеграм|telegram|ватсап|whatsapp/, question: /тикток|tiktok|ютуб|youtube|телеграм|telegram|ватсап|whatsapp/ },
-  ];
-  return unrelatedTopics.every((topic) => !topic.answer.test(response) || topic.question.test(question));
+function isAnswerRelated(answer: string): boolean {
+  const response = answer.trim();
+  const systemGarbage = /<\\|(?:im_start|im_end|endoftext|fim_suffix|fim_prefix|fim_middle)\\|>/i;
+  return response.length > 0
+    && response.length <= 900
+    && /[а-яё]/i.test(response)
+    && !systemGarbage.test(response);
 }
 
 function getNativeLlmBridge(): NativeLlmBridge | null {
   if (typeof window === 'undefined') return null;
   const bridge = (window as unknown as { AlexNativeLLM?: NativeLlmBridge }).AlexNativeLLM;
-  if (!bridge || typeof bridge.generate !== 'function') return null;
-  try {
-    if (typeof bridge.isModelAvailable === 'function' && !bridge.isModelAvailable()) return null;
-  } catch {
-    return null;
-  }
-  return bridge;
+  return bridge && typeof bridge.generate === 'function' ? bridge : null;
 }
 
-export function generateLocalReply(input: LocalReplyInput): Promise<string | null> {
+export type LocalReplyResult =
+  | { status: 'success'; text: string }
+  | { status: 'not_available' | 'timeout' | 'filtered' | 'error'; message?: string };
+
+export function generateLocalReply(input: LocalReplyInput): Promise<LocalReplyResult> {
   const bridge = getNativeLlmBridge();
-  if (!bridge) return Promise.resolve(null);
+  if (!bridge) return Promise.resolve({ status: 'not_available' });
+  try {
+    if (typeof bridge.isModelAvailable === 'function' && !bridge.isModelAvailable()) {
+      return Promise.resolve({ status: 'not_available' });
+    }
+  } catch {
+    return Promise.resolve({ status: 'error' });
+  }
 
   const requestId = `alex-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
   const systemPrompt = [
-    `Ты — русскоязычный офлайн-помощник «${input.assistantName.trim() || 'Алекс'}».`,
-    'Отвечай по-русски, кратко, понятно и строго по текущему вопросу.',
-    'Не меняй тему и не продолжай старый разговор, если пользователь явно не ссылается на него.',
-    'Если текущая реплика короткая или содержит слова «это», «там», «туда», «почему» или «а дальше», сначала учитывай последние реплики диалога и подходящий контекст памяти; не заставляй пользователя повторять уже сказанное.',
-    'Не упоминай приложения, опасности, загрузки и посторонние темы, если пользователь о них не спрашивал.',
-    'Если запрос непонятен или точных сведений нет, честно скажи об этом и задай один короткий уточняющий вопрос. Не выдумывай.',
-    'Если пользователь описывает ошибку или сбой, сначала кратко назови вероятную причину, затем дай конкретные пошаговые действия для проверки и исправления.',
-    'Отделяй подтверждённые факты от предположений: неизвестную причину обозначай как возможную, а не как установленную.',
-    'Не выдумывай названия настроек, разрешения или состояние телефона; предупреждай перед действиями, которые могут удалить данные или сбросить настройки.',
-    'Не утверждай, что выполнил действие на устройстве. Команды устройства выполняются отдельно детерминированными обработчиками.',
-    'Используй факты из контекста памяти только если они прямо относятся к текущему вопросу. Не выдумывай факты.',
-    input.ragContext.length
-      ? `Факты из личной памяти или общей библиотеки знаний:\n${input.ragContext.map((item) => `Вопрос: ${item.query}\nОтвет: ${item.answer}\nИсточник: ${item.scope === 'private' ? 'личная память' : 'общая библиотека'}`).join('\n\n')}`
-      : 'Подходящих фактов в локальной библиотеке не найдено.',
-  ].join('\n\n');
+    `Ты — русскоязычный офлайн-помощник «${input.assistantName.trim() || 'Алекс'}». Отвечай кратко и строго по текущему вопросу, не меняй тему.`,
+    'Для коротких продолжений учитывай последние две реплики диалога. Факты RAG используй только если они прямо относятся к вопросу.',
+    'Не выдумывай факты, настройки, разрешения или состояние телефона. Неизвестное обозначай как предположение; если данных недостаточно, задай один короткий уточняющий вопрос.',
+    'При описании ошибки назови вероятную причину и конкретные шаги проверки. Предупреждай перед удалением данных или сбросом настроек.',
+    'Не утверждай, что выполнил действие на телефоне: команды выполняются отдельными обработчиками. Не добавляй несвязанные приложения, риски или инструкции по загрузке.',
+    ...(input.ragContext.length
+      ? [`Релевантные факты из памяти/библиотеки (используй только по теме):\\n${input.ragContext.map((item) => `Вопрос: ${item.query}\\nОтвет: ${item.answer}\\nИсточник: ${item.scope === 'private' ? 'личная память' : 'общая библиотека'}`).join('\\n\\n')}`]
+      : []),
+  ].join('\\n\\n');
 
   return new Promise((resolve) => {
     let settled = false;
-    const finish = (value: string | null) => {
+    const finish = (value: LocalReplyResult) => {
       if (settled) return;
       settled = true;
       window.removeEventListener('alex-llm-result', onResult);
@@ -84,10 +79,13 @@ export function generateLocalReply(input: LocalReplyInput): Promise<string | nul
     const onResult = (event: Event) => {
       const detail = (event as CustomEvent<{ requestId: string; text?: string; error?: string | null }>).detail;
       if (!detail || detail.requestId !== requestId) return;
-      const answer = detail.text?.trim() || null;
-      finish(detail.error || !answer || !isAnswerRelated(input.prompt, answer) ? null : answer);
+      const answer = detail.text?.trim() || '';
+      if (detail.error) finish({ status: 'error', message: detail.error });
+      else if (!answer) finish({ status: 'error', message: 'Qwen не вернула текст ответа.' });
+      else if (!isAnswerRelated(answer)) finish({ status: 'filtered' });
+      else finish({ status: 'success', text: answer });
     };
-    const timeout = window.setTimeout(() => finish(null), 35000);
+    const timeout = window.setTimeout(() => finish({ status: 'timeout' }), 35000);
     window.addEventListener('alex-llm-result', onResult);
     try {
       const started = bridge.generate(
@@ -96,9 +94,9 @@ export function generateLocalReply(input: LocalReplyInput): Promise<string | nul
         JSON.stringify(input.history.slice(-2)),
         requestId
       );
-      if (!started) finish(null);
+      if (!started) finish({ status: 'error', message: 'Нативный движок не принял запрос.' });
     } catch {
-      finish(null);
+      finish({ status: 'error' });
     }
   });
 }

@@ -1240,7 +1240,7 @@ export function App() {
           .slice(0, 2)
           .reverse()
           .map((entry) => ({ role: entry.role, content: entry.text }));
-        const llmAnswer = await generateLocalReply({
+        const llmResult = await generateLocalReply({
           prompt: cleaned,
           assistantName: activeDevice.assistantName,
           ragContext: contextualKnowledgeMatch
@@ -1251,9 +1251,9 @@ export function App() {
               }]
             : [],
           history: recentTurns,
-        }).catch(() => null);
-        if (llmAnswer) {
-          reply(llmAnswer, 'local');
+        }).catch(() => ({ status: 'error' as const }));
+        if (llmResult.status === 'success') {
+          reply(llmResult.text, 'local');
           return;
         }
         if (contextualKnowledgeMatch) {
@@ -1261,10 +1261,14 @@ export function App() {
           return;
         }
 
-        reply(
-          'Я пока не смог уверенно определить ответ. Уточните, что именно произошло или какое сообщение об ошибке появилось, — тогда я постараюсь объяснить причину и предложить конкретные шаги.',
-          'local'
-        );
+        const llmNotice = llmResult.status === 'not_available'
+          ? 'Локальная модель Qwen не установлена. Откройте «Настройки» → «Локальная модель Qwen» и скачайте или импортируйте GGUF-файл.'
+          : llmResult.status === 'timeout'
+            ? 'Qwen не успела ответить за 35 секунд. Попробуйте повторить запрос.'
+            : llmResult.status === 'filtered'
+              ? 'Ответ Qwen не прошёл проверку. Попробуйте уточнить или переформулировать вопрос.'
+              : 'Не удалось получить ответ от Qwen. Проверьте состояние модели в «Настройки» → «Локальная модель Qwen».';
+        reply(llmNotice, 'local');
       } finally {
         setIsThinking(false);
       }

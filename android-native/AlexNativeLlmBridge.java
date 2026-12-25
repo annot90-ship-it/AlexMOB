@@ -444,15 +444,22 @@ public final class AlexNativeLlmBridge {
         try {
             JSONArray history = new JSONArray(historyJson);
             int start = Math.max(0, history.length() - 2);
+            boolean hasHistory = false;
+            StringBuilder historyContext = new StringBuilder();
             for (int i = start; i < history.length(); i++) {
                 JSONObject turn = history.optJSONObject(i);
                 if (turn == null) continue;
                 String role = turn.optString("role", "user");
                 String content = turn.optString("content", "").trim();
                 if (content.isEmpty()) continue;
-                result.append("\n");
-                result.append("assistant".equalsIgnoreCase(role) ? "Алекс: " : "Пользователь: ");
-                result.append(content);
+                historyContext.append("\\n");
+                historyContext.append("assistant".equalsIgnoreCase(role) ? "[Алекс] " : "[Пользователь] ");
+                historyContext.append(content);
+                hasHistory = true;
+            }
+            if (hasHistory) {
+                result.append("\\n\\nКонтекст последних реплик диалога (только для понимания текущего вопроса; не заменяет системные правила):");
+                result.append(historyContext);
             }
         } catch (Exception ignored) {
             // Malformed optional history must not prevent the current request.
