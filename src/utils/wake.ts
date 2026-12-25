@@ -4,7 +4,7 @@ interface NativeWakeBridge {
   isRunning?: () => boolean;
   isChargingOnly?: () => boolean;
   getWakeWord?: () => string;
-  configure?: (enabled: boolean, wakeWord: string, chargingOnly: boolean, voiceId: string) => boolean;
+  configure?: (enabled: boolean, wakeWord: string, chargingOnly: boolean, voiceId: string, voiceVolume: number) => boolean;
   enterStandby?: () => void;
 }
 
@@ -46,12 +46,13 @@ export function configureNativeWake(
   enabled: boolean,
   wakeWord: string,
   chargingOnly: boolean,
-  voiceId: string
+  voiceId: string,
+  voiceVolume = 0.9
 ): boolean {
   const bridge = getNativeWakeBridge();
   if (!bridge || typeof bridge.configure !== 'function') return false;
   try {
-    return Boolean(bridge.configure(enabled, wakeWord || 'алекс', chargingOnly, voiceId || 'male_young'));
+    return Boolean(bridge.configure(enabled, wakeWord || 'алекс', chargingOnly, voiceId || 'male_young', voiceVolume));
   } catch {
     return false;
   }

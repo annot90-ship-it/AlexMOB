@@ -59,6 +59,7 @@ public final class AlexWakeWordService extends Service {
     private static final String KEY_WORD = "wake_word";
     private static final String KEY_CHARGING_ONLY = "charging_only";
     private static final String KEY_VOICE = "wake_voice";
+    private static final String KEY_WAKE_VOLUME = "wake_voice_volume";
 
     private static final String CHANNEL_ID = "alex_wake_channel";
     private static final int NOTIFICATION_ID = 4208;
@@ -124,18 +125,28 @@ public final class AlexWakeWordService extends Service {
         return prefs(context).getString(KEY_VOICE, "male_young");
     }
 
+    public static float getWakeVolume(Context context) {
+        return Math.max(0.08f, Math.min(1.0f, prefs(context).getFloat(KEY_WAKE_VOLUME, 0.9f)));
+    }
+
     public static void saveConfig(Context context, boolean enabled, String wakeWord, boolean chargingOnly) {
-        saveConfig(context, enabled, wakeWord, chargingOnly, getWakeVoice(context));
+        saveConfig(context, enabled, wakeWord, chargingOnly, getWakeVoice(context), getWakeVolume(context));
     }
 
     public static void saveConfig(Context context, boolean enabled, String wakeWord, boolean chargingOnly, String voiceId) {
+        saveConfig(context, enabled, wakeWord, chargingOnly, voiceId, getWakeVolume(context));
+    }
+
+    public static void saveConfig(Context context, boolean enabled, String wakeWord, boolean chargingOnly, String voiceId, float voiceVolume) {
         String cleanWord = (wakeWord != null && !wakeWord.trim().isEmpty()) ? wakeWord.trim() : "алекс";
         String cleanVoice = (voiceId != null && !voiceId.trim().isEmpty()) ? voiceId.trim() : "male_young";
+        float cleanVolume = Math.max(0.08f, Math.min(1.0f, voiceVolume));
         prefs(context).edit()
                 .putBoolean(KEY_ENABLED, enabled)
                 .putString(KEY_WORD, cleanWord)
                 .putBoolean(KEY_CHARGING_ONLY, chargingOnly)
                 .putString(KEY_VOICE, cleanVoice)
+                .putFloat(KEY_WAKE_VOLUME, cleanVolume)
                 .apply();
     }
 
@@ -501,7 +512,7 @@ public final class AlexWakeWordService extends Service {
         };
         mainHandler.postDelayed(finish, TTS_SAFETY_MS);
         boolean piperStarted = AlexNativeTtsBridge.speakWakeAck(
-                this, text, getWakeVoice(this), () -> mainHandler.post(finish)
+                this, text, getWakeVoice(this), getWakeVolume(this), () -> mainHandler.post(finish)
         );
         if (piperStarted) return;
 
@@ -532,6 +543,7 @@ public final class AlexWakeWordService extends Service {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
                 Bundle params = new Bundle();
                 params.putInt(TextToSpeech.Engine.KEY_PARAM_STREAM, AudioManager.STREAM_MUSIC);
+                params.putFloat(TextToSpeech.Engine.KEY_PARAM_VOLUME, getWakeVolume(this));
                 int res = tts.speak(text, TextToSpeech.QUEUE_FLUSH, params, uttId);
                 if (res != TextToSpeech.SUCCESS) {
                     mainHandler.postDelayed(finish, 240L);
@@ -540,6 +552,7 @@ public final class AlexWakeWordService extends Service {
                 HashMap<String, String> map = new HashMap<>();
                 map.put(TextToSpeech.Engine.KEY_PARAM_UTTERANCE_ID, uttId);
                 map.put(TextToSpeech.Engine.KEY_PARAM_STREAM, String.valueOf(AudioManager.STREAM_MUSIC));
+                map.put(TextToSpeech.Engine.KEY_PARAM_VOLUME, String.valueOf(getWakeVolume(this)));
                 int res = tts.speak(text, TextToSpeech.QUEUE_FLUSH, map);
                 if (res != TextToSpeech.SUCCESS) {
                     mainHandler.postDelayed(finish, 240L);
@@ -803,7 +816,7 @@ public final class AlexWakeWordService extends Service {
                 service.mainHandler.removeCallbacks(service.restartRunnable);
                 service.destroyRecognizer();
             } else {
-                service.releaseAudioFocus();
+                if (!service.awaitingTts && !service.isInFollowUp()) service.releaseAudioFocus();
                 if (!service.awaitingTts && service.running && isEnabled(service)) {
                     service.mainHandler.postDelayed(service.restartRunnable, POST_TTS_COOLDOWN_MS);
                 }
@@ -820,7 +833,7 @@ public final class AlexWakeWordService extends Service {
                             .setUsage(AudioAttributes.USAGE_ASSISTANCE_ACCESSIBILITY)
                             .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
                             .build();
-                    audioFocusRequest = new AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
+                    audioFocusRequest = new AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT)
                             .setAudioAttributes(attributes)
                             .setOnAudioFocusChangeListener(audioFocusChangeListener, mainHandler)
                             .build();
@@ -828,7 +841,7 @@ public final class AlexWakeWordService extends Service {
                 audioManager.requestAudioFocus(audioFocusRequest);
             } else {
                 audioManager.requestAudioFocus(audioFocusChangeListener, AudioManager.STREAM_MUSIC,
-                        AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK);
+                        AudioManager.AUDIOFOCUS_GAIN_TRANSIENT);
             }
         } catch (Throwable ignored) {
         }

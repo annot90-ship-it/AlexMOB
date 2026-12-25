@@ -95,8 +95,14 @@ public class AlexNativeTtsBridge {
     }
 
     public static boolean speakWakeAck(Context context, String text, String speakerId, Runnable onDone) {
+        return speakWakeAck(context, text, speakerId, 0.9f, onDone);
+    }
+
+    public static boolean speakWakeAck(Context context, String text, String speakerId, float volume, Runnable onDone) {
         AlexNativeTtsBridge bridge = getWakeBridge(context);
-        return bridge.speakWithCompletion(text, speakerId, "{\"volume\":0.9,\"speed\":1.0}", onDone);
+        float safeVolume = Math.max(0.08f, Math.min(1.0f, volume));
+        String options = "{\"volume\":" + safeVolume + ",\"speed\":1.0}";
+        return bridge.speakWithCompletion(text, speakerId, options, onDone);
     }
 
     @JavascriptInterface

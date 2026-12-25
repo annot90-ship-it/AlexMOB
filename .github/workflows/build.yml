@@ -352,7 +352,8 @@ jobs:
                   <service
                       android:name=".AlexWakeWordService"
                       android:exported="false"
-                      android:foregroundServiceType="microphone" />
+                      android:foregroundServiceType="microphone"
+                      android:stopWithTask="true" />
           '''
           if "AlexWakeWordService" not in text:
               marker = "</application>"

@@ -24,6 +24,9 @@ public class MainActivity extends BridgeActivity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         activityAlive = true;
+        if (AlexWakeWordService.isEnabled(this) && !AlexWakeWordService.isRunning()) {
+            AlexWakeWordService.startServiceCompat(this);
+        }
         if (this.bridge != null && this.bridge.getWebView() != null) {
             ttsBridge = new AlexNativeTtsBridge(this);
             speechBridge = new AlexNativeSpeechBridge(this, this.bridge.getWebView());

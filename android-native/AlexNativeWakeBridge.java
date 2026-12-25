@@ -62,10 +62,10 @@ public final class AlexNativeWakeBridge {
     }
 
     @JavascriptInterface
-    public boolean configure(boolean enabled, String wakeWord, boolean chargingOnly, String voiceId) {
+    public boolean configure(boolean enabled, String wakeWord, boolean chargingOnly, String voiceId, float voiceVolume) {
         Activity activity = activityRef.get();
         if (activity == null) return false;
-        AlexWakeWordService.saveConfig(activity, enabled, wakeWord, chargingOnly, voiceId);
+        AlexWakeWordService.saveConfig(activity, enabled, wakeWord, chargingOnly, voiceId, voiceVolume);
         AlexNativeTtsBridge.preloadWakeVoice(activity, voiceId);
 
         if (!enabled) {

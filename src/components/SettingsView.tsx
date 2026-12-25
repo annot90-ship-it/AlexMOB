@@ -111,6 +111,9 @@ export function SettingsView({
 
   const device =
     devices.find((d) => d.id === settings.activeDeviceId) ?? devices[0];
+  const wakeVolume = settings.nightMode
+    ? device.voice.nightFirstVolume
+    : device.voice.dayVolume;
   const [voices, setVoices] = useState<SpeechSynthesisVoice[]>(() => getRussianVoices());
   const voiceSamples = device.voiceSamples ?? [];
   const nativeAppsAvailable = isNativeAppsReady();
@@ -603,17 +606,40 @@ export function SettingsView({
               max={0.45}
               step={0.05}
               value={device.voice.nightFirstVolume}
-              onChange={(e) =>
+              onChange={(e) => {
+                const nextVolume = Number(e.target.value);
                 onUpdateDevice(device.id, {
-                  voice: {
-                    ...device.voice,
-                    nightFirstVolume: Number(e.target.value),
-                  },
-                })
-              }
+                  voice: { ...device.voice, nightFirstVolume: nextVolume },
+                });
+                if (settings.activationMode === 'auto' && settings.nightMode && isNativeWakeRunning()) {
+                  configureNativeWake(true, device.assistantName.trim() || 'Алекс', wakeChargingOnly, device.voice.presetId, nextVolume);
+                }
+              }}
               className="mt-2 w-full accent-[#0E7BFF]"
             />
           </div>
+        </div>
+
+        <div className="mt-4 rounded-2xl bg-[#F5F9FF] px-4 py-3">
+          <div className="flex justify-between text-xs text-[#4A6B94]">
+            <span>Обычная громкость голоса</span>
+            <span className="font-mono tabular-nums">{Math.round(device.voice.dayVolume * 100)}%</span>
+          </div>
+          <input
+            type="range"
+            min={0.15}
+            max={1}
+            step={0.05}
+            value={device.voice.dayVolume}
+            onChange={(e) => {
+              const nextVolume = Number(e.target.value);
+              onUpdateDevice(device.id, { voice: { ...device.voice, dayVolume: nextVolume } });
+              if (settings.activationMode === 'auto' && !settings.nightMode && isNativeWakeRunning()) {
+                configureNativeWake(true, device.assistantName.trim() || 'Алекс', wakeChargingOnly, device.voice.presetId, nextVolume);
+              }
+            }}
+            className="mt-2 w-full accent-[#0E7BFF]"
+          />
         </div>
 
         {voices.length > 0 && (
@@ -727,12 +753,19 @@ export function SettingsView({
               <input
                 type="checkbox"
                 checked={settings.nightMode}
-                onChange={(e) =>
-                  onUpdateSettings({
-                    nightMode: e.target.checked,
-                    nightReplied: false,
-                  })
-                }
+                onChange={(e) => {
+                  const nextNightMode = e.target.checked;
+                  onUpdateSettings({ nightMode: nextNightMode, nightReplied: false });
+                  if (settings.activationMode === 'auto' && isNativeWakeRunning()) {
+                    configureNativeWake(
+                      true,
+                      device.assistantName.trim() || 'Алекс',
+                      wakeChargingOnly,
+                      device.voice.presetId,
+                      nextNightMode ? device.voice.nightFirstVolume : device.voice.dayVolume
+                    );
+                  }
+                }}
                 className="h-5 w-5 accent-[#0E7BFF]"
               />
             </label>
@@ -941,7 +974,9 @@ export function SettingsView({
                 nextAuto,
                 device.assistantName.trim() || 'Алекс',
                 wakeChargingOnly,
-                device.voice.presetId
+                device.voice.presetId,
+
+                wakeVolume
               );
               setWakeRunning(nextAuto && started);
             }}
@@ -974,14 +1009,18 @@ export function SettingsView({
                   true,
                   device.assistantName.trim() || 'Алекс',
                   next,
-                  device.voice.presetId
+                  device.voice.presetId,
+
+                  wakeVolume
                 );
               } else {
                 configureNativeWake(
                   false,
                   device.assistantName.trim() || 'Алекс',
                   next,
-                  device.voice.presetId
+                  device.voice.presetId,
+
+                  wakeVolume
                 );
               }
             }}
