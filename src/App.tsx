@@ -53,6 +53,7 @@ import {
   matchSmallTalkReply,
   parseGlobalNavCommand,
   parseLearnCommand,
+  parseCloseAndOpenAppCommand,
   parseOpenAppCommand,
   parsePowerCommand,
   parseScreenClickCommand,
@@ -1098,6 +1099,30 @@ export function App() {
           );
         } catch {
           reply('Не удалось сохранить в память телефона. Попробуйте ещё раз.', 'tool');
+        }
+        return;
+      }
+
+      // Переключение между двумя приложениями одной командой без повторного обращения к имени помощника.
+      const appSwitchCmd = parseCloseAndOpenAppCommand(cleaned);
+      if (appSwitchCmd) {
+        if (!isNativeAppsReady()) {
+          reply('Переключение приложений доступно в установленной Android-версии.', 'tool');
+          return;
+        }
+        const installedApps = listInstalledAndroidApps();
+        const targetApp = findInstalledAppByQuery(appSwitchCmd.appQuery, installedApps);
+        if (!targetApp) {
+          reply(`Не нашёл приложение «${appSwitchCmd.appQuery}» на телефоне.`, 'tool');
+          return;
+        }
+
+        reply(`Свернул ${appSwitchCmd.closedAppQuery} и открываю ${targetApp.label}.`, 'tool');
+        await new Promise<void>((resolve) => window.setTimeout(resolve, 900));
+        performAccessibilityGlobalAction('home');
+        await new Promise<void>((resolve) => window.setTimeout(resolve, 350));
+        if (!launchAndroidApp(targetApp.packageName)) {
+          reply(`Не удалось открыть ${targetApp.label}. Попробуйте запустить его с рабочего стола.`, 'tool');
         }
         return;
       }
