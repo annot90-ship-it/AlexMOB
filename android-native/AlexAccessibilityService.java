@@ -193,7 +193,8 @@ public final class AlexAccessibilityService extends AccessibilityService {
                 || clean.equals("закрой приложение") || clean.equals("закрой программу")) {
             return true;
         }
-        return clean.matches("^(закрой|выйди из|выход из|убери|сверни)\\s+(?:приложение\\s+|программу\\s+)?(тикток|тиктока|тик ток|тик тока|tiktok|ютуб|ютуба|youtube|телеграм|телеграма|телеграмм|ватсап|ватсапа|whatsapp|вк|вконтакте|хром|браузер|программу|прогу|приложение|все|это)$");
+        return clean.matches("^(закрой|выйди из|выход из|убери|сверни)\\s+(?:приложение\\s+|программу\\s+)?(тикток|тиктока|тик ток|тик тока|tiktok|ютуб|ютуба|youtube|телеграм|телеграма|телеграмм|ватсап|ватсапа|whatsapp|вк|вконтакте|хром|браузер|программу|прогу|приложение|все|это)$")
+                || clean.matches("^(закрой|выйди из|сверни)\\s+(?:(?:приложение|программу)\\s+)?(?!окно\\b|видео\\b|страниц[а-я]*\\b|вкладк[а-я]*\\b)[a-zа-я0-9][a-zа-я0-9 ._-]{1,40}$");
     }
 
     private static boolean isBackPhrase(String clean) {
@@ -674,13 +675,13 @@ public final class AlexAccessibilityService extends AccessibilityService {
                 openAlexApp();
                 return;
             }
-            if (performClickByText(target)) {
-                showStatusPill("Открыл: " + target, 1800);
-                return;
-            }
             String launchedLabel = launchAppByVoiceQuery(target);
             if (launchedLabel != null) {
                 showStatusPill("Открываю " + launchedLabel, 1800);
+                return;
+            }
+            if (performClickByText(target)) {
+                showStatusPill("Открыл: " + target, 1800);
                 return;
             }
             showStatusPill("Не нашёл «" + target + "»", 2200);
@@ -752,12 +753,26 @@ public final class AlexAccessibilityService extends AccessibilityService {
                 if (launch != null) {
                     launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
                     startActivity(launch);
+                    if (!bestPkg.equals(getPackageName())) finishAlexTasksFromBackStack();
                     return bestLabel;
                 }
             }
         } catch (Throwable ignored) {
         }
         return null;
+    }
+
+    private void finishAlexTasksFromBackStack() {
+        try {
+            android.app.ActivityManager manager =
+                    (android.app.ActivityManager) getSystemService(Context.ACTIVITY_SERVICE);
+            if (manager != null) {
+                for (android.app.ActivityManager.AppTask task : manager.getAppTasks()) {
+                    task.finishAndRemoveTask();
+                }
+            }
+        } catch (Throwable ignored) {
+        }
     }
 
     private String mapPopularAlias(String query) {
