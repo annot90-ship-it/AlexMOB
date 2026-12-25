@@ -53,6 +53,21 @@ def embed_batch(session, tokenizer, texts: list[str], batch_size: int) -> np.nda
     return np.concatenate(chunks, axis=0)
 
 
+def lexical_tokens(text: str) -> set[str]:
+    import re
+    return {
+        token for token in re.findall(r"[а-яёa-z0-9]+", text.lower())
+        if len(token) >= 2
+    }
+
+
+def lexical_overlap(query: str, candidate: str) -> float:
+    query_tokens = lexical_tokens(query)
+    if not query_tokens:
+        return 0.0
+    return len(query_tokens & lexical_tokens(candidate)) / len(query_tokens)
+
+
 def main() -> None:
     p = argparse.ArgumentParser()
     p.add_argument("bundle", type=Path)
@@ -153,6 +168,40 @@ def main() -> None:
     ]
     (args.output_dir / "semantic_probe_results.json").write_text(
         json.dumps(probe_results, ensure_ascii=False, indent=2), encoding="utf-8"
+    )
+
+    # Benchmark-only hybrid ranking: semantic cosine + lexical token overlap.
+    # The rejection/fallback thresholds are experimental, not app behavior.
+    exact_probe_scores = exact_index.search(probe_vectors, min(100, len(texts)))[0]
+    exact_probe_labels = exact_index.search(probe_vectors, min(100, len(texts)))[1]
+    hybrid_probe_results = []
+    for probe, scores, labels in zip(semantic_probes, exact_probe_scores, exact_probe_labels):
+        ranked = []
+        for semantic_score, label in zip(scores, labels):
+            candidate = texts[int(label)]
+            lexical_score = lexical_overlap(probe, candidate)
+            hybrid_score = 0.70 * float(semantic_score) + 0.30 * lexical_score
+            ranked.append({
+                "query": candidate,
+                "answer_source_index": int(label),
+                "semantic_similarity": round(float(semantic_score), 4),
+                "lexical_overlap": round(lexical_score, 4),
+                "hybrid_score": round(hybrid_score, 4),
+            })
+        ranked.sort(key=lambda item: item["hybrid_score"], reverse=True)
+        top = ranked[:5]
+        accepted = bool(top and top[0]["semantic_similarity"] >= 0.55
+                        and top[0]["lexical_overlap"] >= 0.12)
+        lexical_fallback = sorted(ranked, key=lambda item: item["lexical_overlap"], reverse=True)[:5]
+        hybrid_probe_results.append({
+            "probe": probe,
+            "decision": "accept_candidate" if accepted else "reject_and_fallback",
+            "thresholds": {"semantic_min": 0.55, "lexical_min": 0.12},
+            "hybrid_matches": top,
+            "lexical_fallback_matches": lexical_fallback,
+        })
+    (args.output_dir / "hybrid_probe_results.json").write_text(
+        json.dumps(hybrid_probe_results, ensure_ascii=False, indent=2), encoding="utf-8"
     )
 
     latencies = []
