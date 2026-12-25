@@ -7,7 +7,12 @@ import android.view.WindowManager;
 import com.getcapacitor.BridgeActivity;
 
 public class MainActivity extends BridgeActivity {
+    private static volatile boolean activityAlive = false;
     private AlexNativeTtsBridge ttsBridge;
+
+    public static boolean isActivityAlive() {
+        return activityAlive;
+    }
     private AlexNativeSpeechBridge speechBridge;
     private AlexNativeAppsBridge appsBridge;
     private AlexNativeLibraryBridge libraryBridge;
@@ -18,6 +23,7 @@ public class MainActivity extends BridgeActivity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        activityAlive = true;
         if (this.bridge != null && this.bridge.getWebView() != null) {
             ttsBridge = new AlexNativeTtsBridge(this);
             speechBridge = new AlexNativeSpeechBridge(this, this.bridge.getWebView());
@@ -100,12 +106,13 @@ public class MainActivity extends BridgeActivity {
 
     @Override
     public void onDestroy() {
+        activityAlive = false;
         if (speechBridge != null) {
             speechBridge.release();
             speechBridge = null;
         }
         if (ttsBridge != null) {
-            ttsBridge.release();
+            if (!AlexWakeWordService.isRunning()) ttsBridge.release();
             ttsBridge = null;
         }
         appsBridge = null;
