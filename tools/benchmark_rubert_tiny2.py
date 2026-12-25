@@ -200,6 +200,30 @@ def main() -> None:
             "hybrid_matches": top,
             "lexical_fallback_matches": lexical_fallback,
         })
+    threshold_sweep = []
+    for semantic_min in (0.65, 0.70, 0.75, 0.80):
+        for lexical_min in (0.25, 0.40, 0.50, 0.60):
+            accepted_probes = []
+            for item in hybrid_probe_results:
+                top = item["hybrid_matches"][0]
+                if (top["semantic_similarity"] >= semantic_min
+                        and top["lexical_overlap"] >= lexical_min):
+                    accepted_probes.append({
+                        "probe": item["probe"],
+                        "candidate": top["query"],
+                        "semantic_similarity": top["semantic_similarity"],
+                        "lexical_overlap": top["lexical_overlap"],
+                    })
+            threshold_sweep.append({
+                "semantic_min": semantic_min,
+                "lexical_min": lexical_min,
+                "accepted_count": len(accepted_probes),
+                "rejected_count": len(hybrid_probe_results) - len(accepted_probes),
+                "accepted_probes": accepted_probes,
+            })
+    (args.output_dir / "hybrid_threshold_sweep.json").write_text(
+        json.dumps(threshold_sweep, ensure_ascii=False, indent=2), encoding="utf-8"
+    )
     (args.output_dir / "hybrid_probe_results.json").write_text(
         json.dumps(hybrid_probe_results, ensure_ascii=False, indent=2), encoding="utf-8"
     )
