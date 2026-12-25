@@ -1,6 +1,7 @@
 package com.alexmob.assistant;
 
 import android.app.Activity;
+import android.os.Build;
 import android.webkit.JavascriptInterface;
 import android.webkit.WebView;
 
@@ -10,7 +11,6 @@ import dev.ffmpegkit.llama.LlamaModel;
 import dev.ffmpegkit.llama.LlamaResult;
 
 import kotlin.coroutines.Continuation;
-import kotlin.coroutines.CoroutineContext;
 import kotlin.coroutines.EmptyCoroutineContext;
 import kotlin.jvm.functions.Function2;
 import kotlinx.coroutines.BuildersKt;
@@ -69,7 +69,17 @@ public final class AlexNativeLlmBridge {
 
     @JavascriptInterface
     public boolean isModelAvailable() {
-        return !destroyed.get() && modelFile.isFile() && modelFile.length() > 0;
+        boolean arm64Supported = false;
+        for (String abi : Build.SUPPORTED_ABIS) {
+            if ("arm64-v8a".equals(abi)) {
+                arm64Supported = true;
+                break;
+            }
+        }
+        return !destroyed.get()
+                && arm64Supported
+                && modelFile.isFile()
+                && modelFile.length() > 0;
     }
 
     @JavascriptInterface
