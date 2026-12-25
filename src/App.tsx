@@ -1118,7 +1118,6 @@ export function App() {
         }
 
         reply(`Свернул ${appSwitchCmd.closedAppQuery} и открываю ${targetApp.label}.`, 'tool');
-        await new Promise<void>((resolve) => window.setTimeout(resolve, 900));
         performAccessibilityGlobalAction('home');
         await new Promise<void>((resolve) => window.setTimeout(resolve, 350));
         if (!launchAndroidApp(targetApp.packageName)) {
