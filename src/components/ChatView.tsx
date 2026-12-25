@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ChangeEvent, type FormEvent } from 'react';
+import { useCallback, useEffect, useRef, useState, type ChangeEvent, type FormEvent, type PointerEvent as ReactPointerEvent } from 'react';
 import {
   Check,
   CheckCheck,
@@ -53,6 +53,22 @@ const POLITENESS_OPTIONS: { id: PolitenessLevel; label: string }[] = [
   { id: 'formal', label: 'Официально' },
 ];
 
+const MAX_VOICE_SECONDS = 60;
+const MIN_VOICE_HOLD_MS = 350;
+
+function pickSupportedAudioMime(): string {
+  if (typeof MediaRecorder === 'undefined' || typeof MediaRecorder.isTypeSupported !== 'function') {
+    return '';
+  }
+  const candidates = [
+    'audio/webm;codecs=opus',
+    'audio/webm',
+    'audio/mp4',
+    'audio/ogg;codecs=opus',
+  ];
+  return candidates.find((mime) => MediaRecorder.isTypeSupported(mime)) ?? '';
+}
+
 export function ChatView({
   activeDevice,
   peers,
@@ -76,20 +92,57 @@ export function ChatView({
   const [draft, setDraft] = useState('');
   const [isRecordingVoice, setIsRecordingVoice] = useState(false);
   const [voiceSeconds, setVoiceSeconds] = useState(0);
+  const [voiceNotice, setVoiceNotice] = useState<string | null>(null);
+  const [playingMessageId, setPlayingMessageId] = useState<string | null>(null);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const recordTimerRef = useRef<number | null>(null);
+  const voiceNoticeTimerRef = useRef<number | null>(null);
   const voiceStartedAtRef = useRef<number>(0);
+  const isHoldingRef = useRef<boolean>(false);
+  const discardOnStopRef = useRef<boolean>(false);
+  const activePointerIdRef = useRef<number | null>(null);
   const audioChunksRef = useRef<Blob[]>([]);
   const createdObjectUrlsRef = useRef<Set<string>>(new Set());
+  const audioCacheRef = useRef<Map<string, HTMLAudioElement>>(new Map());
+  const activeAudioRef = useRef<HTMLAudioElement | null>(null);
+
+  const showVoiceNotice = useCallback((text: string) => {
+    setVoiceNotice(text);
+    if (voiceNoticeTimerRef.current !== null) {
+      window.clearTimeout(voiceNoticeTimerRef.current);
+    }
+    voiceNoticeTimerRef.current = window.setTimeout(() => {
+      setVoiceNotice(null);
+      voiceNoticeTimerRef.current = null;
+    }, 3500);
+  }, []);
+
+  const preloadAudio = useCallback((url: string): HTMLAudioElement => {
+    const cached = audioCacheRef.current.get(url);
+    if (cached) return cached;
+    const audio = new Audio();
+    audio.preload = 'auto';
+    audio.src = url;
+    audio.load();
+    audioCacheRef.current.set(url, audio);
+    return audio;
+  }, []);
 
   useEffect(() => {
     const urls = createdObjectUrlsRef.current;
+    const audioCache = audioCacheRef.current;
     return () => {
+      isHoldingRef.current = false;
+      discardOnStopRef.current = true;
       if (recordTimerRef.current !== null) {
         window.clearInterval(recordTimerRef.current);
         recordTimerRef.current = null;
+      }
+      if (voiceNoticeTimerRef.current !== null) {
+        window.clearTimeout(voiceNoticeTimerRef.current);
+        voiceNoticeTimerRef.current = null;
       }
       if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
         try {
@@ -98,6 +151,15 @@ export function ChatView({
           // уже остановлен
         }
       }
+      if (activeAudioRef.current) {
+        activeAudioRef.current.pause();
+        activeAudioRef.current = null;
+      }
+      audioCache.forEach((audio) => {
+        audio.pause();
+        audio.src = '';
+      });
+      audioCache.clear();
       urls.forEach((url) => URL.revokeObjectURL(url));
       urls.clear();
     };
@@ -123,6 +185,14 @@ export function ChatView({
         )
         .sort((a, b) => a.timestamp - b.timestamp)
     : [];
+
+  useEffect(() => {
+    threadMessages.forEach((msg) => {
+      if (msg.kind === 'voice_note' && msg.attachment?.url) {
+        preloadAudio(msg.attachment.url);
+      }
+    });
+  }, [threadMessages, preloadAudio]);
 
   const handleOpenPeer = (peerId: string) => {
     setSelectedPeerId(peerId);
@@ -169,8 +239,59 @@ export function ChatView({
     e.target.value = '';
   };
 
-  const startVoiceNote = async () => {
+  const stopVoiceNote = useCallback(
+    (discard = false) => {
+      isHoldingRef.current = false;
+      activePointerIdRef.current = null;
+
+      if (recordTimerRef.current !== null) {
+        window.clearInterval(recordTimerRef.current);
+        recordTimerRef.current = null;
+      }
+
+      const elapsedMs =
+        voiceStartedAtRef.current > 0 ? Date.now() - voiceStartedAtRef.current : 0;
+      const shouldDiscard = discard || (elapsedMs > 0 && elapsedMs < MIN_VOICE_HOLD_MS);
+      discardOnStopRef.current = shouldDiscard;
+
+      setIsRecordingVoice(false);
+      setVoiceSeconds(0);
+
+      const recorder = mediaRecorderRef.current;
+      mediaRecorderRef.current = null;
+      if (recorder && recorder.state !== 'inactive') {
+        try {
+          recorder.stop();
+        } catch {
+          // уже остановлен
+        }
+        if (shouldDiscard && !discard) {
+          showVoiceNotice('Удерживайте микрофон, чтобы записать голосовое (до 60 сек).');
+        }
+        return;
+      }
+
+      if (shouldDiscard && !discard) {
+        showVoiceNotice('Удерживайте микрофон, чтобы записать голосовое (до 60 сек).');
+      }
+    },
+    [showVoiceNotice]
+  );
+
+  const startVoiceNote = useCallback(async () => {
     if (!selectedPeer || !selectedPeer.allowed) return;
+    if (isRecordingVoice || mediaRecorderRef.current) return;
+
+    // Если сейчас играет голосовое — остановим перед новой записью.
+    if (activeAudioRef.current) {
+      activeAudioRef.current.pause();
+      activeAudioRef.current = null;
+      setPlayingMessageId(null);
+    }
+
+    const peerId = selectedPeer.id;
+    setVoiceNotice(null);
+    discardOnStopRef.current = false;
     setIsRecordingVoice(true);
     setVoiceSeconds(0);
     voiceStartedAtRef.current = Date.now();
@@ -180,99 +301,187 @@ export function ChatView({
       window.clearInterval(recordTimerRef.current);
     }
     recordTimerRef.current = window.setInterval(() => {
-      setVoiceSeconds((s) => s + 1);
-    }, 1000);
+      const elapsedSec = Math.floor((Date.now() - voiceStartedAtRef.current) / 1000);
+      setVoiceSeconds(Math.min(MAX_VOICE_SECONDS, elapsedSec));
+      if (elapsedSec >= MAX_VOICE_SECONDS) {
+        stopVoiceNote(false);
+      }
+    }, 250);
 
     try {
-      if (navigator.mediaDevices?.getUserMedia && typeof MediaRecorder !== 'undefined') {
-        const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-        const recorder = new MediaRecorder(stream);
-        recorder.ondataavailable = (ev) => {
-          if (ev.data.size > 0) audioChunksRef.current.push(ev.data);
-        };
-        recorder.onstop = () => {
-          stream.getTracks().forEach((t) => t.stop());
-          const elapsedSec = Math.max(
-            1,
-            Math.round((Date.now() - voiceStartedAtRef.current) / 1000)
-          );
-          const blob = new Blob(audioChunksRef.current, { type: recorder.mimeType || 'audio/webm' });
-          const url = blob.size > 0 ? URL.createObjectURL(blob) : '';
-          if (url) createdObjectUrlsRef.current.add(url);
-          onSendMessage(
-            selectedPeer.id,
-            'Голосовое сообщение',
-            politenessDefault,
-            {
-              name: 'Голосовое сообщение',
-              mimeType: recorder.mimeType || 'audio/webm',
-              url,
-              sizeBytes: blob.size,
-              durationSec: elapsedSec,
-            },
-            'voice_note'
-          );
-        };
-        recorder.start();
-        mediaRecorderRef.current = recorder;
-      } else {
+      if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') {
         throw new Error('Запись недоступна');
       }
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+
+      // Пользователь мог отпустить кнопку, пока открывался микрофон.
+      if (!isHoldingRef.current) {
+        stream.getTracks().forEach((t) => t.stop());
+        if (recordTimerRef.current !== null) {
+          window.clearInterval(recordTimerRef.current);
+          recordTimerRef.current = null;
+        }
+        setIsRecordingVoice(false);
+        setVoiceSeconds(0);
+        return;
+      }
+
+      const preferredMime = pickSupportedAudioMime();
+      const recorder = preferredMime
+        ? new MediaRecorder(stream, { mimeType: preferredMime })
+        : new MediaRecorder(stream);
+
+      recorder.ondataavailable = (ev) => {
+        if (ev.data.size > 0) audioChunksRef.current.push(ev.data);
+      };
+      recorder.onstop = () => {
+        stream.getTracks().forEach((t) => t.stop());
+        const elapsedSec = Math.min(
+          MAX_VOICE_SECONDS,
+          Math.max(1, Math.round((Date.now() - voiceStartedAtRef.current) / 1000))
+        );
+        if (discardOnStopRef.current) {
+          audioChunksRef.current = [];
+          return;
+        }
+        const mimeType = recorder.mimeType || preferredMime || 'audio/webm';
+        const blob = new Blob(audioChunksRef.current, { type: mimeType });
+        audioChunksRef.current = [];
+        if (blob.size === 0) {
+          showVoiceNotice('Не удалось сохранить запись — проверьте доступ к микрофону.');
+          return;
+        }
+        const url = URL.createObjectURL(blob);
+        createdObjectUrlsRef.current.add(url);
+        // Предзагружаем сразу, чтобы при нажатии Play звук стартовал мгновенно.
+        preloadAudio(url);
+        onSendMessage(
+          peerId,
+          'Голосовое сообщение',
+          politenessDefault,
+          {
+            name: 'Голосовое сообщение',
+            mimeType,
+            url,
+            sizeBytes: blob.size,
+            durationSec: elapsedSec,
+          },
+          'voice_note'
+        );
+      };
+
+      voiceStartedAtRef.current = Date.now();
+      recorder.start(250);
+      mediaRecorderRef.current = recorder;
     } catch {
       mediaRecorderRef.current = null;
+      isHoldingRef.current = false;
+      activePointerIdRef.current = null;
       if (recordTimerRef.current !== null) {
         window.clearInterval(recordTimerRef.current);
         recordTimerRef.current = null;
       }
       setIsRecordingVoice(false);
       setVoiceSeconds(0);
+      showVoiceNotice('Нет доступа к микрофону для записи голосового.');
     }
+  }, [
+    selectedPeer,
+    isRecordingVoice,
+    onSendMessage,
+    politenessDefault,
+    preloadAudio,
+    showVoiceNotice,
+    stopVoiceNote,
+  ]);
+
+  const handleVoicePointerDown = (e: ReactPointerEvent<HTMLButtonElement>) => {
+    if (!selectedPeer || !selectedPeer.allowed) return;
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    e.preventDefault();
+    isHoldingRef.current = true;
+    activePointerIdRef.current = e.pointerId;
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId);
+    } catch {
+      // старые браузеры могут не поддерживать pointer capture
+    }
+    void startVoiceNote();
   };
 
-  const stopVoiceNote = () => {
-    if (recordTimerRef.current !== null) {
-      window.clearInterval(recordTimerRef.current);
-      recordTimerRef.current = null;
-    }
-    const recordedSec = Math.max(
-      1,
-      voiceStartedAtRef.current > 0
-        ? Math.round((Date.now() - voiceStartedAtRef.current) / 1000)
-        : voiceSeconds
-    );
-    setIsRecordingVoice(false);
-    setVoiceSeconds(0);
-
-    if (mediaRecorderRef.current && mediaRecorderRef.current.state !== 'inactive') {
-      mediaRecorderRef.current.stop();
-      mediaRecorderRef.current = null;
+  const handleVoicePointerUp = (e: ReactPointerEvent<HTMLButtonElement>) => {
+    if (!isHoldingRef.current) return;
+    if (activePointerIdRef.current !== null && e.pointerId !== activePointerIdRef.current) {
       return;
     }
-
-    if (selectedPeer) {
-      onSendMessage(
-        selectedPeer.id,
-        'Голосовое сообщение',
-        politenessDefault,
-        {
-          name: 'Голосовое сообщение',
-          mimeType: 'audio/webm',
-          url: '',
-          sizeBytes: 0,
-          durationSec: recordedSec,
-        },
-        'voice_note'
-      );
+    try {
+      if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+        e.currentTarget.releasePointerCapture(e.pointerId);
+      }
+    } catch {
+      // игнорируем
     }
+    stopVoiceNote(false);
+  };
+
+  const handleVoicePointerCancel = (e: ReactPointerEvent<HTMLButtonElement>) => {
+    if (!isHoldingRef.current) return;
+    if (activePointerIdRef.current !== null && e.pointerId !== activePointerIdRef.current) {
+      return;
+    }
+    stopVoiceNote(true);
   };
 
   const playVoiceNote = (msg: ChatMessage) => {
-    if (msg.attachment?.url) {
-      const audio = new Audio(msg.attachment.url);
-      audio.play().catch(() => onSpeakAsDevice(msg.fromDeviceId, msg.spokenText));
+    if (playingMessageId === msg.id && activeAudioRef.current) {
+      activeAudioRef.current.pause();
+      activeAudioRef.current.currentTime = 0;
+      activeAudioRef.current = null;
+      setPlayingMessageId(null);
       return;
     }
-    onSpeakAsDevice(msg.fromDeviceId, msg.spokenText);
+
+    if (activeAudioRef.current) {
+      activeAudioRef.current.pause();
+      activeAudioRef.current.currentTime = 0;
+      activeAudioRef.current = null;
+      setPlayingMessageId(null);
+    }
+
+    if (msg.attachment?.url) {
+      const audio = preloadAudio(msg.attachment.url);
+      audio.onended = () => {
+        if (activeAudioRef.current === audio) {
+          activeAudioRef.current = null;
+          setPlayingMessageId(null);
+        }
+      };
+      audio.onerror = () => {
+        if (activeAudioRef.current === audio) {
+          activeAudioRef.current = null;
+          setPlayingMessageId(null);
+        }
+        showVoiceNotice('Не удалось воспроизвести голосовую запись.');
+      };
+      audio.currentTime = 0;
+      activeAudioRef.current = audio;
+      setPlayingMessageId(msg.id);
+      void audio.play().catch(() => {
+        if (activeAudioRef.current === audio) {
+          activeAudioRef.current = null;
+          setPlayingMessageId(null);
+        }
+        showVoiceNotice('Не удалось воспроизвести голосовую запись.');
+      });
+      return;
+    }
+
+    if (msg.spokenText && msg.spokenText.trim() !== 'Голосовое сообщение') {
+      onSpeakAsDevice(msg.fromDeviceId, msg.spokenText);
+      return;
+    }
+
+    showVoiceNotice('Аудиозапись недоступна — запишите сообщение заново.');
   };
 
   return (
@@ -533,10 +742,18 @@ export function ChatView({
                             <button
                               type="button"
                               onClick={() => playVoiceNote(msg)}
-                              aria-label="Прослушать голосовое сообщение"
+                              aria-label={
+                                playingMessageId === msg.id
+                                  ? 'Остановить голосовое сообщение'
+                                  : 'Прослушать голосовое сообщение'
+                              }
                               className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[#0E7BFF] text-white"
                             >
-                              <Play className="ml-0.5 h-4 w-4 fill-current" />
+                              {playingMessageId === msg.id ? (
+                                <Square className="h-3.5 w-3.5 fill-current" />
+                              ) : (
+                                <Play className="ml-0.5 h-4 w-4 fill-current" />
+                              )}
                             </button>
                             <div className="flex flex-1 items-center gap-1">
                               {[10, 18, 12, 24, 14, 22, 16, 24, 12, 18, 10].map(
@@ -604,6 +821,12 @@ export function ChatView({
               )}
             </div>
 
+            {voiceNotice && (
+              <div className="shrink-0 border-t border-[#DCEBFF] bg-[#FEF3C7] px-4 py-1.5 text-center text-xs font-medium text-[#92400E]">
+                {voiceNotice}
+              </div>
+            )}
+
             {/* Единственная компактная строка ввода, ровно над линией Главная / Чат / Настройки */}
             <form
               onSubmit={handleSendText}
@@ -622,14 +845,18 @@ export function ChatView({
               <input
                 type="text"
                 value={draft}
-                disabled={!selectedPeer.allowed}
+                disabled={!selectedPeer.allowed || isRecordingVoice}
                 onChange={(e) => setDraft(e.target.value)}
                 placeholder={
                   isRecordingVoice
-                    ? `Запись голоса… ${formatDuration(voiceSeconds)}`
+                    ? `Запись… ${formatDuration(voiceSeconds)} / 1:00`
                     : 'Сообщение…'
                 }
-                className="min-h-[44px] min-w-0 flex-1 rounded-full border border-[#D4E6FF] bg-[#F5F9FF] px-4 text-sm text-[#0B2242] focus:border-[#0E7BFF] focus:bg-white focus:outline-none disabled:opacity-60"
+                className={`min-h-[44px] min-w-0 flex-1 rounded-full border px-4 text-sm text-[#0B2242] focus:border-[#0E7BFF] focus:bg-white focus:outline-none disabled:opacity-90 ${
+                  isRecordingVoice
+                    ? 'border-[#FCA5A5] bg-[#FEF2F2] font-medium placeholder:text-[#DC2626]'
+                    : 'border-[#D4E6FF] bg-[#F5F9FF]'
+                }`}
               />
 
               {draft.trim() ? (
@@ -644,22 +871,22 @@ export function ChatView({
                 <button
                   type="button"
                   disabled={!selectedPeer.allowed}
-                  onClick={isRecordingVoice ? stopVoiceNote : startVoiceNote}
-                  aria-label={
+                  onPointerDown={handleVoicePointerDown}
+                  onPointerUp={handleVoicePointerUp}
+                  onPointerCancel={handleVoicePointerCancel}
+                  onContextMenu={(e) => e.preventDefault()}
+                  aria-label="Удерживайте для записи голосового (до 60 сек)"
+                  title="Удерживайте для записи голосового (до 60 сек)"
+                  className={`flex h-11 w-11 shrink-0 select-none touch-none items-center justify-center rounded-full text-white transition-transform [-webkit-touch-callout:none] [-webkit-tap-highlight-color:transparent] ${
                     isRecordingVoice
-                      ? 'Остановить запись голосового'
-                      : 'Записать голосовое сообщение'
-                  }
-                  className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-white transition-colors ${
-                    isRecordingVoice
-                      ? 'bg-[#DC2626]'
+                      ? 'scale-110 animate-pulse bg-[#DC2626]'
                       : 'bg-[#0E7BFF] hover:bg-[#0066E6]'
                   }`}
                 >
                   {isRecordingVoice ? (
-                    <Square className="h-4 w-4 fill-current" />
+                    <Square className="pointer-events-none h-4 w-4 fill-current" />
                   ) : (
-                    <Mic className="h-5 w-5" />
+                    <Mic className="pointer-events-none h-5 w-5" />
                   )}
                 </button>
               )}

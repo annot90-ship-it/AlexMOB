@@ -70,6 +70,7 @@ export function App() {
   const [showInfo, setShowInfo] = useState(false);
   const [activeCall, setActiveCall] = useState<ActiveCall | null>(null);
   const [scanStatusText, setScanStatusText] = useState<string | null>(null);
+  const [isThinking, setIsThinking] = useState(false);
   const [lastUserQuery, setLastUserQuery] = useState<string>('');
 
   useEffect(() => {
@@ -153,7 +154,7 @@ export function App() {
     }
   }, []);
 
-  const resetAllSpeech = useCallback(() => {
+  const resetAllSpeech = useCallback((cancelNative = true) => {
     clearSpeechTimeout();
     speechModeRef.current = null;
     dictCallbacksRef.current = null;
@@ -173,14 +174,16 @@ export function App() {
       }
       dictRecognizerRef.current = null;
     }
-    cancelNativeSpeech();
+    if (cancelNative) {
+      cancelNativeSpeech();
+    }
     setIsRecognizing(false);
     setIsDictatingInput(false);
   }, [clearSpeechTimeout]);
 
   // Гарантированный сброс активного микрофона/диктовки при переключении вкладок (Главная ↔ Чат ↔ Настройки)
   useEffect(() => {
-    resetAllSpeech();
+    resetAllSpeech(true);
   }, [activeTab, resetAllSpeech]);
 
   useEffect(() => {
@@ -835,12 +838,7 @@ export function App() {
         }
       }
 
-      // Локальная обучаемая библиотека знаний (личная память имеет приоритет над общей).
-      // Лучшее совпадение передаётся модели как RAG-контекст, а при недоступности LLM
-      // используется прежний детерминированный ответ библиотеки.
-      const knowledgeMatch = await findKnowledgeReply(cleaned).catch(() => null);
-
-      // Живые разговорные ответы на приветствия, благодарности и простые вопросы
+      // Живые разговорные ответы на приветствия, благодарности и простые проверки (мгновенно, без ожидания базы/LLM)
       const smallTalk = matchSmallTalkReply(
         cleaned,
         activeDevice.assistantName,
@@ -851,32 +849,44 @@ export function App() {
         return;
       }
 
-      const recentTurns = [
-        ...state.history.slice(0, 1).reverse().map((entry) => ({ role: entry.role, content: entry.text })),
-        { role: 'user' as const, content: cleaned },
-      ];
-      const ragContext = knowledgeMatch
-        ? [{ query: knowledgeMatch.query, answer: knowledgeMatch.answer, scope: knowledgeMatch.scope }]
-        : [];
-      const llmAnswer = await generateLocalReply({
-        prompt: cleaned,
-        assistantName: activeDevice.assistantName,
-        ragContext,
-        history: recentTurns,
-      }).catch(() => null);
-      if (llmAnswer) {
-        reply(llmAnswer, 'local');
-        return;
-      }
-      if (knowledgeMatch) {
-        reply(knowledgeMatch.answer, 'local');
-        return;
-      }
+      setIsThinking(true);
+      try {
+        // Локальная обучаемая библиотека знаний (личная память имеет приоритет над общей)
+        // с коротким таймаутом, чтобы медленный IndexedDB не блокировал ответ.
+        const knowledgeMatch = await Promise.race([
+          findKnowledgeReply(cleaned).catch(() => null),
+          new Promise<null>((resolve) => window.setTimeout(() => resolve(null), 1500)),
+        ]);
 
-      reply(
-        'В локальной базе точной подсказки нет. Нажмите значок «i» в правом верхнем углу, чтобы открыть безопасный короткий поиск.',
-        'web_hint'
-      );
+        const recentTurns = [
+          ...state.history.slice(0, 1).reverse().map((entry) => ({ role: entry.role, content: entry.text })),
+          { role: 'user' as const, content: cleaned },
+        ];
+        const ragContext = knowledgeMatch
+          ? [{ query: knowledgeMatch.query, answer: knowledgeMatch.answer, scope: knowledgeMatch.scope }]
+          : [];
+        const llmAnswer = await generateLocalReply({
+          prompt: cleaned,
+          assistantName: activeDevice.assistantName,
+          ragContext,
+          history: recentTurns,
+        }).catch(() => null);
+        if (llmAnswer) {
+          reply(llmAnswer, 'local');
+          return;
+        }
+        if (knowledgeMatch) {
+          reply(knowledgeMatch.answer, 'local');
+          return;
+        }
+
+        reply(
+          'В локальной базе точной подсказки нет. Нажмите значок «i» в правом верхнем углу, чтобы открыть безопасный короткий поиск.',
+          'web_hint'
+        );
+      } finally {
+        setIsThinking(false);
+      }
     },
     [
       state.settings.nightMode,
@@ -907,11 +917,14 @@ export function App() {
   const handleStartVoice = useCallback(() => {
     if (!state.settings.listeningEnabled || !state.settings.micEnabled) return;
     stopSpeaking();
-    resetAllSpeech();
+    const nativeReady = isNativeSpeechReady();
+    // При переключении на нативный SpeechRecognizer не шлём отдельный cancel(),
+    // чтобы старый асинхронный event="end" не сбрасывал только что запущенную запись.
+    resetAllSpeech(!nativeReady);
     setSpeechNotice(null);
 
     // В Android APK используем нативный SpeechRecognizer (с системным запросом разрешения микрофона)
-    if (isNativeSpeechReady()) {
+    if (nativeReady) {
       speechModeRef.current = 'command';
       setIsRecognizing(true);
       const started = startNativeSpeech('command');
@@ -924,7 +937,7 @@ export function App() {
       clearSpeechTimeout();
       speechTimeoutRef.current = window.setTimeout(() => {
         if (speechModeRef.current === 'command') {
-          resetAllSpeech();
+          resetAllSpeech(true);
         }
       }, 20000);
       return;
@@ -993,11 +1006,13 @@ export function App() {
   const handleStartDictation = useCallback(
     (onResult: (text: string) => void, onPartial?: (text: string) => void) => {
       stopSpeaking();
-      resetAllSpeech();
+      const nativeReady = isNativeSpeechReady();
+      // Не отправляем отдельный cancel() перед start() в нативный SpeechRecognizer.
+      resetAllSpeech(!nativeReady);
       setSpeechNotice(null);
 
       // В Android APK используем нативный SpeechRecognizer для диктовки прямо в поле
-      if (isNativeSpeechReady()) {
+      if (nativeReady) {
         speechModeRef.current = 'dictation';
         dictCallbacksRef.current = { onResult, onPartial };
         setIsDictatingInput(true);
@@ -1012,7 +1027,7 @@ export function App() {
         clearSpeechTimeout();
         speechTimeoutRef.current = window.setTimeout(() => {
           if (speechModeRef.current === 'dictation') {
-            resetAllSpeech();
+            resetAllSpeech(true);
           }
         }, 25000);
         return;
@@ -1173,6 +1188,7 @@ export function App() {
             listeningEnabled={state.settings.listeningEnabled && state.settings.micEnabled}
             isRecognizing={isRecognizing}
             isDictatingInput={isDictatingInput}
+            isThinking={isThinking}
             speechNotice={speechNotice}
             lastAssistantEntry={lastAssistantEntry}
             lastUserQuery={lastUserQuery}

@@ -361,3 +361,27 @@
 - **Изменённые файлы:** `src/App.tsx`, `src/utils/commandTools.ts`, `src/utils/safeMath.ts`, `src/utils/ruTextNormalizer.ts`, `src/utils/knowledgeStore.ts`, `src/components/ChatView.tsx`, `src/components/SettingsView.tsx`, `src/components/KnowledgeLibrarySection.tsx`, `android-native/AlexNativeLlmBridge.java`, `android-native/AlexNativeSpeechBridge.java`, `android-native/AlexNativeTtsBridge.java`, `android-native/AlexNativeLibraryBridge.java`, `android-native/AlexAccessibilityService.java`, `.github/workflows/build.yml`.
 - **Ключевые изменения:** исправлена озвучка таймеров вне `setState` и устаревшая история в `handleCommand`; защищена личная память при откате общей библиотеки и добавлено кэширование/fallback IndexedDB; починена кириллица в таймерах, границы слов адресата, парсинг `:` в калькуляторе и `м.` в нормализаторе TTS; исправлена длительность голосовых сообщений, сброс записи при ошибке микрофона, очистка `blob:` URL, подписка на `voiceschanged` и двойное чтение базы в настройках; в Java-мостах разведены потоки загрузки и генерации LLM, снижена частота событий прогресса, убран тройной SHA-256, добавлена проверка `arm64-v8a` до загрузки, `AudioTrack` переведён на `MODE_STREAM` с синхронизацией, `Share` перенесён в UI-поток, добавлены `EXTRA_PREFER_OFFLINE`, `WindowMetrics` и возврат результата `dispatchGesture`; в `build.yml` убрана двойная перезапись `versionCode`, добавлены `pickFirst` для `libc++_shared.so` и `android.speech.RecognitionService` в `<queries>`.
 - **Ограничения проверки:** Android APK и эмулятор в этой среде недоступны; сборка APK и проверка на Redmi Note 8T выполняются отдельно в GitHub Actions и на устройстве. Версия `0.11.0` не повышалась.
+
+
+### Исправление микрофона, диктовки и отклика на приветствия (0.11.0) — 2026-12-25
+- **Изменённые файлы:** `android-native/AlexNativeSpeechBridge.java`, `src/App.tsx`, `src/utils/commandTools.ts`, `src/utils/nativeLlm.ts`, `src/components/HomeView.tsx`, `AI_PROMPT.md`, `HISTORY.md`.
+- **Ключевые изменения:**
+  - В `AlexNativeSpeechBridge.java` добавлен `AtomicLong sessionSeq`, исключающий сброс новой сессии распознавания старым отложенным событием `"end"` от предыдущего `cancel()`.
+  - В `src/App.tsx` `resetAllSpeech(cancelNative = true)` не отправляет лишний нативный `cancel()` перед `start()` (`resetAllSpeech(!nativeReady)`).
+  - В `src/App.tsx` `matchSmallTalkReply()` перенесён до `findKnowledgeReply()`, поиск в IndexedDB ограничен тайм-аутом 1500 мс, добавлен флаг `isThinking` вокруг асинхронного поиска и генерации LLM.
+  - В `src/utils/commandTools.ts` добавлены ответы на проверки слышимости (*«ты меня слышишь»*, *«ты тут»*, *«ты на связи»* и др.).
+  - В `src/utils/nativeLlm.ts` тайм-аут ожидания ответа LLM уменьшен со 120 с до 35 с.
+  - В `src/components/HomeView.tsx` добавлен индикатор «Думаю над ответом…» (`isThinking`) и уточнена подпись кнопки «Нажмите один раз и говорите».
+- **Ограничения проверки:** Android SDK и эмулятор в этой среде недоступны. Компиляция нового APK через GitHub Actions и повторный тест на телефоне Redmi Note 8T требуются после отправки изменений в GitHub. Версия оставлена `0.11.0`.
+
+
+### Голосовые по удержанию (до 60 сек) и расширяемое поле на главной (0.11.0) — 2026-12-25
+- **Изменённые файлы:** `src/components/ChatView.tsx`, `src/components/HomeView.tsx`, `AI_PROMPT.md`, `HISTORY.md`.
+- **Ключевые изменения:**
+  - В `ChatView.tsx` голосовое сообщение теперь записывается только при удержании кнопки микрофона (`onPointerDown` / `onPointerUp` / `onPointerCancel` + `setPointerCapture`), автоматически останавливается и отправляется максимум на **60-й секунде** (`MAX_VOICE_SECONDS = 60`), короткое касание (< 350 мс) отменяется с подсказкой.
+  - Для записи добавлен выбор поддерживаемого MIME-типа, `recorder.start(250)` и защита от отпускания пальца во время запроса `getUserMedia()`.
+  - Для мгновенного воспроизведения голосовых добавлено кэширование `HTMLAudioElement` с `preload="auto"`, кнопка «Стоп» и отказ от медленного fallback-а в Piper TTS для пустой заглушки `"Голосовое сообщение"`.
+  - В `HomeView.tsx` поле «Напишите или надиктуйте…» переведено на авторасширяемый `<textarea>` (до 192 px с прокруткой, `Enter` — отправить, `Shift+Enter` — новая строка).
+- **Ограничения проверки:** проверка выполнена для веб-части (TypeScript + сборка Vite). Для проверки на Redmi Note 8T требуется отправить изменения в GitHub и собрать новую APK. Версия `0.11.0` не менялась.
+
+

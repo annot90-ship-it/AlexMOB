@@ -168,6 +168,15 @@ export function matchSmallTalkReply(
   }
 
   if (
+    clean.includes('ты меня слышишь') ||
+    clean.includes('слышишь меня') ||
+    clean.includes('меня слышно') ||
+    /^(ты тут|ты здесь|ты на связи|алекс ты тут|алекс ты здесь)$/.test(clean)
+  ) {
+    return `${withGreet('Да, я вас слышу и я на связи')}! Чем помочь?`;
+  }
+
+  if (
     clean.includes('спасибо') ||
     clean.includes('благодарю') ||
     clean.includes('отлично, спасибо')

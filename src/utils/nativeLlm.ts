@@ -53,7 +53,7 @@ export function generateLocalReply(input: LocalReplyInput): Promise<string | nul
       if (!detail || detail.requestId !== requestId) return;
       finish(detail.error ? null : (detail.text?.trim() || null));
     };
-    const timeout = window.setTimeout(() => finish(null), 120000);
+    const timeout = window.setTimeout(() => finish(null), 35000);
     window.addEventListener('alex-llm-result', onResult);
     try {
       const started = bridge.generate(
