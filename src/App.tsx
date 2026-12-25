@@ -32,6 +32,7 @@ import {
   saveOwnerKnowledgePair,
 } from './utils/knowledgeStore';
 import { ALEX_WIFI_PROTOCOL_VERSION } from './utils/wifiProtocol';
+import { generateLocalReply } from './utils/nativeLlm';
 import {
   createAssistantRuntime,
   findOfflineGuide,
@@ -787,12 +788,10 @@ export function App() {
         }
       }
 
-      // Локальная обучаемая библиотека знаний (личная память имеет приоритет над общей)
+      // Локальная обучаемая библиотека знаний (личная память имеет приоритет над общей).
+      // Лучшее совпадение передаётся модели как RAG-контекст, а при недоступности LLM
+      // используется прежний детерминированный ответ библиотеки.
       const knowledgeMatch = await findKnowledgeReply(cleaned).catch(() => null);
-      if (knowledgeMatch) {
-        reply(knowledgeMatch.answer, 'local');
-        return;
-      }
 
       // Живые разговорные ответы на приветствия, благодарности и простые вопросы
       const smallTalk = matchSmallTalkReply(
@@ -802,6 +801,28 @@ export function App() {
       );
       if (smallTalk) {
         reply(smallTalk, 'local');
+        return;
+      }
+
+      const recentTurns = state.history
+        .slice(0, 2)
+        .reverse()
+        .map((entry) => ({ role: entry.role, content: entry.text }));
+      const ragContext = knowledgeMatch
+        ? [{ query: knowledgeMatch.query, answer: knowledgeMatch.answer, scope: knowledgeMatch.scope }]
+        : [];
+      const llmAnswer = await generateLocalReply({
+        prompt: cleaned,
+        assistantName: activeDevice.assistantName,
+        ragContext,
+        history: recentTurns,
+      }).catch(() => null);
+      if (llmAnswer) {
+        reply(llmAnswer, 'local');
+        return;
+      }
+      if (knowledgeMatch) {
+        reply(knowledgeMatch.answer, 'local');
         return;
       }
 

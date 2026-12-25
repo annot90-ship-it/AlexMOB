@@ -1,0 +1,70 @@
+import type { KnowledgeScope } from '../types';
+
+interface NativeLlmBridge {
+  isModelAvailable?: () => boolean;
+  generate: (prompt: string, systemPrompt: string, historyJson: string, requestId: string) => boolean;
+}
+
+interface LocalReplyInput {
+  prompt: string;
+  assistantName: string;
+  ragContext: Array<{ query: string; answer: string; scope: KnowledgeScope }>;
+  history: Array<{ role: 'user' | 'assistant'; content: string }>;
+}
+
+function getNativeLlmBridge(): NativeLlmBridge | null {
+  if (typeof window === 'undefined') return null;
+  const bridge = (window as unknown as { AlexNativeLLM?: NativeLlmBridge }).AlexNativeLLM;
+  if (!bridge || typeof bridge.generate !== 'function') return null;
+  try {
+    if (typeof bridge.isModelAvailable === 'function' && !bridge.isModelAvailable()) return null;
+  } catch {
+    return null;
+  }
+  return bridge;
+}
+
+export function generateLocalReply(input: LocalReplyInput): Promise<string | null> {
+  const bridge = getNativeLlmBridge();
+  if (!bridge) return Promise.resolve(null);
+
+  const requestId = `alex-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+  const systemPrompt = [
+    `Ты — русскоязычный офлайн-помощник «${input.assistantName.trim() || 'Алекс'}».`,
+    'Отвечай по-русски, кратко, понятно и по существу.',
+    'Не утверждай, что выполнил действие на устройстве. Команды устройства выполняются отдельно детерминированными обработчиками.',
+    'Используй факты из контекста памяти только если они относятся к вопросу. Не выдумывай факты.',
+    input.ragContext.length
+      ? `Факты из личной памяти или общей библиотеки знаний:\n${input.ragContext.map((item) => `Вопрос: ${item.query}\nОтвет: ${item.answer}\nИсточник: ${item.scope === 'private' ? 'личная память' : 'общая библиотека'}`).join('\n\n')}`
+      : 'Подходящих фактов в локальной библиотеке не найдено.',
+  ].join('\n\n');
+
+  return new Promise((resolve) => {
+    let settled = false;
+    const finish = (value: string | null) => {
+      if (settled) return;
+      settled = true;
+      window.removeEventListener('alex-llm-result', onResult);
+      window.clearTimeout(timeout);
+      resolve(value);
+    };
+    const onResult = (event: Event) => {
+      const detail = (event as CustomEvent<{ requestId: string; text?: string; error?: string | null }>).detail;
+      if (!detail || detail.requestId !== requestId) return;
+      finish(detail.error ? null : (detail.text?.trim() || null));
+    };
+    const timeout = window.setTimeout(() => finish(null), 120000);
+    window.addEventListener('alex-llm-result', onResult);
+    try {
+      const started = bridge.generate(
+        input.prompt,
+        systemPrompt,
+        JSON.stringify(input.history.slice(-2)),
+        requestId
+      );
+      if (!started) finish(null);
+    } catch {
+      finish(null);
+    }
+  });
+}
