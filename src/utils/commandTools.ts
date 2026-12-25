@@ -355,6 +355,7 @@ const APP_ALIASES: Array<{ keys: string[]; tokens: string[] }> = [
   { keys: ['камера', 'камеру', 'camera'], tokens: ['camera'] },
   { keys: ['галерея', 'галерею', 'фотографии', 'фото', 'gallery', 'photos'], tokens: ['gallery', 'photos'] },
   { keys: ['калькулятор', 'calculator'], tokens: ['calculator'] },
+  { keys: ['проводник', 'файловый менеджер', 'файлы', 'file manager', 'my files'], tokens: ['file', 'files', 'fileexplorer', 'documentsui', 'myfiles'] },
   { keys: ['карты', 'яндекс карты', 'гугл карты', 'навигатор', 'maps'], tokens: ['maps', 'navi', '2gis'] },
   { keys: ['музыка', 'музыку', 'music', 'спотифай', 'spotify'], tokens: ['music', 'spotify', 'zvuk'] },
   { keys: ['часы', 'будильник', 'clock'], tokens: ['clock', 'deskclock', 'alarm'] },
