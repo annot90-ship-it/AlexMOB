@@ -940,7 +940,8 @@ export function SettingsView({
               const started = configureNativeWake(
                 nextAuto,
                 device.assistantName.trim() || 'Алекс',
-                wakeChargingOnly
+                wakeChargingOnly,
+                device.voice.presetId
               );
               setWakeRunning(nextAuto && started);
             }}
@@ -972,13 +973,15 @@ export function SettingsView({
                 configureNativeWake(
                   true,
                   device.assistantName.trim() || 'Алекс',
-                  next
+                  next,
+                  device.voice.presetId
                 );
               } else {
                 configureNativeWake(
                   false,
                   device.assistantName.trim() || 'Алекс',
-                  next
+                  next,
+                  device.voice.presetId
                 );
               }
             }}
