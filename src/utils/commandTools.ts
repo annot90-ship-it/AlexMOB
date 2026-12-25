@@ -514,14 +514,14 @@ export function parseCloseAndOpenAppCommand(text: string): ParsedAppSwitchComman
  * и «закрой одно приложение и открой другое».
  */
 export function parseSequentialCommands(text: string): string[] | null {
-  const clean = text.trim();
+  const clean = text.trim().replace(/^(?:сначала|сперва)\s+/i, '');
   if (!clean || parseCloseAndOpenAppCommand(clean)) return null;
   if (parseOpenAppCommand(clean)?.wantsScrollAfter) return null;
 
   const commandLead =
     '(?:открой|запусти|закрой|сверни|выйди|нажми|кликни|тапни|выбери|пролистни|пролистай|прокрути|листай|поставь|напомни|позвони|передай|скажи|напиши|отправь|домой|назад|недавние|останови|выгрузи|прекрати|выключи|включи|переключи|заверши|положи)';
   const separator = new RegExp(
-    `(?:[,;]\\s*(?:(?:и\\s+)?(?:затем|потом|после\\s+этого)\\s*)?|\\s+(?:(?:и\\s+)?(?:затем|потом|после\\s+этого)|и)\\s+)(?=${commandLead}(?:\\s|$))`,
+    `(?:[,;]\\s*(?:(?:(?:и|а)\\s+)?(?:затем|потом|после\\s+этого|следом)\\s*)?|\\s+(?:(?:(?:и|а)\\s+)?(?:затем|потом|после\\s+этого|следом)|и)\\s+)(?=${commandLead}(?:\\s|$))`,
     'gi'
   );
   const startPattern = new RegExp(`^${commandLead}(?:\\s|$)`, 'i');
