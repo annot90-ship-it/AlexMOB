@@ -87,6 +87,14 @@ public class AlexNativeAppsBridge {
             launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
             appContext.startActivity(launch);
             if (!packageName.trim().equals(appContext.getPackageName())) {
+                String targetPackage = packageName.trim().toLowerCase(java.util.Locale.ROOT);
+                if (targetPackage.contains("tiktok")
+                        || targetPackage.contains("musically")
+                        || targetPackage.contains("trill")
+                        || targetPackage.contains("youtube")) {
+                    AlexNativeLlmBridge.unloadActiveModel();
+                    AlexWakeWordService.enterAppLaunchCooldown();
+                }
                 android.app.ActivityManager manager =
                         (android.app.ActivityManager) appContext.getSystemService(Context.ACTIVITY_SERVICE);
                 if (manager != null) {
