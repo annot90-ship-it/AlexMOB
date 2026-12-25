@@ -4,7 +4,7 @@
  * а также игнорируют незнакомые поля от будущих версий приложения.
  */
 
-export const ALEX_APP_VERSION = '0.13.1';
+export const ALEX_APP_VERSION = '0.13.5';
 export const ALEX_WIFI_PROTOCOL_VERSION = 1;
 export const ALEX_MIN_SUPPORTED_PROTOCOL = 0;
 

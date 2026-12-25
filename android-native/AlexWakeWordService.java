@@ -13,6 +13,8 @@ import android.content.IntentFilter;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.content.pm.ServiceInfo;
+import android.media.AudioManager;
+import android.media.ToneGenerator;
 import android.os.BatteryManager;
 import android.os.Build;
 import android.os.Bundle;
@@ -23,11 +25,14 @@ import android.os.PowerManager;
 import android.speech.RecognitionListener;
 import android.speech.RecognizerIntent;
 import android.speech.SpeechRecognizer;
+import android.speech.tts.TextToSpeech;
+import android.speech.tts.UtteranceProgressListener;
 
 import androidx.core.app.NotificationCompat;
 import androidx.core.content.ContextCompat;
 
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.Locale;
 
 /**
@@ -58,12 +63,19 @@ public final class AlexWakeWordService extends Service {
     private static final long RESTART_BUSY_MS = 1600L;
     private static final long RESTART_ERROR_MS = 2600L;
     private static final long YIELD_CHECK_MS = 1200L;
+    private static final long FOLLOW_UP_WINDOW_MS = 10_000L;
+    private static final long FOLLOW_UP_RESTART_MS = 220L;
+    private static final long TTS_SAFETY_MS = 1800L;
 
     private static volatile boolean running = false;
 
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private SpeechRecognizer recognizer;
     private PowerManager.WakeLock wakeLock;
+    private TextToSpeech tts;
+    private volatile boolean ttsReady = false;
+    private volatile boolean awaitingTts = false;
+    private long followUpUntilMs = 0L;
     private boolean powerReceiverRegistered = false;
     private boolean isListening = false;
     private boolean wakeHandledThisCycle = false;
@@ -148,6 +160,7 @@ public final class AlexWakeWordService extends Service {
         running = true;
         createNotificationChannel();
         registerPowerReceiver();
+        initTts();
     }
 
     @Override
@@ -178,8 +191,11 @@ public final class AlexWakeWordService extends Service {
     @Override
     public void onDestroy() {
         running = false;
+        awaitingTts = false;
+        followUpUntilMs = 0L;
         mainHandler.removeCallbacksAndMessages(null);
         destroyRecognizer();
+        shutdownTts();
         releaseWakeLock();
         unregisterPowerReceiver();
         super.onDestroy();
@@ -370,11 +386,132 @@ public final class AlexWakeWordService extends Service {
             scheduleRestart(RESTART_ERROR_MS);
             return;
         }
+        if (awaitingTts) {
+            return;
+        }
         if (isListening) return;
 
         // Обновляем WakeLock при необходимости.
         acquireWakeLock();
         startRecognizerOnce();
+    }
+
+    private boolean isInFollowUp() {
+        return followUpUntilMs > 0L && System.currentTimeMillis() < followUpUntilMs;
+    }
+
+    private void initTts() {
+        try {
+            tts = new TextToSpeech(this, status -> {
+                if (status == TextToSpeech.SUCCESS && tts != null) {
+                    try {
+                        tts.setLanguage(new Locale("ru", "RU"));
+                        tts.setSpeechRate(1.04f);
+                        ttsReady = true;
+                    } catch (Throwable ignored) {
+                        ttsReady = false;
+                    }
+                } else {
+                    ttsReady = false;
+                }
+            });
+        } catch (Throwable ignored) {
+            ttsReady = false;
+        }
+    }
+
+    private void shutdownTts() {
+        ttsReady = false;
+        if (tts != null) {
+            try {
+                tts.stop();
+            } catch (Throwable ignored) {
+            }
+            try {
+                tts.shutdown();
+            } catch (Throwable ignored) {
+            }
+            tts = null;
+        }
+    }
+
+    private void playWakeChime(boolean doubleChime) {
+        new Thread(() -> {
+            ToneGenerator tone = null;
+            try {
+                tone = new ToneGenerator(AudioManager.STREAM_MUSIC, 60);
+                tone.startTone(ToneGenerator.TONE_PROP_BEEP, 95);
+                if (doubleChime) {
+                    Thread.sleep(110);
+                    tone.startTone(ToneGenerator.TONE_PROP_ACK, 120);
+                }
+                Thread.sleep(160);
+            } catch (Throwable ignored) {
+            } finally {
+                if (tone != null) {
+                    try {
+                        tone.release();
+                    } catch (Throwable ignored) {
+                    }
+                }
+            }
+        }).start();
+    }
+
+    private void speakAckAndThen(String text, Runnable after) {
+        awaitingTts = true;
+        final boolean[] done = new boolean[]{false};
+        final Runnable finish = () -> {
+            if (done[0]) return;
+            done[0] = true;
+            awaitingTts = false;
+            mainHandler.post(after);
+        };
+        mainHandler.postDelayed(finish, TTS_SAFETY_MS);
+
+        if (!ttsReady || tts == null) {
+            mainHandler.postDelayed(finish, 260L);
+            return;
+        }
+        try {
+            final String uttId = "alex_wake_ack_" + System.currentTimeMillis();
+            tts.setOnUtteranceProgressListener(new UtteranceProgressListener() {
+                @Override
+                public void onStart(String utteranceId) {}
+
+                @Override
+                public void onDone(String utteranceId) {
+                    if (uttId.equals(utteranceId)) {
+                        mainHandler.postDelayed(finish, 120L);
+                    }
+                }
+
+                @Override
+                public void onError(String utteranceId) {
+                    if (uttId.equals(utteranceId)) {
+                        mainHandler.post(finish);
+                    }
+                }
+            });
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+                Bundle params = new Bundle();
+                params.putInt(TextToSpeech.Engine.KEY_PARAM_STREAM, AudioManager.STREAM_MUSIC);
+                int res = tts.speak(text, TextToSpeech.QUEUE_FLUSH, params, uttId);
+                if (res != TextToSpeech.SUCCESS) {
+                    mainHandler.postDelayed(finish, 240L);
+                }
+            } else {
+                HashMap<String, String> map = new HashMap<>();
+                map.put(TextToSpeech.Engine.KEY_PARAM_UTTERANCE_ID, uttId);
+                map.put(TextToSpeech.Engine.KEY_PARAM_STREAM, String.valueOf(AudioManager.STREAM_MUSIC));
+                int res = tts.speak(text, TextToSpeech.QUEUE_FLUSH, map);
+                if (res != TextToSpeech.SUCCESS) {
+                    mainHandler.postDelayed(finish, 240L);
+                }
+            }
+        } catch (Throwable ignored) {
+            mainHandler.postDelayed(finish, 240L);
+        }
     }
 
     private void startRecognizerOnce() {
@@ -409,32 +546,31 @@ public final class AlexWakeWordService extends Service {
                         return;
                     }
                     if (error == SpeechRecognizer.ERROR_RECOGNIZER_BUSY) {
-                        scheduleRestart(RESTART_BUSY_MS);
+                        scheduleRestart(isInFollowUp() ? 700L : RESTART_BUSY_MS);
                         return;
                     }
                     if (error == SpeechRecognizer.ERROR_NO_MATCH
                             || error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT) {
-                        scheduleRestart(RESTART_NORMAL_MS);
+                        // В режиме ожидания команды продолжаем слушать, не обрывая микрофон.
+                        scheduleRestart(isInFollowUp() ? FOLLOW_UP_RESTART_MS : RESTART_NORMAL_MS);
                         return;
                     }
-                    scheduleRestart(RESTART_ERROR_MS);
+                    scheduleRestart(isInFollowUp() ? 900L : RESTART_ERROR_MS);
                 }
 
                 @Override
                 public void onPartialResults(Bundle partialResults) {
-                    if (wakeHandledThisCycle) return;
+                    if (wakeHandledThisCycle || isInFollowUp()) return;
                     ArrayList<String> matches =
                             partialResults.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION);
                     if (matches != null && !matches.isEmpty()) {
                         String heard = matches.get(0);
-                        // На частичном результате срабатываем, только если услышали чёткое имя с командой
-                        // или одно слово имени — чтобы не дёргаться лишний раз.
+                        // На частичном результате реагируем сразу только на голое обращение «Алекс».
                         String cmd = extractCommandIfWakeWord(heard, getWakeWord(AlexWakeWordService.this));
                         if (cmd != null && cmd.isEmpty()) {
                             wakeHandledThisCycle = true;
                             destroyRecognizer();
-                            handleWakeActivation("");
-                            scheduleRestart(1800L);
+                            handleBareWakeWithAck();
                         }
                     }
                 }
@@ -447,15 +583,34 @@ public final class AlexWakeWordService extends Service {
                     destroyRecognizer();
                     if (!wakeHandledThisCycle && matches != null && !matches.isEmpty()) {
                         String heard = matches.get(0);
+                        if (isInFollowUp()) {
+                            wakeHandledThisCycle = true;
+                            followUpUntilMs = 0L;
+                            String stripped = extractCommandIfWakeWord(heard, getWakeWord(AlexWakeWordService.this));
+                            String commandToRun = stripped != null ? stripped : heard.trim();
+                            if (commandToRun.isEmpty()) {
+                                handleBareWakeWithAck();
+                            } else {
+                                playWakeChime(false);
+                                handleWakeActivation(commandToRun);
+                                scheduleRestart(1500L);
+                            }
+                            return;
+                        }
                         String cmd = extractCommandIfWakeWord(heard, getWakeWord(AlexWakeWordService.this));
                         if (cmd != null) {
                             wakeHandledThisCycle = true;
-                            handleWakeActivation(cmd);
-                            scheduleRestart(1800L);
+                            if (cmd.isEmpty()) {
+                                handleBareWakeWithAck();
+                            } else {
+                                playWakeChime(false);
+                                handleWakeActivation(cmd);
+                                scheduleRestart(1600L);
+                            }
                             return;
                         }
                     }
-                    scheduleRestart(RESTART_NORMAL_MS);
+                    scheduleRestart(isInFollowUp() ? FOLLOW_UP_RESTART_MS : RESTART_NORMAL_MS);
                 }
 
                 @Override
@@ -469,6 +624,10 @@ public final class AlexWakeWordService extends Service {
             intent.putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true);
             intent.putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1);
             intent.putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true);
+            // Комфортная пауза, чтобы микрофон не обрывался, пока пользователь думает.
+            intent.putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 3200L);
+            intent.putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 2300L);
+            intent.putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, 2200L);
 
             isListening = true;
             recognizer.startListening(intent);
@@ -538,6 +697,17 @@ public final class AlexWakeWordService extends Service {
             }
         }
         return null;
+    }
+
+    private void handleBareWakeWithAck() {
+        mainHandler.removeCallbacks(restartRunnable);
+        playWakeChime(true);
+        // Сначала короткий «билинь» и «Я слушаю», потом 10 секунд слушаем команду без обрыва!
+        speakAckAndThen("Я слушаю", () -> {
+            if (!running || !isEnabled(this)) return;
+            followUpUntilMs = System.currentTimeMillis() + FOLLOW_UP_WINDOW_MS;
+            ensureListeningLoop();
+        });
     }
 
     private void handleWakeActivation(String command) {

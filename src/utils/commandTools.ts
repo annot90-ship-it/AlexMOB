@@ -90,10 +90,14 @@ export function findOfflineGuide(
   return bestScore > 0 ? best : null;
 }
 
-export function parseTimerCommand(text: string): { durationSec: number; label: string } | null {
-  const lower = text.toLowerCase();
+export function parseTimerCommand(text: string): {
+  durationSec: number;
+  label: string;
+  fallbackTargetName?: string;
+} | null {
+  const lower = text.toLowerCase().replace(/ё/g, 'е');
   const match = lower.match(
-    /(?:таймер|напомни|поставь таймер)\s*(?:на|через)?\s*(\d+)\s*(секунд[а-яё]*|сек\.?|с(?=\s|$|[,.!?])|минут[а-яё]*|мин\.?|м(?=\s|$|[,.!?])|час[а-яё]*|ч\.?(?=\s|$|[,.!?]))?(.*)$/i
+    /(?:поставь\s+)?(?:таймер|напоминани[а-я]*|напомни|будильник)(?:\s+мне)?\s*(?:на|через)?\s*(\d+)\s*(секунд[а-я]*|сек\.?|с(?=\s|$|[,.!?])|минут[а-я]*|мин\.?|м(?=\s|$|[,.!?])|час[а-я]*|ч\.?(?=\s|$|[,.!?]))?(.*)$/i
   );
   if (!match) return null;
 
@@ -106,14 +110,35 @@ export function parseTimerCommand(text: string): { durationSec: number; label: s
   else if (unit.startsWith('ч')) multiplier = 3600;
 
   const durationSec = Math.min(amount * multiplier, 24 * 3600);
-  const tail = (match[3] ?? '')
-    .trim()
-    .replace(/^(чтобы|чтоб|сказать|про|о том что)\s+/i, '')
+  let tail = (match[3] ?? '').trim();
+
+  let fallbackTargetName: string | undefined;
+  const escalationRegex =
+    /(?:[,.;]\s*|\s+)если\s+(?:я\s+)?(?:не\s+откликн[а-я]*|не\s+отвеч[а-я]*|не\s+подтверд[а-я]*|промолч[а-я]*|не\s+услыш[а-я]*).*?(?:отправ[а-я]*|напиш[а-я]*|сообщ[а-я]*|переда[а-я]*|перенаправ[а-я]*|перешл[а-я]*|переключ[а-я]*|предупред[а-я]*)(?:\s+(?:сообщение|уведомление|тревогу|будильник|напоминание|таймер))?(?:\s+(?:на|в|для|к))?(?:\s+(?:другое\s+приложение|другой\s+телефон|другого\s+помощника|другому\s+помощнику|подключенн[а-я]*\s+помощник[а-я]*|помощника|помощнику|устройство|приложение|контакт|телефон))?(?:\s+(?:в\s+сети|по\s+wi-?fi|с\s+назв[а-я]*|под\s+назв[а-я]*|по\s+имени|имени|названием))?\s+([а-яa-z0-9][а-яa-z0-9\s-]{1,40})[.!?]*$/i;
+  const escMatch = tail.match(escalationRegex);
+  if (escMatch) {
+    const rawName = escMatch[1]
+      .replace(/\s+(?:пожалуйста|спасибо)$/i, '')
+      .trim();
+    if (rawName.length >= 2) {
+      fallbackTargetName = rawName.charAt(0).toUpperCase() + rawName.slice(1);
+    }
+    tail = tail.slice(0, escMatch.index).trim();
+  }
+
+  tail = tail
+    .replace(/^[,\s:;.\-—]+/, '')
+    .replace(
+      /^(?:и\s+)?(?:скажи(?:\s+мне)?(?:\s+что)?|напомни(?:\s+мне)?(?:\s+что)?|чтобы|чтоб|сказать|про|о\s+том\s+что|что)\s+/i,
+      ''
+    )
+    .replace(/[,.;\s]+$/, '')
     .trim();
 
   return {
     durationSec,
     label: tail ? tail.charAt(0).toUpperCase() + tail.slice(1) : 'Время вышло',
+    ...(fallbackTargetName ? { fallbackTargetName } : {}),
   };
 }
 
@@ -213,7 +238,7 @@ export function matchSmallTalkReply(
     clean.includes('чем поможешь') ||
     /^(помощь|помоги|нужна помощь|справка)$/.test(clean)
   ) {
-    return 'Я умею открывать приложения (например, скажите «открой TikTok» или «тикток открой»), листать экран («пролистни», «дальше», «назад»), ставить таймеры, считать примеры, читать входящие сообщения и просто разговаривать. Фоновый отклик по имени и клики внутри меню других приложений пока в разработке.';
+    return 'Я умею открывать приложения («открой TikTok»), закрывать их («закрой тикток», «домой»), листать экран («пролистни страницу», «дальше», «назад»), нажимать кнопки («нажми настройки»), ставить таймеры, считать, читать подсказки из окна «i» и отвечать по имени в фоне. Скажите «останови модель» для освобождения памяти или «прекрати работу» для ждущего режима.';
   }
 
   if (
@@ -292,20 +317,23 @@ export function parsePageSwipeCommand(
     .replace(/\s+/g, ' ')
     .trim();
   if (
-    /^(дальше|дальше давай|следующая|следующую|следующее|листай|листай вниз|листай дальше|пролистни|пролистай|пролистать|прокрути|прокрути вниз|подтяни|подтяни вниз|вниз|еще)$/.test(
+    /^(?:(?:давай|а ну|пожалуйста)\s+)?(?:вернись|верни назад|назад|предыдущ[а-я]*|вверх|выше|листай\s+вверх|листай\s+назад|пролистни\s+вверх|пролистни\s+назад|пролистай\s+вверх|пролистай\s+назад|перелистни\s+вверх|перелистни\s+назад|пролесни\s+вверх|пролесни\s+назад|прокрути\s+вверх|прокрути\s+назад|подтяни\s+вверх|подтяни\s+назад)(?:\s+(?:страниц[а-я]*|видео|ролик[а-я]*|ленту|экран|пожалуйста))?$/.test(
       clean
-    )
-  ) {
-    return { direction: 'up', count: 1 };
-  }
-  if (
-    /^(вернись|верни назад|назад|предыдущая|предыдущую|предыдущее|вверх|выше|листай вверх|листай назад|пролистни вверх|пролистай вверх|пролистай назад|прокрути вверх|подтяни вверх)$/.test(
+    ) ||
+    /^(?:пролистни|пролистай|перелистни|пролесни|прокрути|подтяни|листай)\s+(?:страниц[а-я]*|видео|ролик[а-я]*|ленту|экран)\s+(?:вверх|выше|назад)$/.test(
       clean
     )
   ) {
     return { direction: 'down', count: 1 };
   }
-  const match = clean.match(/(?:на )?(\d{1,2}) (?:страниц\w* |видео |ролик\w* )?(выше|ниже|вверх|вниз|вперед|назад)/);
+  if (
+    /^(?:(?:давай|а ну|ну ка|пожалуйста)\s+)?(?:дальше|следующ[а-я]*|листай|пролистни|пролистай|пролистать|перелистни|перелистай|пролесни|пролестай|про\s+листни|про\s+листай|прокрути|прокрутить|подтяни|свайпни|крути|еще)(?:\s+(?:страниц[а-я]*|видео|ролик[а-я]*|ленту|лента|экран|вниз|дальше|вперед|давай|пожалуйста))*$/.test(
+      clean
+    )
+  ) {
+    return { direction: 'up', count: 1 };
+  }
+  const match = clean.match(/(?:на )?(\d{1,2}) (?:страниц[а-я]* |видео |ролик[а-я]* )?(выше|ниже|вверх|вниз|вперед|назад)/);
   if (!match) return null;
   const count = Math.max(1, Math.min(20, Number(match[1])));
   const dirWord = match[2];
@@ -538,19 +566,35 @@ export function parseGlobalNavCommand(
     clean === 'домой' ||
     clean === 'на главную' ||
     clean === 'рабочий стол' ||
-    clean === 'главный экран'
+    clean === 'главный экран' ||
+    clean === 'сверни' ||
+    clean === 'сверни приложение' ||
+    clean === 'сверни программу' ||
+    clean === 'закрой приложение' ||
+    clean === 'закрой программу' ||
+    /^(закрой|выйди из|выход из|убери|сверни)\s+(?:приложение\s+|программу\s+)?(тикток|тиктока|тик ток|тик тока|tiktok|ютуб|ютуба|youtube|телеграм|телеграма|телеграмм|ватсап|ватсапа|whatsapp|вк|вконтакте|хром|браузер|программу|прогу|приложение|все|это)$/.test(
+      clean
+    )
   ) {
     return 'home';
   }
   if (
     clean === 'выйди' ||
     clean === 'выйти' ||
+    clean === 'выход' ||
     clean === 'закрой' ||
-    clean === 'шаг назад'
+    clean === 'закрой окно' ||
+    clean === 'закрой видео' ||
+    clean === 'шаг назад' ||
+    clean === 'вернись в меню'
   ) {
     return 'back';
   }
-  if (clean === 'недавние' || clean === 'список приложений') {
+  if (
+    clean === 'недавние' ||
+    clean === 'список приложений' ||
+    clean === 'открытые приложения'
+  ) {
     return 'recents';
   }
   return null;
@@ -565,6 +609,83 @@ export function parseScreenClickCommand(text: string): string | null {
   const target = match[1].trim();
   if (!target || target.length < 2) return null;
   return target;
+}
+
+export type LearnCommand =
+  | { kind: 'save_last'; scope: 'public' | 'private' }
+  | { kind: 'save_pair'; query: string; answer: string; scope: 'public' | 'private' }
+  | { kind: 'fix_last'; answer: string; scope: 'public' | 'private' };
+
+/**
+ * Распознаёт голосовое обучение:
+ * - «запомни это», «запомни этот ответ», «запомни в общую», «запомни в личную»
+ * - «исправь ответ: …», «правильный ответ: …»
+ * - «запомни: вопрос — ответ» / «запомни что X это Y» / «запомни, <факт>»
+ */
+export function parseLearnCommand(text: string): LearnCommand | null {
+  const raw = text.trim();
+  if (!raw) return null;
+  const lower = raw.toLowerCase().replace(/ё/g, 'е').replace(/\s+/g, ' ').trim();
+
+  // Определяем явно указанную область памяти; по умолчанию — «private» (безопаснее).
+  let scope: 'public' | 'private' = 'private';
+  if (/(?:в\s+общ[а-я]*|для\s+всех|общая\s+база|общую\s+память)/.test(lower)) {
+    scope = 'public';
+  } else if (/(?:в\s+личн[а-я]*|только\s+мне|личная\s+база|личную\s+память)/.test(lower)) {
+    scope = 'private';
+  }
+
+  const cleanScopeTail = (s: string) =>
+    s
+      .replace(
+        /\s*(?:в\s+общ[а-я]*|в\s+личн[а-я]*|для\s+всех|только\s+мне|общая\s+база|личная\s+база|в\s+память)\s*[.!?]*$/i,
+        ''
+      )
+      .trim();
+
+  // 1. Сохранить последний диалог: «запомни это», «сохрани ответ», «запомни в общую»
+  if (
+    /^(?:запомни|сохрани)(?:\s+(?:это|этот\s+ответ|ответ|разговор|последний\s+ответ))?(?:\s+(?:в\s+общ[а-я]*|в\s+личн[а-я]*|для\s+всех|только\s+мне|в\s+память|общую\s+память|личную\s+память))*[.!?]*$/i.test(
+      lower
+    ) &&
+    lower !== 'запомни' &&
+    lower !== 'сохрани'
+  ) {
+    return { kind: 'save_last', scope };
+  }
+
+  // 2. Исправить последний ответ: «исправь ответ: ...» / «правильный ответ: ...»
+  const fixMatch = raw.match(
+    /^(?:исправь\s+ответ|правильный\s+ответ|запомни\s+правильно)\s*[:\-—,]\s*(.+)$/i
+  );
+  if (fixMatch) {
+    const answer = cleanScopeTail(fixMatch[1]);
+    if (answer.length >= 2) {
+      return { kind: 'fix_last', answer, scope };
+    }
+  }
+
+  // 3. Запомнить новую пару или факт: «запомни: ...» / «запомни, ...» / «запомни что ...»
+  const learnMatch = raw.match(/^(?:запомни|запиши\s+в\s+память)\s*(?:что\s+|[:\-—,]+\s*|\s+)(.+)$/i);
+  if (learnMatch) {
+    let body = cleanScopeTail(learnMatch[1]).replace(/^[,\s:;\-—]+/, '').trim();
+    if (!body || body.length < 3) return null;
+
+    // Разделитель «вопрос — ответ» / «вопрос это ответ» / «вопрос = ответ»
+    const pairDash = body.match(/^(.{3,120}?)\s+(?:—|–|-|=|это)\s+(.{2,})$/i);
+    if (pairDash) {
+      const q = pairDash[1].trim().replace(/[?!.]+$/, '');
+      const a = pairDash[2].trim();
+      if (q.length >= 3 && a.length >= 2) {
+        return { kind: 'save_pair', query: q, answer: a, scope };
+      }
+    }
+
+    // Одиночный факт («запомни: код от домофона 1234» → query = сам факт, answer = сам факт)
+    return { kind: 'save_pair', query: body, answer: body, scope };
+  }
+
+  return null;
 }
 
 export function parsePowerCommand(

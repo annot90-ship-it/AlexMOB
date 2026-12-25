@@ -95,6 +95,9 @@ export interface TimerItem {
   repeatStep: number;
   nextRepeatInSec: number;
   createdAt: number;
+  fallbackTargetName?: string;
+  fallbackTargetDeviceId?: string;
+  fallbackSent?: boolean;
 }
 
 export interface NoteItem {

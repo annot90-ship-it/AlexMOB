@@ -52,6 +52,7 @@ import {
   formatPoliteMessage,
   matchSmallTalkReply,
   parseGlobalNavCommand,
+  parseLearnCommand,
   parseOpenAppCommand,
   parsePowerCommand,
   parseScreenClickCommand,
@@ -115,10 +116,18 @@ export function App() {
     new Set(state.messages.map((m) => m.id))
   );
   const timersRef = useRef<TimerItem[]>(state.timers);
+  const peersRef = useRef<DeviceProfile[]>(state.peers);
+  const handleSendMessageRef = useRef<
+    (toDeviceId: string, rawText: string, politeness: PolitenessLevel) => void
+  >(() => {});
 
   useEffect(() => {
     timersRef.current = state.timers;
   }, [state.timers]);
+
+  useEffect(() => {
+    peersRef.current = state.peers;
+  }, [state.peers]);
 
   const { engine } = useMemo(() => createAssistantRuntime(OFFLINE_GUIDES), []);
 
@@ -521,7 +530,14 @@ export function App() {
     stopSpeaking();
   }, [activeCall, state.peers, activeDevice.id]);
 
+  useEffect(() => {
+    handleSendMessageRef.current = (toDeviceId, rawText, politeness) => {
+      handleSendMessage(toDeviceId, rawText, politeness);
+    };
+  }, [handleSendMessage]);
+
   // Таймеры с голосовым повтором 10 -> 20 -> 30 сек до подтверждения
+  // и эскалацией сообщения другому устройству Алекса по Wi-Fi, если пользователь не откликнулся.
   useEffect(() => {
     const intervalId = window.setInterval(() => {
       const currentTimers = timersRef.current;
@@ -529,6 +545,11 @@ export function App() {
 
       let speechToTrigger: string | null = null;
       let changed = false;
+      let escalationToSend: {
+        peerId?: string;
+        targetName: string;
+        label: string;
+      } | null = null;
       const greet = activeDevice.ownerGreeting.trim()
         ? `${activeDevice.ownerGreeting.trim()}, `
         : '';
@@ -553,6 +574,24 @@ export function App() {
         if (timer.status === 'ringing') {
           changed = true;
           if (timer.nextRepeatInSec <= 1) {
+            // Если все повторы (10 -> 20 -> 30 сек) прошли без ответа — отправляем предупреждение.
+            if (
+              timer.repeatStep >= 2 &&
+              timer.fallbackTargetName &&
+              !timer.fallbackSent
+            ) {
+              escalationToSend = {
+                peerId: timer.fallbackTargetDeviceId,
+                targetName: timer.fallbackTargetName,
+                label: timer.label,
+              };
+              return {
+                ...timer,
+                fallbackSent: true,
+                repeatStep: 2,
+                nextRepeatInSec: 30,
+              };
+            }
             const nextStep = Math.min(2, timer.repeatStep + 1);
             const nextGap = nextStep === 1 ? 20 : 30;
             if (!speechToTrigger) {
@@ -574,13 +613,34 @@ export function App() {
         setState((prev) => ({ ...prev, timers: nextTimers }));
       }
 
+      if (escalationToSend) {
+        const esc: { peerId?: string; targetName: string; label: string } =
+          escalationToSend;
+        const peerList = peersRef.current;
+        const matchedPeer =
+          (esc.peerId ? peerList.find((p) => p.id === esc.peerId) : null) ??
+          findTargetDevice(esc.targetName, peerList, activeDevice.id);
+        if (matchedPeer) {
+          handleSendMessageRef.current(
+            matchedPeer.id,
+            `Внимание! Нет отклика на таймер: ${esc.label}. Пожалуйста, проверьте.`,
+            state.settings.politenessDefault
+          );
+          speechToTrigger = `Вы не откликнулись. Отправляю предупреждение контакту ${
+            matchedPeer.assistantName || matchedPeer.ownerName || esc.targetName
+          }.`;
+        } else {
+          speechToTrigger = `Вы не откликнулись на таймер «${esc.label}», но устройство «${esc.targetName}» не найдено в списке чатов по Wi-Fi.`;
+        }
+      }
+
       if (speechToTrigger) {
         speakForDevice(activeDevice, speechToTrigger, true);
       }
     }, 1000);
 
     return () => window.clearInterval(intervalId);
-  }, [activeDevice, speakForDevice]);
+  }, [activeDevice, speakForDevice, state.settings.politenessDefault]);
 
   const handleAckTimer = useCallback(
     (timerId: string) => {
@@ -680,7 +740,7 @@ export function App() {
               : globalNav === 'back'
                 ? 'Возвращаюсь на шаг назад.'
                 : 'Открываю список открытых приложений.'
-            : 'Чтобы я мог возвращаться домой и закрывать окна, один раз включите службу «Алекс — управление экраном» в Настройках.',
+            : 'Чтобы я мог возвращаться домой, закрывать программы и листать экран, один раз включите «Алекс — управление экраном» в настройках телефона (раздел Специальные возможности). Кнопка перехода есть в Настройках Алекса.',
           'tool'
         );
         return;
@@ -853,9 +913,12 @@ export function App() {
         }
       }
 
-      // Таймер
+      // Таймер (в том числе напоминание с эскалацией другому устройству по Wi-Fi)
       const parsedTimer = parseTimerCommand(cleaned);
       if (parsedTimer) {
+        const matchedFallbackPeer = parsedTimer.fallbackTargetName
+          ? findTargetDevice(parsedTimer.fallbackTargetName, state.peers, activeDevice.id)
+          : null;
         const timer: TimerItem = {
           id: `timer-${Date.now()}`,
           label: parsedTimer.label,
@@ -865,9 +928,30 @@ export function App() {
           repeatStep: 0,
           nextRepeatInSec: 10,
           createdAt: Date.now(),
+          ...(parsedTimer.fallbackTargetName
+            ? {
+                fallbackTargetName: parsedTimer.fallbackTargetName,
+                ...(matchedFallbackPeer
+                  ? { fallbackTargetDeviceId: matchedFallbackPeer.id }
+                  : {}),
+                fallbackSent: false,
+              }
+            : {}),
         };
         setState((prev) => ({ ...prev, timers: [timer, ...prev.timers] }));
-        reply(`Поставил таймер: ${parsedTimer.label}. Озвучу голосом.`);
+        if (parsedTimer.fallbackTargetName) {
+          reply(
+            matchedFallbackPeer
+              ? `Поставил напоминание через ${parsedTimer.durationSec} сек: ${parsedTimer.label}. Если не откликнетесь, отправлю предупреждение устройству «${
+                  matchedFallbackPeer.assistantName ||
+                  matchedFallbackPeer.ownerName ||
+                  parsedTimer.fallbackTargetName
+                }».`
+              : `Поставил напоминание через ${parsedTimer.durationSec} сек: ${parsedTimer.label}. Внимание: контакт «${parsedTimer.fallbackTargetName}» пока не добавлен в список устройств по домашнему Wi-Fi.`
+          );
+        } else {
+          reply(`Поставил таймер: ${parsedTimer.label}. Озвучу голосом.`);
+        }
         return;
       }
 
@@ -942,6 +1026,78 @@ export function App() {
           reply(result, 'tool');
           return;
         }
+      }
+
+      // Голосовое самообучение: «запомни это», «запомни: вопрос — ответ», «исправь ответ: …»
+      const learnCmd = parseLearnCommand(cleaned);
+      if (learnCmd) {
+        const scopeLabel = learnCmd.scope === 'public' ? 'общую память' : 'личную память';
+        if (learnCmd.kind === 'save_last') {
+          const lastUser = state.history.find((h) => h.role === 'user');
+          const lastAssistant = state.history.find((h) => h.role === 'assistant');
+          if (!lastUser || !lastAssistant) {
+            reply(
+              'Пока нечего запоминать — сначала задайте вопрос и получите ответ.',
+              'tool'
+            );
+            return;
+          }
+          try {
+            await saveOwnerKnowledgePair({
+              query: lastUser.text,
+              answer: lastAssistant.text,
+              scope: learnCmd.scope,
+            });
+            reply(
+              `Запомнил последний ответ в ${scopeLabel}.${
+                learnCmd.scope === 'private'
+                  ? ' Чтобы делиться им, скажите «запомни в общую».'
+                  : ''
+              }`,
+              'tool'
+            );
+          } catch {
+            reply('Не удалось сохранить в память телефона. Попробуйте ещё раз.', 'tool');
+          }
+          return;
+        }
+        if (learnCmd.kind === 'fix_last') {
+          const lastUser = state.history.find((h) => h.role === 'user');
+          if (!lastUser) {
+            reply(
+              'Пока нет предыдущего вопроса, чтобы исправить ответ.',
+              'tool'
+            );
+            return;
+          }
+          try {
+            await saveOwnerKnowledgePair({
+              query: lastUser.text,
+              answer: learnCmd.answer,
+              scope: learnCmd.scope,
+            });
+            reply(`Исправил и запомнил в ${scopeLabel}: «${learnCmd.answer}».`, 'tool');
+          } catch {
+            reply('Не удалось сохранить исправление. Попробуйте ещё раз.', 'tool');
+          }
+          return;
+        }
+        try {
+          await saveOwnerKnowledgePair({
+            query: learnCmd.query,
+            answer: learnCmd.answer,
+            scope: learnCmd.scope,
+          });
+          reply(
+            learnCmd.query === learnCmd.answer
+              ? `Запомнил в ${scopeLabel}: «${learnCmd.answer}».`
+              : `Запомнил в ${scopeLabel}: на «${learnCmd.query}» отвечать «${learnCmd.answer}».`,
+            'tool'
+          );
+        } catch {
+          reply('Не удалось сохранить в память телефона. Попробуйте ещё раз.', 'tool');
+        }
+        return;
       }
 
       // Честное объяснение для сложных многошаговых действий внутри чужих приложений

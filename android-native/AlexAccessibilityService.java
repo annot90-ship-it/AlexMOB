@@ -13,6 +13,8 @@ import android.graphics.Path;
 import android.graphics.PixelFormat;
 import android.graphics.Rect;
 import android.graphics.drawable.GradientDrawable;
+import android.media.AudioManager;
+import android.media.ToneGenerator;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
@@ -184,6 +186,37 @@ public final class AlexAccessibilityService extends AccessibilityService {
         return service != null && service.isListening;
     }
 
+    private static boolean isHomePhrase(String clean) {
+        if (clean.equals("домой") || clean.equals("на главную") || clean.equals("рабочий стол")
+                || clean.equals("главный экран") || clean.equals("сверни")
+                || clean.equals("сверни приложение") || clean.equals("сверни программу")
+                || clean.equals("закрой приложение") || clean.equals("закрой программу")) {
+            return true;
+        }
+        return clean.matches("^(закрой|выйди из|выход из|убери|сверни)\\s+(?:приложение\\s+|программу\\s+)?(тикток|тиктока|тик ток|тик тока|tiktok|ютуб|ютуба|youtube|телеграм|телеграма|телеграмм|ватсап|ватсапа|whatsapp|вк|вконтакте|хром|браузер|программу|прогу|приложение|все|это)$");
+    }
+
+    private static boolean isBackPhrase(String clean) {
+        return clean.equals("выйди") || clean.equals("выйти") || clean.equals("выход")
+                || clean.equals("закрой") || clean.equals("закрой окно")
+                || clean.equals("закрой видео") || clean.equals("шаг назад")
+                || clean.equals("вернись в меню");
+    }
+
+    private static boolean isRecentsPhrase(String clean) {
+        return clean.equals("недавние") || clean.equals("список приложений")
+                || clean.equals("открытые приложения");
+    }
+
+    private static boolean isSwipePrevPhrase(String clean) {
+        return clean.matches("^(?:(?:давай|а ну|пожалуйста)\\s+)?(?:вернись|верни назад|назад|предыдущ[а-я]*|вверх|выше|листай\\s+вверх|листай\\s+назад|пролистни\\s+вверх|пролистни\\s+назад|пролистай\\s+вверх|пролистай\\s+назад|перелистни\\s+вверх|перелистни\\s+назад|пролесни\\s+вверх|пролесни\\s+назад|прокрути\\s+вверх|прокрути\\s+назад|подтяни\\s+вверх|подтяни\\s+назад)(?:\\s+(?:страниц[а-я]*|видео|ролик[а-я]*|ленту|экран|пожалуйста))?$")
+                || clean.matches("^(?:пролистни|пролистай|перелистни|пролесни|прокрути|подтяни|листай)\\s+(?:страниц[а-я]*|видео|ролик[а-я]*|ленту|экран)\\s+(?:вверх|выше|назад)$");
+    }
+
+    private static boolean isSwipeNextPhrase(String clean) {
+        return clean.matches("^(?:(?:давай|а ну|ну ка|пожалуйста)\\s+)?(?:дальше|следующ[а-я]*|листай|пролистни|пролистай|пролистать|перелистни|перелистай|пролесни|пролестай|про\\s+листни|про\\s+листай|прокрути|прокрутить|подтяни|свайпни|крути|еще)(?:\\s+(?:страниц[а-я]*|видео|ролик[а-я]*|ленту|лента|экран|вниз|дальше|вперед|давай|пожалуйста))*$");
+    }
+
     public static boolean executeCommandFromWake(String raw) {
         AlexAccessibilityService service = instance;
         if (service == null || raw == null || raw.trim().isEmpty()) return false;
@@ -192,12 +225,8 @@ public final class AlexAccessibilityService extends AccessibilityService {
                 .replaceAll("[!?.…,;:«»\"()]+", " ")
                 .replaceAll("\\s+", " ")
                 .trim();
-        if (clean.equals("домой") || clean.equals("на главную") || clean.equals("рабочий стол")
-                || clean.equals("главный экран") || clean.equals("выйди") || clean.equals("выйти")
-                || clean.equals("закрой") || clean.equals("шаг назад")
-                || clean.equals("недавние") || clean.equals("список приложений")
-                || clean.matches("^(дальше|дальше давай|следующая|следующую|следующее|листай|листай вниз|листай дальше|пролистни|пролистай|пролистать|прокрути|прокрути вниз|подтяни|подтяни вниз|вниз|еще)$")
-                || clean.matches("^(вернись|верни назад|назад|предыдущая|предыдущую|предыдущее|вверх|выше|листай вверх|листай назад|пролистни вверх|пролистай вверх|пролистай назад|прокрути вверх|подтяни вверх)$")
+        if (isHomePhrase(clean) || isBackPhrase(clean) || isRecentsPhrase(clean)
+                || isSwipePrevPhrase(clean) || isSwipeNextPhrase(clean)
                 || COUNT_SWIPE_PATTERN.matcher(clean).find()
                 || clean.startsWith("нажми ") || clean.startsWith("кликни ")
                 || clean.startsWith("тапни ") || clean.startsWith("выбери ")) {
@@ -445,7 +474,27 @@ public final class AlexAccessibilityService extends AccessibilityService {
             showStatusPill("На телефоне нет распознавания речи", 2800);
             return;
         }
+        playOverlayChime();
         startOverlayListening();
+    }
+
+    private void playOverlayChime() {
+        new Thread(() -> {
+            ToneGenerator tone = null;
+            try {
+                tone = new ToneGenerator(AudioManager.STREAM_MUSIC, 55);
+                tone.startTone(ToneGenerator.TONE_PROP_BEEP, 90);
+                Thread.sleep(130);
+            } catch (Throwable ignored) {
+            } finally {
+                if (tone != null) {
+                    try {
+                        tone.release();
+                    } catch (Throwable ignored) {
+                    }
+                }
+            }
+        }).start();
     }
 
     private void startOverlayListening() {
@@ -508,6 +557,8 @@ public final class AlexAccessibilityService extends AccessibilityService {
             intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, "ru-RU");
             intent.putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1);
             intent.putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true);
+            intent.putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 3000L);
+            intent.putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 2200L);
 
             isListening = true;
             updateFloatingButtonColor();
@@ -552,33 +603,31 @@ public final class AlexAccessibilityService extends AccessibilityService {
         if (clean.isEmpty()) return;
 
         // 1. Системная навигация
-        if (clean.equals("домой") || clean.equals("на главную") || clean.equals("рабочий стол")
-                || clean.equals("главный экран")) {
+        if (isHomePhrase(clean)) {
             performGlobalAction(GLOBAL_ACTION_HOME);
-            showStatusPill("Домой", 1400);
+            showStatusPill("Закрываю / Домой", 1400);
             return;
         }
-        if (clean.equals("выйди") || clean.equals("выйти") || clean.equals("закрой")
-                || clean.equals("шаг назад")) {
+        if (isBackPhrase(clean)) {
             performGlobalAction(GLOBAL_ACTION_BACK);
             showStatusPill("Назад", 1400);
             return;
         }
-        if (clean.equals("недавние") || clean.equals("список приложений")) {
+        if (isRecentsPhrase(clean)) {
             performGlobalAction(GLOBAL_ACTION_RECENTS);
             showStatusPill("Недавние приложения", 1400);
             return;
         }
 
-        // 2. Перелистывание экрана / видео
-        if (clean.matches("^(дальше|дальше давай|следующая|следующую|следующее|листай|листай вниз|листай дальше|пролистни|пролистай|пролистать|прокрути|прокрути вниз|подтяни|подтяни вниз|вниз|еще)$")) {
-            boolean ok = dispatchSwipe("up", 1);
-            showStatusPill(ok ? "Дальше" : "Не удалось пролистнуть", 1300);
-            return;
-        }
-        if (clean.matches("^(вернись|верни назад|назад|предыдущая|предыдущую|предыдущее|вверх|выше|листай вверх|листай назад|пролистни вверх|пролистай вверх|пролистай назад|прокрути вверх|подтяни вверх)$")) {
+        // 2. Перелистывание экрана / видео (сначала проверяем «назад/вверх», потом «дальше/вниз»)
+        if (isSwipePrevPhrase(clean)) {
             boolean ok = dispatchSwipe("down", 1);
             showStatusPill(ok ? "Назад" : "Не удалось пролистнуть", 1300);
+            return;
+        }
+        if (isSwipeNextPhrase(clean)) {
+            boolean ok = dispatchSwipe("up", 1);
+            showStatusPill(ok ? "Дальше" : "Не удалось пролистнуть", 1300);
             return;
         }
         Matcher m = COUNT_SWIPE_PATTERN.matcher(clean);

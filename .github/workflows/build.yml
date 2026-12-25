@@ -384,12 +384,30 @@ jobs:
             ./gradlew assembleDebug --no-daemon
           fi
 
+      - name: Переименование APK (AlexMOB + версия + номер сборки)
+        run: |
+          set -e
+          VERSION_NAME=$(python3 -c 'import json; print(json.loads(open("package.json", encoding="utf-8").read())["version"])')
+          SAFE_VERSION=$(echo "$VERSION_NAME" | tr -cd 'A-Za-z0-9._-')
+          RUN_NUM="${GITHUB_RUN_NUMBER:-1}"
+          APK_NAME="AlexMOB-v${SAFE_VERSION}-b${RUN_NUM}.apk"
+          OUT_DIR="$GITHUB_WORKSPACE/android/app/build/outputs/apk-named"
+          mkdir -p "$OUT_DIR"
+          if [ -f "$GITHUB_WORKSPACE/android/app/build/outputs/apk/release/app-release.apk" ]; then
+            cp "$GITHUB_WORKSPACE/android/app/build/outputs/apk/release/app-release.apk" "$OUT_DIR/$APK_NAME"
+          elif [ -f "$GITHUB_WORKSPACE/android/app/build/outputs/apk/debug/app-debug.apk" ]; then
+            cp "$GITHUB_WORKSPACE/android/app/build/outputs/apk/debug/app-debug.apk" "$OUT_DIR/$APK_NAME"
+          else
+            echo "Готовый APK не найден!" >&2
+            exit 1
+          fi
+          echo "ARTIFACT_NAME=AlexMOB-v${SAFE_VERSION}-b${RUN_NUM}" >> "$GITHUB_ENV"
+          echo "Собран файл: $APK_NAME"
+
       - name: Выгрузка готового APK в артефакты
         uses: actions/upload-artifact@v4
         with:
-          name: alexmob-android-apk
-          path: |
-            android/app/build/outputs/apk/release/app-release.apk
-            android/app/build/outputs/apk/debug/app-debug.apk
+          name: ${{ env.ARTIFACT_NAME }}
+          path: android/app/build/outputs/apk-named/*.apk
           if-no-files-found: error
           retention-days: 30
