@@ -274,13 +274,15 @@ export function App() {
     configureNativeWake(
       shouldListenWake,
       activeDevice.assistantName.trim() || 'Алекс',
-      chargingOnly
+      chargingOnly,
+      activeDevice.voice.presetId
     );
   }, [
     state.settings.activationMode,
     state.settings.listeningEnabled,
     state.settings.micEnabled,
     activeDevice.assistantName,
+    activeDevice.voice.presetId,
   ]);
 
   // Подписка на события пробуждения из фоновой службы AlexWakeWordService
@@ -1173,25 +1175,23 @@ export function App() {
           new Promise<null>((resolve) => window.setTimeout(() => resolve(null), 1500)),
         ]);
 
+        if (knowledgeMatch) {
+          reply(knowledgeMatch.answer, 'local');
+          return;
+        }
+
         const recentTurns = [
-          ...state.history.slice(0, 1).reverse().map((entry) => ({ role: entry.role, content: entry.text })),
+          ...state.history.slice(0, 2).reverse().map((entry) => ({ role: entry.role, content: entry.text })),
           { role: 'user' as const, content: cleaned },
         ];
-        const ragContext = knowledgeMatch
-          ? [{ query: knowledgeMatch.query, answer: knowledgeMatch.answer, scope: knowledgeMatch.scope }]
-          : [];
         const llmAnswer = await generateLocalReply({
           prompt: cleaned,
           assistantName: activeDevice.assistantName,
-          ragContext,
+          ragContext: [],
           history: recentTurns,
         }).catch(() => null);
         if (llmAnswer) {
           reply(llmAnswer, 'local');
-          return;
-        }
-        if (knowledgeMatch) {
-          reply(knowledgeMatch.answer, 'local');
           return;
         }
 
