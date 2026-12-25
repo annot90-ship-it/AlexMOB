@@ -690,3 +690,11 @@ Workflow `.github/workflows/build-golden-dialogue-library.yml` скачивае�
 - **Не трогать:** зависание TikTok/ANR остаётся отложенной отдельной задачей.
 
 - Дополнительная точечная правка доставки фоновых событий: `AlexNativeWakeBridge.dispatchWakeEvent()` теперь повторяет попытку до 12 раз с интервалом 250 мс, если обработчик `window.__alexOnWakeEvent` ещё не зарегистрирован в WebView. Это закрывает гонку между запуском Activity/WebView и подпиской React. Новый commit: `09f66999157a95ab590e54210cdaca0e66e0c402`.
+
+
+## Релиз 0.14.0 — голосовой цикл и фоновая устойчивость (2026-12-25)
+- Версия поднята с 0.13.5 до 0.14.0 после внесения трёх согласованных групп правок: блокировка самопрослушивания, transient Audio Focus MAY_DUCK, устойчивость фонового распознавания и доставки событий.
+- Дополнительно WebView wake-event delivery повторяется до 12 раз с интервалом 250 мс, пока React-обработчик не станет доступен.
+- В релиз включены изменения в `AlexWakeWordService.java`, `AlexNativeTtsBridge.java`, `AlexAccessibilityService.java`, `AlexNativeWakeBridge.java`, `package.json`, `AI_PROMPT.md`, `HISTORY.md`.
+- Проверка веб-части в Actions run #133 прошла успешно. Android job этого запуска ещё выполняется и собран на исходной версии 0.13.5 до последней правки доставки событий. Итоговую проверку всей версии 0.14.0 выполняет новый Actions run после изменения package.json; APK не объявлять готовым до успешного Android job и наличия артефакта.
+- Ограничения остаются: Android SpeechRecognizer, а не персональная KWS; образцы голоса не обучают модель; системное «Я слушаю» не использует выбранный Piper preset; ducking зависит от стороннего приложения. TikTok ANR отложен.
