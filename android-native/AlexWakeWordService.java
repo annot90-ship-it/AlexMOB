@@ -812,7 +812,7 @@ public final class AlexWakeWordService extends Service {
     private String normalizeWakeText(String value) {
         return value.toLowerCase(Locale.ROOT)
                 .replace('ё', 'е')
-                .replaceAll("[!?.…,;:«»\\"()]+", " ")
+                .replaceAll("[!?.…,;:«»\"()]+", " ")
                 .replaceAll("\\s+", " ")
                 .trim();
     }
