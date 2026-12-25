@@ -236,3 +236,11 @@
 - Подробный отчёт: reports/semantic-search-relevance-review-2026-12-25.md.
 - Решение: RuBERT/HNSW/IVF-PQ не интегрировать в runtime, 500k shortlist не импортировать как готовую золотую базу. Следующий безопасный эксперимент — benchmark-only гибрид lexical + semantic ranking и reject/fallback, оценить те же probes вручную; приложение и его логика не меняются.
 - Не менялись код приложения, workflow, библиотека, личная память, настройки, контакты и версия 0.10.0. Этап — только анализ artifact и документация.
+
+
+### Гибридный lexical + semantic benchmark — 2026-12-25
+- В tools/benchmark_rubert_tiny2.py добавлен экспериментальный hybrid_probe_results.json для прежних 20 контрольных запросов: 70% exact cosine score + 30% overlap токенов; выдаются hybrid top-5 и lexical fallback top-5.
+- Добавлен rejection/fallback флаг с временными порогами top-1 cosine >= 0.55 и lexical overlap >= 0.12. Это benchmark-проверка, не логика AlexMOB и не утверждённый порог ответа.
+- Изменён только benchmark script; приложение/runtime, библиотека, IndexedDB, workflow, контакты, личная память и версия 0.10.0 не затрагивались.
+- Commit: b0ac898735dc951cdfe3ada4e3054caffc89f82d. GitHub Actions push-run запущен автоматически; его статус/артефакт нужно проверить перед оценкой результата.
+- Следующий шаг: получить artifact, сравнить hybrid/fallback top-5 на всех 20 probes с исходными результатами и обновить отчёт по фактам.
