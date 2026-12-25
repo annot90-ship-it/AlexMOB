@@ -41,7 +41,7 @@ public final class AlexNativeLlmBridge {
     private static final int CONTEXT_SIZE = 1024;
     private static final int CPU_THREADS = 3;
     private static final int MAX_TOKENS = 120;
-    private static final long IDLE_TIMEOUT_SECONDS = 45L;
+    private static final long IDLE_TIMEOUT_SECONDS = 90L;
 
     private final WeakReference<Activity> activityRef;
     private final WeakReference<WebView> webViewRef;
@@ -175,16 +175,6 @@ public final class AlexNativeLlmBridge {
 
     @JavascriptInterface
     public void unloadModel() {
-        cancelIdleUnload();
-        if (destroyed.get()) return;
-        try {
-            worker.execute(this::releaseCurrentModel);
-        } catch (RuntimeException ignored) {
-        }
-    }
-
-    /** Called by MainActivity.onPause(). Release is serialized after any active inference. */
-    public void onPause() {
         cancelIdleUnload();
         if (destroyed.get()) return;
         try {

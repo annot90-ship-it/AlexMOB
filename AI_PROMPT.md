@@ -360,3 +360,13 @@ Workflow `.github/workflows/build-golden-dialogue-library.yml` скачивае�
 - После этой правки запущен run 109 (51767171730). Веб TypeScript/build — success; Android job создан и пока queued. APK artifact ещё не проверен.
 - Предыдущая ошибка MainActivity.onPause() (protected/public) исправлена commit a3927f44f1c17a215d1f7d91ad8c9a7d70308b59. В run 108 именно checked InterruptedException была следующей и единственной выявленной ошибкой Java-компиляции.
 - Следующий точный шаг: проверить Android job run 109 и наличие alexmob-android-apk. Не переходить к GGUF downloader/RAG/UI, пока сборка текущего моста не пройдёт.
+
+
+### Этап 1 плана 0.11.0 — сохранение LLM в фоне и idle timeout 90 секунд — 2026-12-25
+
+- Run 109 (51767171730) завершён успешно: TypeScript/web job success, Android APK job success, опубликованы alexmob-web-dist и alexmob-android-apk (APK artifact id 17840699256, размер 221670196 bytes).
+- Этим подтверждена базовая сборка нативного llama-android bridge.
+- Этап 1: убран вызов принудительной выгрузки LLM из MainActivity.onPause() и удалён соответствующий метод моста; сворачивание приложения больше не выгружает модель. Таймер IDLE_TIMEOUT_SECONDS изменён с 45 на 90 секунд. При каждом новом generate прежний таймер отменяется; после завершения ответа запускается новый 90-секундный таймер.
+- Параметры модели оставлены без изменений: context 1024, CPU threads 3, max tokens 120.
+- Следующий шаг: проверить GitHub Actions APK build для этого изменения. Только после успешной сборки переходить к этапу 2 — загрузка/импорт GGUF, SHA-256 и прогресс.
+- Целевая версия всего набора изменений — 0.11.0; номер приложения не повышать до завершения согласованных этапов и финальной проверки.

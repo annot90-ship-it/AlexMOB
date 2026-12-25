@@ -29,14 +29,6 @@ public class MainActivity extends BridgeActivity {
     }
 
     @Override
-    public void onPause() {
-        if (llmBridge != null) {
-            llmBridge.onPause();
-        }
-        super.onPause();
-    }
-
-    @Override
     public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults);
         if (speechBridge != null) {
