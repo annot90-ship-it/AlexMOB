@@ -524,7 +524,14 @@ public final class AlexNativeWifiBridge {
                 writer.flush();
 
                 BufferedReader reader = new BufferedReader(new InputStreamReader(socket.getInputStream(), StandardCharsets.UTF_8));
-                reader.readLine();
+                String ackLine = reader.readLine();
+                if (ackLine == null || ackLine.trim().isEmpty()) {
+                    throw new IllegalStateException("Второй телефон не подтвердил приём пакета");
+                }
+                JSONObject ack = new JSONObject(ackLine);
+                if (!ack.optBoolean("ok", false)) {
+                    throw new IllegalStateException(ack.optString("error", "Второй телефон отклонил пакет"));
+                }
             } catch (Throwable t) {
                 dispatchEvent("error", "Ошибка отправки по Wi-Fi (" + cleanIp + "): " + describeNetworkError(t, vpn), cleanIp);
             } finally {
