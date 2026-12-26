@@ -85,6 +85,24 @@ public final class AlexAccessibilityService extends AccessibilityService {
     private static final int PAUSE_MEDIA_KEY = 1;
     private static final int PAUSE_TIKTOK_TAP = 2;
 
+    private static final int MIN_AUTO_SWIPE_SEC = 3;
+    private static final int MAX_AUTO_SWIPE_SEC = 300;
+    private static final Pattern AUTO_SWIPE_CONTEXT_PATTERN = Pattern.compile(
+            "(?:лист|пролист|перелист|свайп|дальше|авто|видео|ролик|тикток|лент|экран)"
+    );
+    private static final Pattern AUTO_SWIPE_INTERVAL_PATTERN = Pattern.compile(
+            "кажд(?:ые|ую|ый)\\s+(?:(\\d{1,3})\\s+)?(секунд[а-я]*|сек|с(?=\\s|$)|минут[а-я]*|мин|полминут[а-я]*)"
+    );
+    private static final Pattern AUTO_SWIPE_EVERY_WORD_PATTERN = Pattern.compile(
+            "(?:через|раз\\s+в)\\s+(?:(\\d{1,3})\\s+)?(секунд[а-я]*|сек|с(?=\\s|$)|минут[а-я]*|мин)"
+    );
+    private static final Pattern AUTO_SWIPE_HALF_MIN_PATTERN = Pattern.compile(
+            "(?:раз\\s+в|через)\\s+полминут[а-я]*"
+    );
+    private static final Pattern STOP_AUTO_SWIPE_PATTERN = Pattern.compile(
+            "(?:останови|выключи|отключи|хватит|прекрати|не|стоп)\\s+(?:авто\\s*)?(?:(?:про|пере)\\s*)?(?:лист(?:ать|ание|ай|ывать|ывание|ывай)|скролл(?:ить|инг)?|свайп(?:ать|и)?)"
+    );
+
     private static volatile AlexAccessibilityService instance;
     private static volatile int activePauseMethod = PAUSE_NONE;
 
@@ -98,11 +116,52 @@ public final class AlexAccessibilityService extends AccessibilityService {
     private boolean isListening = false;
     private String currentPackage = "";
     private boolean longPressTriggered = false;
+    private int autoSwipeIntervalSec = 0;
+    private String autoSwipeTargetPkg = "";
+    private final Runnable autoSwipeRunnable = new Runnable() {
+        @Override
+        public void run() {
+            if (autoSwipeIntervalSec <= 0) return;
+            String activePkg = getActiveAppPackage();
+            if (autoSwipeTargetPkg != null && !autoSwipeTargetPkg.isEmpty()
+                    && activePkg != null && !activePkg.isEmpty()
+                    && !activePkg.equals(autoSwipeTargetPkg)) {
+                stopAutoSwipe(true);
+                return;
+            }
+            if (!isListening && activePauseMethod == PAUSE_NONE) {
+                dispatchSwipe("up", 1);
+            }
+            handler.postDelayed(this, autoSwipeIntervalSec * 1000L);
+        }
+    };
     private final Runnable hideStatusRunnable = this::hideStatusPill;
     private final Runnable longPressRunnable = () -> {
         longPressTriggered = true;
         openAlexApp();
     };
+
+    private static boolean isIgnoredSystemPackage(String pkg) {
+        return pkg == null || pkg.isEmpty()
+                || "com.android.systemui".equals(pkg)
+                || "android".equals(pkg);
+    }
+
+    private String getActiveAppPackage() {
+        try {
+            AccessibilityNodeInfo root = getRootInActiveWindow();
+            if (root != null) {
+                CharSequence rootPkg = root.getPackageName();
+                String resolved = rootPkg != null ? rootPkg.toString() : "";
+                root.recycle();
+                if (!isIgnoredSystemPackage(resolved)) {
+                    return resolved;
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        return currentPackage != null ? currentPackage : "";
+    }
 
     @Override
     protected void onServiceConnected() {
@@ -119,12 +178,25 @@ public final class AlexAccessibilityService extends AccessibilityService {
         if (event == null) return;
         if (event.getEventType() == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
             CharSequence pkg = event.getPackageName();
-            if (pkg != null) {
-                String pkgStr = pkg.toString();
-                if (!pkgStr.isEmpty() && !pkgStr.equals(currentPackage)) {
-                    currentPackage = pkgStr;
-                    handler.post(this::syncOverlayVisibility);
+            if (pkg == null) return;
+            String pkgStr = pkg.toString();
+            if (isIgnoredSystemPackage(pkgStr)) return;
+            // Игнорируем события от нашего собственного оверлея (кнопки микрофона и плашки статуса),
+            // иначе currentPackage подменяется на com.alexmob.assistant и кнопка сама себя удаляет.
+            if (getPackageName().equals(pkgStr)) {
+                CharSequence cls = event.getClassName();
+                String clsStr = cls != null ? cls.toString() : "";
+                if (!clsStr.contains("MainActivity")) {
+                    return;
                 }
+            }
+            if (!pkgStr.equals(currentPackage)) {
+                currentPackage = pkgStr;
+                if (autoSwipeIntervalSec > 0 && autoSwipeTargetPkg != null
+                        && !autoSwipeTargetPkg.isEmpty() && !pkgStr.equals(autoSwipeTargetPkg)) {
+                    handler.post(() -> stopAutoSwipe(true));
+                }
+                handler.post(this::syncOverlayVisibility);
             }
         }
     }
@@ -137,6 +209,7 @@ public final class AlexAccessibilityService extends AccessibilityService {
     @Override
     public void onDestroy() {
         if (instance == this) instance = null;
+        stopAutoSwipe(false);
         handler.removeCallbacksAndMessages(null);
         stopOverlayListening();
         removeOverlayViews();
@@ -147,12 +220,21 @@ public final class AlexAccessibilityService extends AccessibilityService {
         return instance != null;
     }
 
+    public static void stopAutoSwipeStatic() {
+        AlexAccessibilityService service = instance;
+        if (service != null) {
+            service.handler.post(() -> service.stopAutoSwipe(false));
+        }
+    }
+
     public static boolean isInAnotherApp() {
         AlexAccessibilityService service = instance;
-        if (service == null || service.currentPackage == null || service.currentPackage.isEmpty()) {
+        if (service == null) return false;
+        String activePkg = service.getActiveAppPackage();
+        if (activePkg == null || activePkg.isEmpty()) {
             return false;
         }
-        return !service.getPackageName().equals(service.currentPackage);
+        return !service.getPackageName().equals(activePkg);
     }
 
     public static void showOverlayHint(String text, long durationMs) {
@@ -202,10 +284,13 @@ public final class AlexAccessibilityService extends AccessibilityService {
         if (service == null || action == null) return false;
         switch (action.trim().toLowerCase(Locale.ROOT)) {
             case "back":
+                service.stopAutoSwipe(false);
                 return service.performGlobalAction(GLOBAL_ACTION_BACK);
             case "home":
+                service.stopAutoSwipe(false);
                 return service.performGlobalAction(GLOBAL_ACTION_HOME);
             case "recents":
+                service.stopAutoSwipe(false);
                 return service.performGlobalAction(GLOBAL_ACTION_RECENTS);
             default:
                 return false;
@@ -236,9 +321,13 @@ public final class AlexAccessibilityService extends AccessibilityService {
         if (context == null || activePauseMethod != PAUSE_NONE) return false;
         try {
             AudioManager am = (AudioManager) context.getApplicationContext().getSystemService(Context.AUDIO_SERVICE);
-            if (am == null || !am.isMusicActive()) return false;
+            if (am == null) return false;
+            boolean musicActive = am.isMusicActive();
             AlexAccessibilityService service = instance;
-            if (service != null && isTikTokPackage(service.currentPackage)) {
+            String activePkg = service != null ? service.getActiveAppPackage() : "";
+            Log.i(TAG, "pauseActiveMediaIfPlaying: pkg=" + activePkg + ", musicActive=" + musicActive);
+            if (!musicActive) return false;
+            if (service != null && isTikTokPackage(activePkg)) {
                 boolean tapped = service.dispatchCenterTap();
                 if (tapped) {
                     activePauseMethod = PAUSE_TIKTOK_TAP;
@@ -261,7 +350,7 @@ public final class AlexAccessibilityService extends AccessibilityService {
         try {
             if (method == PAUSE_TIKTOK_TAP) {
                 AlexAccessibilityService service = instance;
-                if (service != null && isTikTokPackage(service.currentPackage)) {
+                if (service != null && isTikTokPackage(service.getActiveAppPackage())) {
                     service.handler.post(service::dispatchCenterTap);
                 }
             } else if (method == PAUSE_MEDIA_KEY) {
@@ -378,8 +467,86 @@ public final class AlexAccessibilityService extends AccessibilityService {
         return clean.matches("^(?:(?:давай|а ну|ну ка|ну|пожалуйста)\\s+)?" + nextVerb + "(?:\\s+" + SWIPE_TRAIL_WORDS + ")*$");
     }
 
+    private static int parseAutoSwipeIntervalSec(String clean) {
+        if (clean == null || clean.isEmpty()) return 0;
+        if (!AUTO_SWIPE_CONTEXT_PATTERN.matcher(clean).find()) return 0;
+        Matcher m = AUTO_SWIPE_INTERVAL_PATTERN.matcher(clean);
+        if (!m.find()) {
+            m = AUTO_SWIPE_EVERY_WORD_PATTERN.matcher(clean);
+            if (!m.find()) {
+                if (AUTO_SWIPE_HALF_MIN_PATTERN.matcher(clean).find()) return 30;
+                if (clean.contains("пару секунд")) return 5;
+                return 0;
+            }
+        }
+        String numStr = m.group(1);
+        String unit = m.group(2) != null ? m.group(2) : "";
+        int value = 1;
+        if (numStr != null && !numStr.isEmpty()) {
+            try {
+                value = Integer.parseInt(numStr);
+            } catch (Throwable ignored) {
+                value = 1;
+            }
+        }
+        int seconds;
+        if (unit.startsWith("полмин")) {
+            seconds = 30;
+        } else if (unit.startsWith("мин")) {
+            seconds = value * 60;
+        } else {
+            seconds = value;
+        }
+        return Math.max(MIN_AUTO_SWIPE_SEC, Math.min(MAX_AUTO_SWIPE_SEC, seconds));
+    }
+
+    private static boolean isStopAutoSwipePhrase(String clean) {
+        if (clean == null || clean.isEmpty()) return false;
+        if (STOP_AUTO_SWIPE_PATTERN.matcher(clean).find()) return true;
+        return clean.matches(".*(?:авто\\s*пролистывани[а-я]*|авто\\s*листани[а-я]*|авто\\s*скролл[а-я]*).*")
+                && clean.matches(".*(?:стоп|останови|выключи|отключи|хватит|прекрати|убери).*");
+    }
+
+    public static boolean isAutoSwipeCommand(String raw) {
+        if (raw == null || raw.trim().isEmpty()) return false;
+        String clean = normalizeWakeCommand(raw);
+        return isStopAutoSwipePhrase(clean) || parseAutoSwipeIntervalSec(clean) > 0;
+    }
+
+    private static String formatIntervalRu(int sec) {
+        if (sec == 60) return "каждую минуту";
+        if (sec % 60 == 0) return "каждые " + (sec / 60) + " мин";
+        return "каждые " + sec + " сек";
+    }
+
+    private boolean startAutoSwipe(int sec) {
+        String activePkg = getActiveAppPackage();
+        if (activePkg == null || activePkg.isEmpty() || getPackageName().equals(activePkg)) {
+            return false;
+        }
+        handler.removeCallbacks(autoSwipeRunnable);
+        autoSwipeIntervalSec = Math.max(MIN_AUTO_SWIPE_SEC, Math.min(MAX_AUTO_SWIPE_SEC, sec));
+        autoSwipeTargetPkg = activePkg;
+        handler.postDelayed(autoSwipeRunnable, autoSwipeIntervalSec * 1000L);
+        return true;
+    }
+
+    private boolean stopAutoSwipe(boolean showHint) {
+        if (autoSwipeIntervalSec <= 0) return false;
+        autoSwipeIntervalSec = 0;
+        autoSwipeTargetPkg = "";
+        handler.removeCallbacks(autoSwipeRunnable);
+        if (showHint) {
+            showStatusPill("Автопролистывание остановлено", 1800);
+        }
+        return true;
+    }
+
     private static boolean isDirectWakeAction(String command) {
         if (command == null || command.isEmpty()) return false;
+        if (isStopAutoSwipePhrase(command) || parseAutoSwipeIntervalSec(command) > 0) {
+            return true;
+        }
         // Составное переключение приложений обрабатывает основной маршрутизатор.
         if (command.matches("^(?:закрой|сверни|выйди из|убери)\\s+.+\\s+и\\s+(?:открой|открыть|открыл|запусти|запустить|запустил|включи|включить|включил)\\s+.+$")) {
             return false;
@@ -471,7 +638,8 @@ public final class AlexAccessibilityService extends AccessibilityService {
 
     private void syncOverlayVisibility() {
         boolean enabled = isFloatingMicEnabled(this);
-        boolean insideAlex = getPackageName().equals(currentPackage);
+        String activePkg = getActiveAppPackage();
+        boolean insideAlex = getPackageName().equals(activePkg);
         boolean alexActive = MainActivity.isActivityAlive() || AlexWakeWordService.isRunning();
         if (!enabled || insideAlex || !alexActive) {
             stopOverlayListening();
@@ -682,8 +850,8 @@ public final class AlexAccessibilityService extends AccessibilityService {
             showStatusPill("На телефоне нет распознавания речи", 2800);
             return;
         }
-        playOverlayChime();
         pauseActiveMediaIfPlaying(this);
+        playOverlayChime();
         startOverlayListening();
     }
 
@@ -824,8 +992,30 @@ public final class AlexAccessibilityService extends AccessibilityService {
             return;
         }
 
+        // 0.5. Автопролистывание по таймеру (включение и остановка)
+        if (isStopAutoSwipePhrase(clean)) {
+            boolean wasActive = stopAutoSwipe(false);
+            resumeMediaIfPausedByAlex(this, true);
+            String msg = wasActive ? "Автопролистывание остановлено" : "Автопролистывание не было включено";
+            showStatusPill(msg, 1800);
+            AlexWakeWordService.appendWakeLog(this, displayHeard, msg, logOrigin);
+            return;
+        }
+        int autoSec = parseAutoSwipeIntervalSec(clean);
+        if (autoSec > 0) {
+            boolean started = startAutoSwipe(autoSec);
+            resumeMediaIfPausedByAlex(this, started);
+            String msg = started
+                    ? ("Автопролистывание: " + formatIntervalRu(autoSec))
+                    : "Сначала откройте TikTok или YouTube";
+            showStatusPill(msg, 2400);
+            AlexWakeWordService.appendWakeLog(this, displayHeard, msg, logOrigin);
+            return;
+        }
+
         // 1. Системная навигация
         if (isHomePhrase(clean)) {
+            stopAutoSwipe(false);
             resumeMediaIfPausedByAlex(this, false);
             performGlobalAction(GLOBAL_ACTION_HOME);
             showStatusPill("Закрываю / Домой", 1400);
@@ -833,6 +1023,7 @@ public final class AlexAccessibilityService extends AccessibilityService {
             return;
         }
         if (isBackPhrase(clean)) {
+            stopAutoSwipe(false);
             resumeMediaIfPausedByAlex(this, false);
             performGlobalAction(GLOBAL_ACTION_BACK);
             showStatusPill("Назад", 1400);
@@ -840,6 +1031,7 @@ public final class AlexAccessibilityService extends AccessibilityService {
             return;
         }
         if (isRecentsPhrase(clean)) {
+            stopAutoSwipe(false);
             resumeMediaIfPausedByAlex(this, false);
             performGlobalAction(GLOBAL_ACTION_RECENTS);
             showStatusPill("Недавние приложения", 1400);
@@ -913,6 +1105,7 @@ public final class AlexAccessibilityService extends AccessibilityService {
             }
             String launchedLabel = launchAppByVoiceQuery(target);
             if (launchedLabel != null) {
+                stopAutoSwipe(false);
                 String msg = "Открываю " + launchedLabel;
                 showStatusPill(msg, 1800);
                 AlexWakeWordService.appendWakeLog(this, displayHeard, msg, logOrigin);
@@ -940,6 +1133,7 @@ public final class AlexAccessibilityService extends AccessibilityService {
     private boolean executeCustomAction(String action, String displayHeard, String logOrigin) {
         switch (action) {
             case "tiktok_open": {
+                stopAutoSwipe(false);
                 resumeMediaIfPausedByAlex(this, false);
                 String launched = launchAppByVoiceQuery("tiktok");
                 String msg = launched != null ? ("Открываю " + launched) : "Не нашёл TikTok";
@@ -948,6 +1142,7 @@ public final class AlexAccessibilityService extends AccessibilityService {
                 return true;
             }
             case "youtube_open": {
+                stopAutoSwipe(false);
                 resumeMediaIfPausedByAlex(this, false);
                 String launched = launchAppByVoiceQuery("youtube");
                 String msg = launched != null ? ("Открываю " + launched) : "Не нашёл YouTube";
@@ -958,18 +1153,21 @@ public final class AlexAccessibilityService extends AccessibilityService {
             case "tiktok_close":
             case "youtube_close":
             case "sys_home":
+                stopAutoSwipe(false);
                 resumeMediaIfPausedByAlex(this, false);
                 performGlobalAction(GLOBAL_ACTION_HOME);
                 showStatusPill("Закрываю / Домой", 1400);
                 AlexWakeWordService.appendWakeLog(this, displayHeard, "Закрываю / Домой", logOrigin);
                 return true;
             case "sys_back":
+                stopAutoSwipe(false);
                 resumeMediaIfPausedByAlex(this, false);
                 performGlobalAction(GLOBAL_ACTION_BACK);
                 showStatusPill("Назад", 1400);
                 AlexWakeWordService.appendWakeLog(this, displayHeard, "Назад", logOrigin);
                 return true;
             case "sys_recents":
+                stopAutoSwipe(false);
                 resumeMediaIfPausedByAlex(this, false);
                 performGlobalAction(GLOBAL_ACTION_RECENTS);
                 showStatusPill("Недавние приложения", 1400);
@@ -995,7 +1193,7 @@ public final class AlexAccessibilityService extends AccessibilityService {
             }
             case "tiktok_pause":
                 resumeMediaIfPausedByAlex(this, false);
-                if (isTikTokPackage(currentPackage)) {
+                if (isTikTokPackage(getActiveAppPackage())) {
                     dispatchCenterTap();
                 } else {
                     sendMediaKey(this, KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE);

@@ -905,4 +905,17 @@ Workflow `.github/workflows/build-golden-dialogue-library.yml` скачивае�
 - **Инварианты:** версия остаётся `0.16.0`; `applicationId`, подпись и `versionCode` не менялись.
 
 
+## Изоляция оверлея, порядок паузы TikTok и автопролистывание (0.16.0) — 2026-12-26
+- **`AlexAccessibilityService.java`:**
+  - `currentPackage` нельзя обновлять событиями от `com.android.systemui`, `android` и собственного оверлея (игнорировать `getPackageName()`, если `className` не содержит `MainActivity`).
+  - Для проверки активного приложения в `syncOverlayVisibility()`, `isInAnotherApp()`, `pauseActiveMediaIfPlaying()`, `resumeMediaIfPausedByAlex()` и `tiktok_pause` использовать `getActiveAppPackage()` (с `getRootInActiveWindow()` + `recycle()`).
+  - Реализовано автопролистывание по таймеру (3–300 сек) через `parseAutoSwipeIntervalSec()` / `isStopAutoSwipePhrase()` / `startAutoSwipe()` / `stopAutoSwipe()` с пропуском тиков во время голосовой команды и автоостановкой при выходе из приложения, `HOME`/`BACK`/`RECENTS`, `onDestroy()` и в ждущем режиме (`stopAutoSwipeStatic()`).
+- **`AlexWakeWordService.java`:**
+  - В `handleBareWakeWithAck()` и `onPartialResults()` вызывать `AlexAccessibilityService.pauseActiveMediaIfPlaying(...)` **до** `requestTransientDuckFocus()` и сигнала; при фактической паузе ждать `380 мс` перед фразой «Я слушаю».
+  - В `stopSelfCleanly()` вызывать `AlexAccessibilityService.stopAutoSwipeStatic()`.
+  - Для команд автопролистывания управление возобновлением видео оставлять за `handleOverlayVoiceCommand()`.
+- **`src/utils/commandTraining.ts`:** добавлена справочная карточка `tiktok_auto_swipe` в папку `tiktok`.
+- **Инварианты:** версия остаётся `0.16.0`; `applicationId`, подпись и `versionCode` не менялись. Аппаратный тест на Redmi Note 8T обязателен после сборки APK в GitHub Actions.
+
+
 

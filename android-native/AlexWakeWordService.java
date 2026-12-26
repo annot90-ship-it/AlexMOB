@@ -362,6 +362,7 @@ public final class AlexWakeWordService extends Service {
 
     private void stopSelfCleanly() {
         running = false;
+        AlexAccessibilityService.stopAutoSwipeStatic();
         AlexAccessibilityService.requestOverlaySync();
         releaseAudioFocus();
         mainHandler.removeCallbacksAndMessages(null);
@@ -781,6 +782,7 @@ public final class AlexWakeWordService extends Service {
                         // На частичном результате реагируем сразу только на голое обращение «Алекс».
                         String cmd = extractCommandIfWakeWord(heard, getWakeWord(AlexWakeWordService.this));
                         if (cmd != null && !cmd.isEmpty()) {
+                            AlexAccessibilityService.pauseActiveMediaIfPlaying(AlexWakeWordService.this);
                             requestTransientDuckFocus();
                         }
                         if (cmd != null && cmd.isEmpty()) {
@@ -1003,10 +1005,11 @@ public final class AlexWakeWordService extends Service {
     private void handleBareWakeWithAck() {
         mainHandler.removeCallbacks(restartRunnable);
         mainHandler.removeCallbacks(followUpExpiryResumeRunnable);
+        // Сначала ставим медиа на паузу, пока не запросили audio focus и не сбился isMusicActive().
+        boolean paused = AlexAccessibilityService.pauseActiveMediaIfPlaying(this);
         requestTransientDuckFocus();
         playWakeChime(true);
-        AlexAccessibilityService.pauseActiveMediaIfPlaying(this);
-        // Сначала короткий сигнал и автопауза, затем подтверждение и почти мгновенный старт микрофона.
+        // Даём TikTok/плееру немного времени на фактическую паузу перед фразой «Я слушаю».
         mainHandler.postDelayed(() -> speakAckAndThen("Я слушаю", () -> {
             if (!running || !isEnabled(this)) {
                 AlexAccessibilityService.resumeMediaIfPausedByAlex(this, true);
@@ -1015,7 +1018,7 @@ public final class AlexWakeWordService extends Service {
             followUpUntilMs = System.currentTimeMillis() + FOLLOW_UP_WINDOW_MS;
             mainHandler.postDelayed(followUpExpiryResumeRunnable, FOLLOW_UP_WINDOW_MS + 1200L);
             ensureListeningLoop();
-        }), 260L);
+        }), paused ? 380L : 260L);
     }
 
     private void handleWakeActivation(String command) {
@@ -1047,7 +1050,12 @@ public final class AlexWakeWordService extends Service {
         //    выполняются сразу поверх открытого приложения (например, TikTok).
         if (!safeCmd.isEmpty() && AlexAccessibilityService.executeCommandFromWake(safeCmd)) {
             boolean isSwipe = AlexAccessibilityService.isSwipeWakeCommand(safeCmd);
+            boolean isAutoSwipe = AlexAccessibilityService.isAutoSwipeCommand(safeCmd);
             boolean leaves = AlexAccessibilityService.isLeavingAppCommand(safeCmd);
+            // Для автопролистывания управление возобновлением видео выполняет сам handleOverlayVoiceCommand().
+            if (isAutoSwipe) {
+                return;
+            }
             if (isSwipe && AlexAccessibilityService.isTikTokPausedByAlex()) {
                 AlexAccessibilityService.resumeMediaIfPausedByAlex(this, false);
             } else {
