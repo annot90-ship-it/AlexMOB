@@ -20,7 +20,7 @@
 В `.github/workflows/build.yml` при каждом push/PR в `main`/`master` выполняются:
 1. Проверка типов (`npm run lint`) и сборка веб-версии (`dist/`, артефакт `alexmob-web-dist`).
 2. Сборка подписанного **release APK** (имя `AlexMOB-v<version>-b<run_number>.apk`) через Capacitor 7 с:
-   - `versionName` из `package.json` (`0.16.0`) и автоматическим ростом `versionCode` (`100 + run_number`);
+   - `versionName` из `package.json` (`0.20.0`) и автоматическим ростом `versionCode` (`100 + run_number`);
    - обязательной постоянной подписью из секретов GitHub: `ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, `ANDROID_KEY_PASSWORD`;
    - иконками робота из `android-icons/mipmap-*`;
    - разрешениями микрофона, камеры, Wi-Fi, `FOREGROUND_SERVICE_MICROPHONE`, `WAKE_LOCK`, `POST_NOTIFICATIONS`, `QUERY_ALL_PACKAGES`, `FileProvider` и `alex_accessibility_service.xml`;
