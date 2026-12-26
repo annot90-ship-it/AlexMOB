@@ -1355,6 +1355,14 @@ export function App() {
     setScanStatusText('Прямое соединение Wi-Fi Direct отключено.');
   }, []);
 
+  const handleClearPeers = useCallback(() => {
+    pendingPairRequestsRef.current.clear();
+    setIncomingPairRequest(null);
+    setChatOpenPeerId(null);
+    setState((prev) => ({ ...prev, peers: [] }));
+    setScanStatusText('Список собеседников очищен. Для подключения найдите помощника и отправьте запрос.');
+  }, []);
+
   const handleRequestPair = useCallback(
     (peerId: string) => {
       const target = state.peers.find((p) => p.id === peerId);
@@ -3575,6 +3583,7 @@ export function App() {
             incomingPairRequest={incomingPairRequest}
             onRespondPairRequest={handleRespondPairRequest}
             onRequestPair={handleRequestPair}
+            onClearPeers={handleClearPeers}
             scanStatusText={scanStatusText}
             openPeerId={chatOpenPeerId}
             onPeerOpened={() => setChatOpenPeerId(null)}
