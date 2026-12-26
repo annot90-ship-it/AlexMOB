@@ -18,6 +18,7 @@ import {
   Search,
   Send,
   Square,
+  Trash2,
   Video,
   Wifi,
 } from 'lucide-react';
@@ -77,6 +78,7 @@ interface ChatViewProps {
   } | null;
   onRespondPairRequest?: (accepted: boolean) => void;
   onRequestPair?: (peerId: string) => void;
+  onClearPeers?: () => void;
   scanStatusText: string | null;
   openPeerId?: string | null;
   onPeerOpened?: () => void;
@@ -134,6 +136,7 @@ export function ChatView({
   incomingPairRequest = null,
   onRespondPairRequest,
   onRequestPair,
+  onClearPeers,
   scanStatusText,
   openPeerId = null,
   onPeerOpened,
@@ -580,14 +583,32 @@ export function ChatView({
       >
         <header className="flex items-center justify-between border-b border-[#EAF2FD] px-5 py-3.5">
           <h1 className="text-xl font-bold text-[#0B2242]">Чат</h1>
-          <button
-            type="button"
-            onClick={() => setSearchOpen((v) => !v)}
-            aria-label="Поиск"
-            className="flex h-10 w-10 items-center justify-center rounded-xl text-[#0E7BFF] hover:bg-[#EAF3FF]"
-          >
-            <Search className="h-5 w-5" />
-          </button>
+          <div className="flex items-center gap-1">
+            {onClearPeers && (
+              <button
+                type="button"
+                disabled={peers.length === 0}
+                onClick={() => {
+                  if (window.confirm('Очистить список собеседников? История сообщений останется.')) {
+                    onClearPeers();
+                  }
+                }}
+                aria-label="Очистить список собеседников"
+                title="Очистить список собеседников"
+                className="flex h-10 w-10 items-center justify-center rounded-xl text-[#6B85A6] hover:bg-[#EAF3FF] disabled:opacity-35"
+              >
+                <Trash2 className="h-5 w-5" />
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => setSearchOpen((v) => !v)}
+              aria-label="Поиск"
+              className="flex h-10 w-10 items-center justify-center rounded-xl text-[#0E7BFF] hover:bg-[#EAF3FF]"
+            >
+              <Search className="h-5 w-5" />
+            </button>
+          </div>
         </header>
 
         {searchOpen && (
@@ -878,8 +899,24 @@ export function ChatView({
                                   ? 'Домашний Wi-Fi'
                                   : 'Нажмите, чтобы написать'}
                         </p>
+                        {peer.isNativePeer && peer.ip && (
+                          <p className="mt-0.5 truncate font-mono text-[10px] text-[#7890AE]">
+                            {peer.ip}:{peer.port}
+                          </p>
+                        )}
                       </div>
                     </button>
+
+                    {peer.isNativePeer && !peer.allowed && (
+                      <button
+                        type="button"
+                        disabled={peer.pairStatus === 'pending_out'}
+                        onClick={() => onRequestPair?.(peer.id)}
+                        className="min-h-[34px] shrink-0 rounded-xl bg-[#0E7BFF] px-3 text-xs font-semibold text-white hover:bg-[#0066E6] disabled:opacity-45"
+                      >
+                        {peer.pairStatus === 'pending_out' ? 'Ожидание' : 'Запросить'}
+                      </button>
+                    )}
 
                     {(!peer.isNativePeer || peer.allowed) && (
                       <button
@@ -933,7 +970,9 @@ export function ChatView({
                         : 'онлайн · Wi-Fi'
                       : selectedPeer.pairStatus === 'pending_out'
                         ? 'ожидает ответа…'
-                        : 'не в сети'}
+                        : selectedPeer.isNativePeer
+                          ? 'найден · не подключён'
+                          : 'не в сети'}
                   </p>
                 </div>
               </div>
