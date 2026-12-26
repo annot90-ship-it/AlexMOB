@@ -67,6 +67,7 @@ interface NativeWifiBridge {
   startServerAndAdvertise?: (deviceJson: string) => boolean;
   stop?: () => void;
   discoverPeers?: () => boolean;
+  stopDiscovery?: () => void;
   startDirectDiscovery?: () => boolean;
   connectDirectPeer?: (deviceAddress: string) => boolean;
   disconnectDirect?: () => void;
@@ -220,6 +221,14 @@ export function stopNativeWifiServer(): void {
     getNativeWifiBridge()?.stop?.();
   } catch {
     // В браузере нативного Wi-Fi-сервера нет.
+  }
+}
+
+export function stopNativeWifiDiscovery(): void {
+  try {
+    getNativeWifiBridge()?.stopDiscovery?.();
+  } catch {
+    // Остановка поиска не должна прерывать работающий сервер входящих запросов.
   }
 }
 
