@@ -79,6 +79,8 @@ interface ChatViewProps {
   onRespondPairRequest?: (accepted: boolean) => void;
   onRequestPair?: (peerId: string) => void;
   onClearPeers?: () => void;
+  isWifiDiscoveryEnabled?: boolean;
+  onToggleWifiDiscovery?: () => void;
   scanStatusText: string | null;
   openPeerId?: string | null;
   onPeerOpened?: () => void;
@@ -137,6 +139,8 @@ export function ChatView({
   onRespondPairRequest,
   onRequestPair,
   onClearPeers,
+  isWifiDiscoveryEnabled = false,
+  onToggleWifiDiscovery,
   scanStatusText,
   openPeerId = null,
   onPeerOpened,
@@ -598,6 +602,17 @@ export function ChatView({
                 className="flex h-10 w-10 items-center justify-center rounded-xl text-[#6B85A6] hover:bg-[#EAF3FF] disabled:opacity-35"
               >
                 <Trash2 className="h-5 w-5" />
+              </button>
+            )}
+            {onToggleWifiDiscovery && (
+              <button
+                type="button"
+                onClick={onToggleWifiDiscovery}
+                aria-label={isWifiDiscoveryEnabled ? 'Выключить поиск Wi-Fi' : 'Включить поиск Wi-Fi'}
+                title={isWifiDiscoveryEnabled ? 'Поиск Wi-Fi включён' : 'Поиск Wi-Fi выключен'}
+                className={`flex h-10 w-10 items-center justify-center rounded-full transition-colors ${isWifiDiscoveryEnabled ? 'bg-[#E1F7EA] text-[#16834A]' : 'bg-[#F1F5FA] text-[#7890AE]'}`}
+              >
+                <Wifi className="h-5 w-5" />
               </button>
             )}
             <button
