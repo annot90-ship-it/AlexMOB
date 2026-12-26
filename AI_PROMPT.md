@@ -1041,3 +1041,11 @@ Workflow `.github/workflows/build-golden-dialogue-library.yml` скачивае�
 - **Изменённые файлы:** `src/App.tsx`, `src/components/ChatView.tsx`, `src/utils/nativeWifi.ts`, `src/utils/wifiProtocol.ts`, `src/utils/wifiProtocol.test.ts`, `android-native/AlexNativeWifiBridge.java`, `package.json`, `README.md`, `AI_PROMPT.md`, `HISTORY.md`.
 - **Проверки:** на момент фиксации коммита GitHub Actions ещё выполняется; не объявлять APK готовым до `conclusion=success` и проверки APK artifact. Физическая проверка на двух Android-телефонах должна подтвердить: найденное устройство → запрос → отказ (чат недоступен), затем запрос → разрешение (чат открывается на обоих), текст/голос/файл и блокировку пакетов от неподтверждённого устройства.
 - **Следующий шаг:** проверить run GitHub Actions для коммита 0.19.0, скачать APK artifact только после успешной сборки, затем провести реальный тест на двух телефонах.
+
+
+### Результат проверки сборки 0.19.0 (2026-12-26)
+- GitHub Actions run #230 (51993756357) завершился с conclusion=success.
+- Успешны: TypeScript, сборка web dist, подготовка Capacitor, настройка постоянной подписи, загрузка офлайн-голосов, сборка release APK и выгрузка артефакта.
+- Готовый артефакт: AlexMOB-v0.19.0-b230; APK внутри: AlexMOB-v0.19.0-b230.apk (268 398 631 байт).
+- SHA-256 APK: 352e5f80f396e77d430c52788b533128ce3d67ff166db9cce0d18c467e6b942b.
+- APK скачан из GitHub Actions и проверен как Android package. Физическая проверка связи на двух телефонах ещё не выполнена.
