@@ -57,6 +57,7 @@ public final class AlexWakeWordService extends Service {
 
     public static final String EXTRA_WAKE_TRIGGER = "alex_wake_trigger";
     public static final String EXTRA_WAKE_COMMAND = "alex_wake_command";
+    public static final String EXTRA_DISMISS_KEYGUARD = "alex_dismiss_keyguard";
 
     private static final String PREFS_NAME = "alex_wake_prefs";
     private static final String KEY_ENABLED = "wake_enabled";
@@ -70,7 +71,10 @@ public final class AlexWakeWordService extends Service {
     private static final int MAX_WAKE_LOG_ITEMS = 100;
 
     private static final String CHANNEL_ID = "alex_wake_channel";
+    private static final String LOCK_ALERT_CHANNEL_ID = "alex_lock_alert_channel";
     private static final int NOTIFICATION_ID = 4208;
+    private static final int LOCK_ALERT_NOTIFICATION_ID = 4209;
+    private static final long PENDING_UNLOCK_TTL_MS = 90_000L;
     private static final long RESTART_NORMAL_MS = 500L;
     private static final long RESTART_BUSY_MS = 1600L;
     private static final long RESTART_ERROR_MS = 2600L;
@@ -100,6 +104,9 @@ public final class AlexWakeWordService extends Service {
     private Runnable pendingTtsReadyCallback;
     private volatile boolean awaitingTts = false;
     private long followUpUntilMs = 0L;
+    private String pendingUnlockCommand = null;
+    private long pendingUnlockUntilMs = 0L;
+    private PowerManager.WakeLock screenWakeLock;
     private boolean powerReceiverRegistered = false;
     private boolean isListening = false;
     private boolean wakeHandledThisCycle = false;
@@ -109,7 +116,12 @@ public final class AlexWakeWordService extends Service {
     private final BroadcastReceiver powerReceiver = new BroadcastReceiver() {
         @Override
         public void onReceive(Context context, Intent intent) {
+            final String action = intent != null ? intent.getAction() : "";
             mainHandler.post(() -> {
+                if (Intent.ACTION_USER_PRESENT.equals(action)) {
+                    executePendingUnlockCommand();
+                    return;
+                }
                 updateNotificationAndWakeLock();
                 ensureListeningLoop();
             });
@@ -122,6 +134,22 @@ public final class AlexWakeWordService extends Service {
 
     public static boolean isRunning() {
         return running;
+    }
+
+    /**
+     * Мгновенно освобождает микрофон, когда пользователь нажимает плавающую кнопку
+     * (или запускает внешнее распознавание), чтобы не было ERROR_RECOGNIZER_BUSY / ERROR_AUDIO.
+     */
+    public static void pauseForExternalListening() {
+        AlexWakeWordService service = activeInstance;
+        if (service == null) return;
+        service.mainHandler.post(() -> {
+            service.mainHandler.removeCallbacks(service.restartRunnable);
+            service.followUpUntilMs = 0L;
+            service.destroyRecognizer();
+            service.releaseAudioFocus();
+            service.scheduleRestart(YIELD_CHECK_MS);
+        });
     }
 
     public static boolean isEnabled(Context context) {
@@ -350,11 +378,14 @@ public final class AlexWakeWordService extends Service {
         AlexAccessibilityService.requestOverlaySync();
         awaitingTts = false;
         followUpUntilMs = 0L;
+        pendingUnlockCommand = null;
+        pendingUnlockUntilMs = 0L;
         releaseAudioFocus();
         mainHandler.removeCallbacksAndMessages(null);
         destroyRecognizer();
         shutdownTts();
         if (!MainActivity.isActivityAlive()) AlexNativeTtsBridge.releaseActive();
+        releaseScreenWakeLock();
         releaseWakeLock();
         unregisterPowerReceiver();
         super.onDestroy();
@@ -362,11 +393,14 @@ public final class AlexWakeWordService extends Service {
 
     private void stopSelfCleanly() {
         running = false;
+        pendingUnlockCommand = null;
+        pendingUnlockUntilMs = 0L;
         AlexAccessibilityService.stopAutoSwipeStatic();
         AlexAccessibilityService.requestOverlaySync();
         releaseAudioFocus();
         mainHandler.removeCallbacksAndMessages(null);
         destroyRecognizer();
+        releaseScreenWakeLock();
         releaseWakeLock();
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
             stopForeground(STOP_FOREGROUND_REMOVE);
@@ -443,6 +477,8 @@ public final class AlexWakeWordService extends Service {
 
     private void createNotificationChannel() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            NotificationManager nm = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
+            if (nm == null) return;
             NotificationChannel channel = new NotificationChannel(
                     CHANNEL_ID,
                     "Фоновый отклик на имя",
@@ -450,9 +486,105 @@ public final class AlexWakeWordService extends Service {
             );
             channel.setDescription("Постоянное уведомление, пока Алекс ждёт вызова по имени.");
             channel.setShowBadge(false);
-            NotificationManager nm = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
-            if (nm != null) nm.createNotificationChannel(channel);
+            nm.createNotificationChannel(channel);
+
+            NotificationChannel lockChannel = new NotificationChannel(
+                    LOCK_ALERT_CHANNEL_ID,
+                    "Сообщения на экране блокировки",
+                    NotificationManager.IMPORTANCE_HIGH
+            );
+            lockChannel.setDescription("Показывает ответы и команды Алекса поверх экрана блокировки.");
+            lockChannel.setLockscreenVisibility(Notification.VISIBILITY_PUBLIC);
+            lockChannel.setShowBadge(false);
+            nm.createNotificationChannel(lockChannel);
         }
+    }
+
+    private void showLockScreenNotice(String title, String body) {
+        try {
+            NotificationManager nm = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
+            if (nm == null) return;
+            Intent openIntent = new Intent(this, MainActivity.class);
+            openIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+            openIntent.putExtra(EXTRA_DISMISS_KEYGUARD, true);
+            int piFlags = PendingIntent.FLAG_UPDATE_CURRENT;
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                piFlags |= PendingIntent.FLAG_IMMUTABLE;
+            }
+            PendingIntent openPending = PendingIntent.getActivity(this, 2, openIntent, piFlags);
+
+            Notification notification = new NotificationCompat.Builder(this, LOCK_ALERT_CHANNEL_ID)
+                    .setSmallIcon(android.R.drawable.ic_btn_speak_now)
+                    .setContentTitle(title)
+                    .setContentText(body)
+                    .setStyle(new NotificationCompat.BigTextStyle().bigText(body))
+                    .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+                    .setPriority(NotificationCompat.PRIORITY_HIGH)
+                    .setAutoCancel(true)
+                    .setTimeoutAfter(45_000L)
+                    .setContentIntent(openPending)
+                    .build();
+            nm.notify(LOCK_ALERT_NOTIFICATION_ID, notification);
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private void clearLockScreenNotice() {
+        try {
+            NotificationManager nm = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
+            if (nm != null) nm.cancel(LOCK_ALERT_NOTIFICATION_ID);
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private void wakeScreenBriefly() {
+        try {
+            releaseScreenWakeLock();
+            PowerManager pm = (PowerManager) getSystemService(Context.POWER_SERVICE);
+            if (pm != null && !pm.isInteractive()) {
+                screenWakeLock = pm.newWakeLock(
+                        PowerManager.SCREEN_BRIGHT_WAKE_LOCK
+                                | PowerManager.ACQUIRE_CAUSES_WAKEUP
+                                | PowerManager.ON_AFTER_RELEASE,
+                        "alexmob:screen_wake"
+                );
+                screenWakeLock.setReferenceCounted(false);
+                screenWakeLock.acquire(8_000L);
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private void releaseScreenWakeLock() {
+        if (screenWakeLock != null) {
+            try {
+                if (screenWakeLock.isHeld()) screenWakeLock.release();
+            } catch (Throwable ignored) {
+            }
+            screenWakeLock = null;
+        }
+    }
+
+    public static void onScreenUnlockedFromActivity() {
+        AlexWakeWordService service = activeInstance;
+        if (service == null) return;
+        service.mainHandler.post(service::executePendingUnlockCommand);
+    }
+
+    private void executePendingUnlockCommand() {
+        clearLockScreenNotice();
+        String cmd = pendingUnlockCommand;
+        long until = pendingUnlockUntilMs;
+        pendingUnlockCommand = null;
+        pendingUnlockUntilMs = 0L;
+        if (cmd == null || cmd.trim().isEmpty()) return;
+        if (System.currentTimeMillis() > until) return;
+        final String safeCmd = cmd.trim();
+        mainHandler.postDelayed(() -> {
+            if (!AlexAccessibilityService.executeCommandFromWake(safeCmd)) {
+                openMainActivity(false, safeCmd);
+            }
+        }, 350L);
     }
 
     private void acquireWakeLock() {
@@ -484,6 +616,7 @@ public final class AlexWakeWordService extends Service {
             IntentFilter filter = new IntentFilter();
             filter.addAction(Intent.ACTION_POWER_CONNECTED);
             filter.addAction(Intent.ACTION_POWER_DISCONNECTED);
+            filter.addAction(Intent.ACTION_USER_PRESENT);
             registerReceiver(powerReceiver, filter);
             powerReceiverRegistered = true;
         } catch (Throwable ignored) {
@@ -1046,6 +1179,103 @@ public final class AlexWakeWordService extends Service {
             return;
         }
 
+        // 1.5. Команды блокировки и разблокировки экрана.
+        if (AlexAccessibilityService.isUnlockScreenCommand(safeCmd) || "sys_unlock".equals(customAction)) {
+            wakeScreenBriefly();
+            if (!isScreenLocked()) {
+                appendWakeLog(this, safeCmd, "Экран уже разблокирован", "wake");
+                speakAckAndThen("Экран уже разблокирован", () -> {
+                    if (running && isEnabled(this)) scheduleRestart(400L);
+                });
+                return;
+            }
+            if (!isKeyguardSecure()) {
+                appendWakeLog(this, safeCmd, "Разблокирую экран", "wake");
+                speakAckAndThen("Разблокирую экран", () -> {
+                    if (!AlexAccessibilityService.swipeUpToUnlock()) {
+                        openMainActivityForUnlock();
+                    }
+                    if (running && isEnabled(this)) scheduleRestart(600L);
+                });
+                return;
+            }
+            String reply = "Для безопасности приложите палец или введите пароль, чтобы разблокировать экран.";
+            appendWakeLog(this, safeCmd, reply, "wake");
+            showLockScreenNotice("Алекс · Разблокировка", reply);
+            openMainActivityForUnlock();
+            speakAckAndThen(reply, () -> {
+                if (running && isEnabled(this)) scheduleRestart(600L);
+            });
+            return;
+        }
+
+        if (AlexAccessibilityService.isLockScreenCommand(safeCmd) || "sys_lock".equals(customAction)) {
+            if (isScreenLocked()) {
+                appendWakeLog(this, safeCmd, "Экран уже заблокирован", "wake");
+                showLockScreenNotice("Алекс", "Экран уже заблокирован");
+                speakAckAndThen("Экран уже заблокирован", () -> {
+                    if (running && isEnabled(this)) scheduleRestart(400L);
+                });
+                return;
+            }
+            AlexAccessibilityService.resumeMediaIfPausedByAlex(this, false);
+            boolean locked = AlexAccessibilityService.lockScreen();
+            String msg = locked ? "Блокирую экран" : "Включите «Алекс — управление экраном» (Android 9+)";
+            appendWakeLog(this, safeCmd, msg, "wake");
+            if (!locked) {
+                AlexAccessibilityService.showOverlayHint(msg, 2600L);
+                speakAckAndThen(msg, () -> {
+                    if (running && isEnabled(this)) scheduleRestart(400L);
+                });
+            }
+            return;
+        }
+
+        // 1.7. Если экран заблокирован и дана команда (например, «открой TikTok» / «на рабочий стол»):
+        //      - без пароля: будим экран, делаем свайп разблокировки и сразу выполняем команду;
+        //      - с паролем/отпечатком: будим экран, показываем уведомление на экране блокировки,
+        //        открываем запрос разблокировки и выполняем команду сразу после ACTION_USER_PRESENT.
+        if (!safeCmd.isEmpty() && isScreenLocked()) {
+            wakeScreenBriefly();
+            boolean executable = AlexAccessibilityService.canExecuteCommandFromWake(safeCmd);
+            if (executable) {
+                if (!isKeyguardSecure()) {
+                    appendWakeLog(this, safeCmd, "Разблокирую и выполняю: " + safeCmd, "wake");
+                    final String cmdToRun = safeCmd;
+                    if (!AlexAccessibilityService.swipeUpToUnlock()) {
+                        pendingUnlockCommand = cmdToRun;
+                        pendingUnlockUntilMs = System.currentTimeMillis() + PENDING_UNLOCK_TTL_MS;
+                        openMainActivityForUnlock();
+                    } else {
+                        mainHandler.postDelayed(() -> AlexAccessibilityService.executeCommandFromWake(cmdToRun), 550L);
+                    }
+                    speakAckAndThen("Выполняю", () -> {
+                        if (running && isEnabled(this)) scheduleRestart(800L);
+                    });
+                    return;
+                }
+                pendingUnlockCommand = safeCmd;
+                pendingUnlockUntilMs = System.currentTimeMillis() + PENDING_UNLOCK_TTL_MS;
+                String shortCmd = safeCmd.length() > 60 ? safeCmd.substring(0, 60) + "…" : safeCmd;
+                String reply = "Подтвердите разблокировку — сразу выполню: " + shortCmd;
+                appendWakeLog(this, safeCmd, reply, "wake");
+                showLockScreenNotice("Алекс · Жду разблокировки", reply);
+                openMainActivityForUnlock();
+                speakAckAndThen(reply, () -> {
+                    if (running && isEnabled(this)) scheduleRestart(600L);
+                });
+                return;
+            }
+            String shortCmd = safeCmd.length() > 60 ? safeCmd.substring(0, 60) + "…" : safeCmd;
+            String reply = "Не понял команду: " + shortCmd + ". Скажите короче: открой TikTok, на рабочий стол или разблокируй экран.";
+            appendWakeLog(this, safeCmd, reply, "wake");
+            showLockScreenNotice("Алекс · Услышал: «" + shortCmd + "»", reply);
+            speakAckAndThen(reply, () -> {
+                if (running && isEnabled(this)) scheduleRestart(400L);
+            });
+            return;
+        }
+
         // 2. Короткие команды управления экраном (пролистни, нажми, домой, выйди, открой)
         //    выполняются сразу поверх открытого приложения (например, TikTok).
         if (!safeCmd.isEmpty() && AlexAccessibilityService.executeCommandFromWake(safeCmd)) {
@@ -1064,11 +1294,11 @@ public final class AlexWakeWordService extends Service {
             return;
         }
 
-        // 3. Если пользователь сейчас в другом приложении (например, TikTok) или экран заблокирован,
+        // 3. Если пользователь сейчас в другом приложении (например, TikTok),
         //    НЕ выкидываем его на главный экран Алекса — отвечаем прямо в фоне короткой фразой и подсказкой.
-        if (!safeCmd.isEmpty() && (AlexAccessibilityService.isInAnotherApp() || isScreenLocked())) {
+        if (!safeCmd.isEmpty() && AlexAccessibilityService.isInAnotherApp()) {
             String shortCmd = safeCmd.length() > 60 ? safeCmd.substring(0, 60) + "…" : safeCmd;
-            String reply = "Не понял команду: " + shortCmd + ". Скажите короче: дальше, назад или домой.";
+            String reply = "Не понял команду: " + shortCmd + ". Скажите короче: дальше, назад или на рабочий стол.";
             appendWakeLog(this, safeCmd, reply, "wake");
             AlexAccessibilityService.showOverlayHint("Не понял: «" + shortCmd + "»", 3200L);
             speakAckAndThen(reply, () -> {
@@ -1098,6 +1328,27 @@ public final class AlexWakeWordService extends Service {
             return km != null && km.isKeyguardLocked();
         } catch (Throwable ignored) {
             return false;
+        }
+    }
+
+    private boolean isKeyguardSecure() {
+        try {
+            KeyguardManager km = (KeyguardManager) getSystemService(Context.KEYGUARD_SERVICE);
+            return km != null && km.isKeyguardSecure();
+        } catch (Throwable ignored) {
+            return true;
+        }
+    }
+
+    private void openMainActivityForUnlock() {
+        try {
+            Intent launch = new Intent(this, MainActivity.class);
+            launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK
+                    | Intent.FLAG_ACTIVITY_SINGLE_TOP
+                    | Intent.FLAG_ACTIVITY_REORDER_TO_FRONT);
+            launch.putExtra(EXTRA_DISMISS_KEYGUARD, true);
+            startActivity(launch);
+        } catch (Throwable ignored) {
         }
     }
 

@@ -1,5 +1,7 @@
 package com.alexmob.assistant;
 
+import android.app.KeyguardManager;
+import android.content.Context;
 import android.content.Intent;
 import android.content.ComponentCallbacks2;
 import android.os.Build;
@@ -59,11 +61,12 @@ public class MainActivity extends BridgeActivity {
     private void handleWakeIntent(Intent intent) {
         if (intent == null) return;
         boolean trigger = intent.getBooleanExtra(AlexWakeWordService.EXTRA_WAKE_TRIGGER, false);
+        boolean dismissKeyguard = intent.getBooleanExtra(AlexWakeWordService.EXTRA_DISMISS_KEYGUARD, false);
         String command = intent.getStringExtra(AlexWakeWordService.EXTRA_WAKE_COMMAND);
         boolean hasCommand = command != null && !command.trim().isEmpty();
-        if (!trigger && !hasCommand) return;
+        if (!trigger && !hasCommand && !dismissKeyguard) return;
 
-        // Позволяем показать экран Алекса поверх блокировки при голосовом вызове.
+        // Позволяем показать экран Алекса / запрос разблокировки поверх блокировки.
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
             setShowWhenLocked(true);
             setTurnScreenOn(true);
@@ -77,6 +80,26 @@ public class MainActivity extends BridgeActivity {
         // Убираем флаги, чтобы не сработали повторно при повороте экрана.
         intent.removeExtra(AlexWakeWordService.EXTRA_WAKE_TRIGGER);
         intent.removeExtra(AlexWakeWordService.EXTRA_WAKE_COMMAND);
+        intent.removeExtra(AlexWakeWordService.EXTRA_DISMISS_KEYGUARD);
+
+        if (dismissKeyguard && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            try {
+                KeyguardManager km = (KeyguardManager) getSystemService(Context.KEYGUARD_SERVICE);
+                if (km != null && km.isKeyguardLocked()) {
+                    km.requestDismissKeyguard(this, new KeyguardManager.KeyguardDismissCallback() {
+                        @Override
+                        public void onDismissSucceeded() {
+                            AlexWakeWordService.onScreenUnlockedFromActivity();
+                        }
+                    });
+                } else {
+                    AlexWakeWordService.onScreenUnlockedFromActivity();
+                }
+            } catch (Throwable ignored) {
+            }
+        }
+
+        if (!trigger && !hasCommand) return;
 
         if (wakeBridge != null) {
             final String eventType = hasCommand ? "command" : "wake";

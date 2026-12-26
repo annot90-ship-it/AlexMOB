@@ -57,10 +57,16 @@ import java.util.regex.Pattern;
 public final class AlexAccessibilityService extends AccessibilityService {
     private static final String PREFS_NAME = "alex_overlay_prefs";
     private static final String KEY_FLOATING_MIC = "floating_mic_enabled";
+    private static final String KEY_BTN_X = "floating_btn_x";
+    private static final String KEY_BTN_Y = "floating_btn_y";
     private static final int MAX_SWIPE_COUNT = 20;
     private static final int MAX_TREE_DEPTH = 24;
     private static final int MAX_TREE_NODES = 450;
     private static final long LONG_PRESS_MS = 650L;
+    private static final long OVERLAY_HANDOFF_DELAY_MS = 260L;
+    private static final long OVERLAY_RETRY_DELAY_MS = 420L;
+    // TikTok считает два тапа подряд лайком (сердечком). Держим безопасный зазор.
+    private static final long MIN_TIKTOK_TAP_GAP_MS = 950L;
 
     private static final Pattern COUNT_SWIPE_PATTERN = Pattern.compile(
             "(?:на )?(\\d{1,2}) (?:страниц\\S* |видео |ролик\\S* )?(выше|ниже|вверх|вниз|вперед|назад)"
@@ -105,6 +111,7 @@ public final class AlexAccessibilityService extends AccessibilityService {
 
     private static volatile AlexAccessibilityService instance;
     private static volatile int activePauseMethod = PAUSE_NONE;
+    private static volatile long lastTikTokTapMs = 0L;
 
     private final Handler handler = new Handler(Looper.getMainLooper());
     private WindowManager windowManager;
@@ -114,10 +121,23 @@ public final class AlexAccessibilityService extends AccessibilityService {
     private WindowManager.LayoutParams statusParams;
     private SpeechRecognizer speechRecognizer;
     private boolean isListening = false;
+    private boolean overlayHandOffPending = false;
+    private boolean retriedOverlayAfterBusy = false;
     private String currentPackage = "";
     private boolean longPressTriggered = false;
     private int autoSwipeIntervalSec = 0;
     private String autoSwipeTargetPkg = "";
+    private final Runnable overlayStartRunnable = () -> {
+        overlayHandOffPending = false;
+        if (floatingButton == null) return;
+        startOverlayListening();
+    };
+    private final Runnable pendingTikTokResumeRunnable = () -> {
+        if (activePauseMethod != PAUSE_NONE) return;
+        if (isTikTokPackage(getActiveAppPackage())) {
+            dispatchCenterTap();
+        }
+    };
     private final Runnable autoSwipeRunnable = new Runnable() {
         @Override
         public void run() {
@@ -292,14 +312,45 @@ public final class AlexAccessibilityService extends AccessibilityService {
             case "recents":
                 service.stopAutoSwipe(false);
                 return service.performGlobalAction(GLOBAL_ACTION_RECENTS);
+            case "lock":
+                return lockScreen();
             default:
                 return false;
         }
     }
 
+    public static boolean lockScreen() {
+        AlexAccessibilityService service = instance;
+        if (service == null) return false;
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) return false;
+        service.stopAutoSwipe(false);
+        return service.performGlobalAction(GLOBAL_ACTION_LOCK_SCREEN);
+    }
+
+    public static boolean swipeUpToUnlock() {
+        AlexAccessibilityService service = instance;
+        if (service == null) return false;
+        int[] screen = service.getScreenSize();
+        float x = screen[0] * 0.5f;
+        float startY = screen[1] * 0.85f;
+        float endY = screen[1] * 0.20f;
+        Path path = new Path();
+        path.moveTo(x, startY);
+        path.lineTo(x, endY);
+        GestureDescription gesture = new GestureDescription.Builder()
+                .addStroke(new GestureDescription.StrokeDescription(path, 0, 280))
+                .build();
+        try {
+            return service.dispatchGesture(gesture, null, service.handler);
+        } catch (Throwable t) {
+            Log.w(TAG, "Не удалось выполнить свайп разблокировки", t);
+            return false;
+        }
+    }
+
     public static boolean isOverlayListening() {
         AlexAccessibilityService service = instance;
-        return service != null && service.isListening;
+        return service != null && (service.isListening || service.overlayHandOffPending);
     }
 
     private static boolean isTikTokPackage(String pkg) {
@@ -320,10 +371,13 @@ public final class AlexAccessibilityService extends AccessibilityService {
     public static boolean pauseActiveMediaIfPlaying(Context context) {
         if (context == null || activePauseMethod != PAUSE_NONE) return false;
         try {
+            AlexAccessibilityService service = instance;
+            if (service != null) {
+                service.handler.removeCallbacks(service.pendingTikTokResumeRunnable);
+            }
             AudioManager am = (AudioManager) context.getApplicationContext().getSystemService(Context.AUDIO_SERVICE);
             if (am == null) return false;
             boolean musicActive = am.isMusicActive();
-            AlexAccessibilityService service = instance;
             String activePkg = service != null ? service.getActiveAppPackage() : "";
             Log.i(TAG, "pauseActiveMediaIfPlaying: pkg=" + activePkg + ", musicActive=" + musicActive);
             if (!musicActive) return false;
@@ -346,12 +400,21 @@ public final class AlexAccessibilityService extends AccessibilityService {
     public static void resumeMediaIfPausedByAlex(Context context, boolean allowResume) {
         int method = activePauseMethod;
         activePauseMethod = PAUSE_NONE;
+        AlexAccessibilityService service = instance;
+        if (service != null) {
+            service.handler.removeCallbacks(service.pendingTikTokResumeRunnable);
+        }
         if (method == PAUSE_NONE || !allowResume || context == null) return;
         try {
             if (method == PAUSE_TIKTOK_TAP) {
-                AlexAccessibilityService service = instance;
                 if (service != null && isTikTokPackage(service.getActiveAppPackage())) {
-                    service.handler.post(service::dispatchCenterTap);
+                    long elapsed = System.currentTimeMillis() - lastTikTokTapMs;
+                    long delay = elapsed < MIN_TIKTOK_TAP_GAP_MS ? (MIN_TIKTOK_TAP_GAP_MS - elapsed) : 0L;
+                    if (delay > 0L) {
+                        service.handler.postDelayed(service.pendingTikTokResumeRunnable, delay);
+                    } else {
+                        service.handler.post(service.pendingTikTokResumeRunnable);
+                    }
                 }
             } else if (method == PAUSE_MEDIA_KEY) {
                 sendMediaKey(context, KeyEvent.KEYCODE_MEDIA_PLAY);
@@ -419,11 +482,13 @@ public final class AlexAccessibilityService extends AccessibilityService {
                     || "tiktok_close".equals(customAction) || "youtube_close".equals(customAction)
                     || "tiktok_pause".equals(customAction) || "youtube_pause".equals(customAction)
                     || "sys_home".equals(customAction) || "sys_back".equals(customAction)
-                    || "sys_recents".equals(customAction)) {
+                    || "sys_recents".equals(customAction) || "sys_lock".equals(customAction)
+                    || "sys_unlock".equals(customAction)) {
                 return true;
             }
         }
         return isHomePhrase(clean) || isBackPhrase(clean) || isRecentsPhrase(clean)
+                || isLockScreenPhrase(clean) || isUnlockScreenPhrase(clean)
                 || clean.startsWith("открой ") || clean.startsWith("открыть ") || clean.startsWith("открыл ")
                 || clean.startsWith("запусти ") || clean.startsWith("запустить ") || clean.startsWith("запустил ")
                 || clean.startsWith("включи ") || clean.startsWith("включить ") || clean.startsWith("включил ")
@@ -433,12 +498,52 @@ public final class AlexAccessibilityService extends AccessibilityService {
     private static boolean isHomePhrase(String clean) {
         if (clean.equals("домой") || clean.equals("на главную") || clean.equals("рабочий стол")
                 || clean.equals("главный экран") || clean.equals("сверни")
+                || clean.equals("сверни все") || clean.equals("сверни всё")
                 || clean.equals("сверни приложение") || clean.equals("сверни программу")
-                || clean.equals("закрой приложение") || clean.equals("закрой программу")) {
+                || clean.equals("закрой приложение") || clean.equals("закрой программу")
+                || clean.equals("на рабочий стол") || clean.equals("открой рабочий стол")
+                || clean.equals("перейди на рабочий стол") || clean.equals("выйди на рабочий стол")
+                || clean.equals("вернись на рабочий стол") || clean.equals("покажи рабочий стол")
+                || clean.equals("рабочий стол телефона") || clean.equals("на главную страницу")
+                || clean.equals("на главную страницу телефона") || clean.equals("главная страница")
+                || clean.equals("главная страница телефона") || clean.equals("главный экран телефона")
+                || clean.equals("на главный экран") || clean.equals("открой главный экран")
+                || clean.equals("выйди на главный экран") || clean.equals("перейди на главный экран")
+                || clean.equals("вернись на главный экран") || clean.equals("домой на рабочий стол")) {
             return true;
         }
-        return clean.matches("^(закрой|выйди из|выход из|убери|сверни)\\s+(?:приложение\\s+|программу\\s+)?(тикток|тиктока|тик ток|тик тока|tiktok|ютуб|ютуба|youtube|телеграм|телеграма|телеграмм|ватсап|ватсапа|whatsapp|вк|вконтакте|хром|браузер|программу|прогу|приложение|все|это)$")
-                || clean.matches("^(закрой|выйди из|сверни)\\s+(?:(?:приложение|программу)\\s+)?(?!окно\\b|видео\\b|страниц[а-я]*\\b|вкладк[а-я]*\\b)[a-zа-я0-9][a-zа-я0-9 ._-]{1,40}$");
+        return clean.matches("^(?:(?:перейди|выйди|вернись|открой|покажи|зайди|сверни(?:\\s+все)?\\s+и\\s+выйди)\\s+)?(?:на\\s+)?(?:рабоч[а-я]*\\s+стол|главн(?:ую|ая)\\s+страниц[а-я]*|главн(?:ый|ом)\\s+экран)(?:\\s+(?:телефона|смартфона|пожалуйста))?$")
+                || clean.matches("^(закрой|выйди из|выход из|убери|сверни)\\s+(?:приложение\\s+|программу\\s+)?(тикток|тиктока|тик ток|тик тока|tiktok|ютуб|ютуба|youtube|телеграм|телеграма|телеграмм|ватсап|ватсапа|whatsapp|вк|вконтакте|хром|браузер|программу|прогу|приложение|все|это)$")
+                || clean.matches("^(закрой|выйди из|сверни)\\s+(?:(?:приложение|программу)\\s+)?(?!окно\\b|видео\\b|страниц[а-я]*\\b|вкладк[а-я]*\\b|экран\\b|телефон\\b)[a-zа-я0-9][a-zа-я0-9 ._-]{1,40}$");
+    }
+
+    public static boolean isUnlockScreenCommand(String raw) {
+        if (raw == null || raw.trim().isEmpty()) return false;
+        return isUnlockScreenPhrase(normalizeWakeCommand(raw));
+    }
+
+    public static boolean isLockScreenCommand(String raw) {
+        if (raw == null || raw.trim().isEmpty()) return false;
+        return isLockScreenPhrase(normalizeWakeCommand(raw));
+    }
+
+    private static boolean isUnlockScreenPhrase(String clean) {
+        if (clean == null || clean.isEmpty()) return false;
+        return clean.matches("^(?:пожалуйста\\s+)?(?:разблокир(?:уй|овать|уйте)|сним(?:и|ите|ать)|убер(?:и|ите)|откр(?:ой|ыть)|включ(?:и|ить)|зажг(?:и|ить)|запусти|пробуд(?:и|ить))\\s+(?:мне\\s+)?(?:мой\\s+)?(?:экран(?:\\s+телефона|\\s+блокировки)?|телефон|смартфон|блокировк[а-я]*(?:\\s+экрана)?)(?:\\s+пожалуйста)?$")
+                || clean.equals("разблокируй") || clean.equals("разблокировать")
+                || clean.equals("экран разблокируй") || clean.equals("экран включи")
+                || clean.equals("сними блокировку") || clean.equals("разблокировка экрана");
+    }
+
+    private static boolean isLockScreenPhrase(String clean) {
+        if (clean == null || clean.isEmpty()) return false;
+        if (isUnlockScreenPhrase(clean)) return false;
+        return clean.matches("^(?:пожалуйста\\s+)?(?:заблокир(?:уй|овать|уйте)|погас(?:и|ить)|потуш(?:и|ить)|выключ(?:и|ить)|отключ(?:и|ить)|поставь\\s+на\\s+блокировку|увед(?:и|ите)\\s+в\\s+блокировку)\\s+(?:мне\\s+)?(?:мой\\s+)?(?:экран(?:\\s+телефона)?|телефон|смартфон)(?:\\s+пожалуйста)?$")
+                || clean.equals("заблокируй") || clean.equals("заблокировать")
+                || clean.equals("блокировка экрана") || clean.equals("на блокировку")
+                || clean.equals("в блокировку") || clean.equals("экран выключи")
+                || clean.equals("экран заблокируй") || clean.equals("выключи экран")
+                || clean.equals("погаси экран") || clean.equals("поставь на блокировку");
     }
 
     private static boolean isBackPhrase(String clean) {
@@ -558,6 +663,7 @@ public final class AlexAccessibilityService extends AccessibilityService {
             return false;
         }
         return isHomePhrase(command) || isBackPhrase(command) || isRecentsPhrase(command)
+                || isLockScreenPhrase(command) || isUnlockScreenPhrase(command)
                 || isSwipePrevPhrase(command) || isSwipeNextPhrase(command)
                 || COUNT_SWIPE_PATTERN.matcher(command).find()
                 || command.startsWith("нажми ") || command.startsWith("кликни ")
@@ -581,7 +687,9 @@ public final class AlexAccessibilityService extends AccessibilityService {
                 || "youtube_pause".equals(action)
                 || "sys_home".equals(action)
                 || "sys_back".equals(action)
-                || "sys_recents".equals(action);
+                || "sys_recents".equals(action)
+                || "sys_lock".equals(action)
+                || "sys_unlock".equals(action);
     }
 
     public static boolean canExecuteCommandFromWake(String raw) {
@@ -676,8 +784,13 @@ public final class AlexAccessibilityService extends AccessibilityService {
                     PixelFormat.TRANSLUCENT
             );
             lp.gravity = Gravity.TOP | Gravity.START;
-            lp.x = Math.max(dp(8), screen[0] - size - dp(12));
-            lp.y = Math.max(dp(120), Math.round(screen[1] * 0.56f));
+            int defaultX = dp(8);
+            int defaultY = Math.max(dp(120), Math.round(screen[1] * 0.42f));
+            SharedPreferences prefs = getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+            int savedX = prefs.getInt(KEY_BTN_X, defaultX);
+            int savedY = prefs.getInt(KEY_BTN_Y, defaultY);
+            lp.x = Math.max(0, Math.min(Math.max(0, screen[0] - size), savedX));
+            lp.y = Math.max(dp(40), Math.min(Math.max(dp(40), screen[1] - size - dp(40)), savedY));
 
             btn.setOnTouchListener(new View.OnTouchListener() {
                 private int startX;
@@ -736,6 +849,11 @@ public final class AlexAccessibilityService extends AccessibilityService {
                                     windowManager.updateViewLayout(v, floatingParams);
                                 } catch (Throwable ignored) {
                                 }
+                                getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+                                        .edit()
+                                        .putInt(KEY_BTN_X, floatingParams.x)
+                                        .putInt(KEY_BTN_Y, floatingParams.y)
+                                        .apply();
                             } else {
                                 toggleOverlayListening();
                             }
@@ -781,7 +899,8 @@ public final class AlexAccessibilityService extends AccessibilityService {
 
     private void updateFloatingButtonColor() {
         if (floatingButton == null) return;
-        floatingButton.setBackground(makeCircleDrawable(isListening ? "#DC2626" : "#0E7BFF"));
+        boolean active = isListening || overlayHandOffPending;
+        floatingButton.setBackground(makeCircleDrawable(active ? "#DC2626" : "#0E7BFF"));
     }
 
     private void showStatusPill(String text, long durationMs) {
@@ -835,7 +954,7 @@ public final class AlexAccessibilityService extends AccessibilityService {
     }
 
     private void toggleOverlayListening() {
-        if (isListening) {
+        if (isListening || overlayHandOffPending) {
             stopOverlayListening();
             resumeMediaIfPausedByAlex(this, true);
             return;
@@ -850,9 +969,16 @@ public final class AlexAccessibilityService extends AccessibilityService {
             showStatusPill("На телефоне нет распознавания речи", 2800);
             return;
         }
+        retriedOverlayAfterBusy = false;
+        overlayHandOffPending = true;
+        updateFloatingButtonColor();
+        showStatusPill("Подключаю микрофон…", 0);
+        // Сначала забираем микрофон у фоновой службы отклика, иначе Android сразу вернёт ERROR_RECOGNIZER_BUSY.
+        AlexWakeWordService.pauseForExternalListening();
         pauseActiveMediaIfPlaying(this);
         playOverlayChime();
-        startOverlayListening();
+        handler.removeCallbacks(overlayStartRunnable);
+        handler.postDelayed(overlayStartRunnable, OVERLAY_HANDOFF_DELAY_MS);
     }
 
     private void playOverlayChime() {
@@ -900,9 +1026,25 @@ public final class AlexAccessibilityService extends AccessibilityService {
 
                 @Override
                 public void onError(int error) {
+                    Log.w(TAG, "Overlay SpeechRecognizer error=" + error);
+                    boolean isBusy = (error == SpeechRecognizer.ERROR_RECOGNIZER_BUSY
+                            || error == SpeechRecognizer.ERROR_AUDIO);
+                    if (isBusy && !retriedOverlayAfterBusy) {
+                        retriedOverlayAfterBusy = true;
+                        destroyOverlayRecognizerOnly();
+                        overlayHandOffPending = true;
+                        updateFloatingButtonColor();
+                        showStatusPill("Подключаю микрофон…", 0);
+                        AlexWakeWordService.pauseForExternalListening();
+                        handler.removeCallbacks(overlayStartRunnable);
+                        handler.postDelayed(overlayStartRunnable, OVERLAY_RETRY_DELAY_MS);
+                        return;
+                    }
                     stopOverlayListening();
                     resumeMediaIfPausedByAlex(AlexAccessibilityService.this, true);
-                    if (error != SpeechRecognizer.ERROR_NO_MATCH
+                    if (isBusy) {
+                        showStatusPill("Микрофон занят, попробуйте ещё раз", 2200);
+                    } else if (error != SpeechRecognizer.ERROR_NO_MATCH
                             && error != SpeechRecognizer.ERROR_SPEECH_TIMEOUT) {
                         showStatusPill("Не удалось услышать, попробуйте ещё раз", 2000);
                     } else {
@@ -951,9 +1093,8 @@ public final class AlexAccessibilityService extends AccessibilityService {
         }
     }
 
-    private void stopOverlayListening() {
+    private void destroyOverlayRecognizerOnly() {
         isListening = false;
-        updateFloatingButtonColor();
         if (speechRecognizer != null) {
             try {
                 speechRecognizer.cancel();
@@ -965,6 +1106,14 @@ public final class AlexAccessibilityService extends AccessibilityService {
             }
             speechRecognizer = null;
         }
+    }
+
+    private void stopOverlayListening() {
+        handler.removeCallbacks(overlayStartRunnable);
+        overlayHandOffPending = false;
+        retriedOverlayAfterBusy = false;
+        destroyOverlayRecognizerOnly();
+        updateFloatingButtonColor();
     }
 
     private void handleOverlayVoiceCommand(String raw, String origin) {
@@ -1013,13 +1162,28 @@ public final class AlexAccessibilityService extends AccessibilityService {
             return;
         }
 
-        // 1. Системная навигация
+        // 1. Блокировка, разблокировка и системная навигация
+        if (isUnlockScreenPhrase(clean)) {
+            resumeMediaIfPausedByAlex(this, true);
+            showStatusPill("Экран уже разблокирован", 1600);
+            AlexWakeWordService.appendWakeLog(this, displayHeard, "Экран уже разблокирован", logOrigin);
+            return;
+        }
+        if (isLockScreenPhrase(clean)) {
+            stopAutoSwipe(false);
+            resumeMediaIfPausedByAlex(this, false);
+            boolean ok = lockScreen();
+            String msg = ok ? "Блокирую экран" : "Блокировка экрана доступна на Android 9+";
+            showStatusPill(msg, 1800);
+            AlexWakeWordService.appendWakeLog(this, displayHeard, msg, logOrigin);
+            return;
+        }
         if (isHomePhrase(clean)) {
             stopAutoSwipe(false);
             resumeMediaIfPausedByAlex(this, false);
             performGlobalAction(GLOBAL_ACTION_HOME);
-            showStatusPill("Закрываю / Домой", 1400);
-            AlexWakeWordService.appendWakeLog(this, displayHeard, "Закрываю / Домой", logOrigin);
+            showStatusPill("На рабочий стол", 1400);
+            AlexWakeWordService.appendWakeLog(this, displayHeard, "На рабочий стол", logOrigin);
             return;
         }
         if (isBackPhrase(clean)) {
@@ -1156,8 +1320,22 @@ public final class AlexAccessibilityService extends AccessibilityService {
                 stopAutoSwipe(false);
                 resumeMediaIfPausedByAlex(this, false);
                 performGlobalAction(GLOBAL_ACTION_HOME);
-                showStatusPill("Закрываю / Домой", 1400);
-                AlexWakeWordService.appendWakeLog(this, displayHeard, "Закрываю / Домой", logOrigin);
+                showStatusPill("На рабочий стол", 1400);
+                AlexWakeWordService.appendWakeLog(this, displayHeard, "На рабочий стол", logOrigin);
+                return true;
+            case "sys_lock": {
+                stopAutoSwipe(false);
+                resumeMediaIfPausedByAlex(this, false);
+                boolean ok = lockScreen();
+                String msg = ok ? "Блокирую экран" : "Блокировка экрана доступна на Android 9+";
+                showStatusPill(msg, 1800);
+                AlexWakeWordService.appendWakeLog(this, displayHeard, msg, logOrigin);
+                return true;
+            }
+            case "sys_unlock":
+                resumeMediaIfPausedByAlex(this, true);
+                showStatusPill("Экран уже разблокирован", 1600);
+                AlexWakeWordService.appendWakeLog(this, displayHeard, "Экран уже разблокирован", logOrigin);
                 return true;
             case "sys_back":
                 stopAutoSwipe(false);
@@ -1410,6 +1588,7 @@ public final class AlexAccessibilityService extends AccessibilityService {
 
     private boolean dispatchCenterTap() {
         try {
+            lastTikTokTapMs = System.currentTimeMillis();
             int[] screen = getScreenSize();
             float x = screen[0] * 0.5f;
             float y = screen[1] * 0.45f;

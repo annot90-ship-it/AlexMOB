@@ -918,4 +918,26 @@ Workflow `.github/workflows/build-golden-dialogue-library.yml` скачивае�
 - **Инварианты:** версия остаётся `0.16.0`; `applicationId`, подпись и `versionCode` не менялись. Аппаратный тест на Redmi Note 8T обязателен после сборки APK в GitHub Actions.
 
 
+## Передача микрофона плавающей кнопке и защита TikTok от лайка (0.16.0) — 2026-12-26
+- **`AlexWakeWordService.java`:**
+  - Реализован `pauseForExternalListening()` — мгновенно отменяет `restartRunnable`, сбрасывает `followUpUntilMs`, вызывает `destroyRecognizer()` и `releaseAudioFocus()`, чтобы плавающая кнопка не получала `ERROR_RECOGNIZER_BUSY` / `ERROR_AUDIO`.
+- **`AlexAccessibilityService.java`:**
+  - `toggleOverlayListening()` выставляет `overlayHandOffPending = true`, вызывает `AlexWakeWordService.pauseForExternalListening()`, ставит медиа на паузу, проигрывает сигнал и запускает `SpeechRecognizer` через `260 мс`; `onError()` логирует код ошибки и делает один автоповтор через `420 мс` при `ERROR_RECOGNIZER_BUSY` / `ERROR_AUDIO` без снятия паузы.
+  - В `resumeMediaIfPausedByAlex()` соблюдается `MIN_TIKTOK_TAP_GAP_MS = 950 мс` между тапами `dispatchCenterTap()`, чтобы исключить двойной тап (лайк/сердечко) в TikTok.
+  - Позиция кнопки по умолчанию перенесена на левый край (`dp(8)`, `0.42 × высота`), вдали от иконок TikTok справа; пользовательская позиция сохраняется в `alex_overlay_prefs` (`floating_btn_x`, `floating_btn_y`).
+- **Инварианты:** версия остаётся `0.16.0`; `applicationId`, подпись и `versionCode` не менялись. Аппаратный тест на Redmi Note 8T обязателен после сборки APK в GitHub Actions.
+
+
+## Управление экраном: рабочий стол, блокировка и разблокировка (0.16.0) — 2026-12-26
+- **`AlexAccessibilityService.java` + `src/utils/commandTools.ts`:**
+  - `isHomePhrase()` / `parseGlobalNavCommand()` поддерживают *«на рабочий стол»*, *«на главную страницу телефона»*, *«на главный экран»*, *«сверни всё»* через `GLOBAL_ACTION_HOME` (не закрывая приложения).
+  - Добавлены `lockScreen()` (`GLOBAL_ACTION_LOCK_SCREEN`, Android 9+), `swipeUpToUnlock()`, `isLockScreenPhrase()` / `isUnlockScreenPhrase()` и действия `sys_lock` / `sys_unlock`.
+- **`AlexWakeWordService.java` + `MainActivity.java`:**
+  - Канал `alex_lock_alert_channel` (`IMPORTANCE_HIGH`, `VISIBILITY_PUBLIC`) показывает уведомления с ответом и ожидающей командой прямо на экране блокировки.
+  - Без пароля (`!isKeyguardSecure()`): будит экран, делает `swipeUpToUnlock()` и сразу выполняет команду.
+  - С паролем/отпечатком (`isKeyguardSecure()`): будит экран, показывает публичное уведомление, вызывает `requestDismissKeyguard()` (`EXTRA_DISMISS_KEYGUARD`) и хранит `pendingUnlockCommand` (90 сек); по `ACTION_USER_PRESENT` или `onDismissSucceeded()` автоматически выполняет команду ровно один раз. Обход пароля/PIN невозможен из-за политики безопасности Android.
+- **`src/utils/commandTraining.ts` + `src/utils/accessibility.ts` + `src/App.tsx`:** обновлена карточка `sys_home`, добавлены `sys_lock` и `sys_unlock` и `'lock'` в `performAccessibilityGlobalAction()`.
+- **Инварианты:** версия остаётся `0.16.0`; `applicationId`, подпись и `versionCode` не менялись. Аппаратный тест на Redmi Note 8T обязателен после сборки APK в GitHub Actions.
+
+
 

@@ -58,7 +58,7 @@ export function clickAccessibilityText(text: string): boolean {
 }
 
 export function performAccessibilityGlobalAction(
-  action: 'back' | 'home' | 'recents'
+  action: 'back' | 'home' | 'recents' | 'lock'
 ): boolean {
   const bridge = getNativeAccessibilityBridge();
   if (!bridge || typeof bridge.performGlobalAction !== 'function' || !isNativeAccessibilityEnabled()) {
