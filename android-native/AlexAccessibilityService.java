@@ -762,26 +762,12 @@ public final class AlexAccessibilityService extends AccessibilityService {
                 if (launch != null) {
                     launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
                     startActivity(launch);
-                    if (!bestPkg.equals(getPackageName())) finishAlexTasksFromBackStack();
                     return bestLabel;
                 }
             }
         } catch (Throwable ignored) {
         }
         return null;
-    }
-
-    private void finishAlexTasksFromBackStack() {
-        try {
-            android.app.ActivityManager manager =
-                    (android.app.ActivityManager) getSystemService(Context.ACTIVITY_SERVICE);
-            if (manager != null) {
-                for (android.app.ActivityManager.AppTask task : manager.getAppTasks()) {
-                    task.finishAndRemoveTask();
-                }
-            }
-        } catch (Throwable ignored) {
-        }
     }
 
     private String mapPopularAlias(String query) {

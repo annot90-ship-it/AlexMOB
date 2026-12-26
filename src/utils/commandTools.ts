@@ -77,7 +77,10 @@ export function findOfflineGuide(
         score += kwNorm.includes(' ') ? 6 : kwNorm.length >= 6 ? 3 : 2;
       }
     }
-    if (titleNorm.includes(q) && q.length > 4) {
+    if (
+      titleNorm === q ||
+      (q.includes(' ') && q.length >= 10 && titleNorm.includes(q))
+    ) {
       score += 5;
     } else if (q.length > 6 && titleNorm.length > 6 && q.includes(titleNorm)) {
       score += 6;
@@ -452,11 +455,16 @@ export function parseOpenAppCommand(text: string): ParsedOpenAppCommand | null {
   let rest = '';
   let wantsScrollAfter = false;
 
+  const leadFiller =
+    '(?:(?:пожалуйста|давай|ну|а ну|можешь|можно|попробуй|повторно|еще раз|снова|опять|быстро|сейчас|алекс|алексей|але)\\s+)*';
   const verbFirst = clean.match(
-    /^(?:пожалуйста\s+)?(?:открой|открыть|запусти|запустить|включи|включить|зайди\s+в|войди\s+в)(?:\s+мне|\s+пожалуйста)?\s+(.+)$/i
+    new RegExp(
+      `^${leadFiller}(?:открой|открыть|запусти|запустить|включи|включить|зайди\\s+в|войди\\s+в)(?:\\s+мне|\\s+пожалуйста|\\s+еще\\s+раз|\\s+снова|\\s+опять|\\s+повторно)?\\s+(.+)$`,
+      'i'
+    )
   );
   const appFirst = clean.match(
-    /^(.+?)\s+(?:открой|открыть|запусти|запустить|включи|включить)(?:\s+пожалуйста|\s+мне)?$/i
+    /^(.+?)\s+(?:открой|открыть|запусти|запустить|включи|включить)(?:\s+пожалуйста|\s+мне|\s+еще\s+раз|\s+снова|\s+опять|\s+повторно)?$/i
   );
 
   if (verbFirst) {

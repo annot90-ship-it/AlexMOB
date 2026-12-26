@@ -48,6 +48,8 @@ public final class AlexNativeLlmBridge {
     private static final String MODEL_FILE = "qwen2.5-0.5b-instruct-q4_k_m.gguf";
     public static final int MODEL_IMPORT_REQUEST_CODE = 7314;
     private static final int IO_BUFFER_SIZE = 64 * 1024;
+    private static final long MAX_MODEL_BYTES = 1024L * 1024L * 1024L;
+    private static final long MIN_FREE_SPACE_MARGIN_BYTES = 64L * 1024L * 1024L;
     private static final int CONTEXT_SIZE = 1024;
     private static final int CPU_THREADS = 3;
     private static final int MAX_TOKENS = 120;
@@ -111,10 +113,14 @@ public final class AlexNativeLlmBridge {
                     if (connection.getURL() == null || !"https".equalsIgnoreCase(connection.getURL().getProtocol()))
                         throw new SecurityException("Разрешена только HTTPS-загрузка.");
                     long total = connection.getContentLengthLong();
+                    if (total > MAX_MODEL_BYTES) {
+                        throw new IllegalStateException("Файл модели превышает допустимый лимит (1 ГБ).");
+                    }
+                    ensureSufficientDiskSpace(part.getParentFile(), total);
                     String actualSha256;
                     try (InputStream input = connection.getInputStream();
                          FileOutputStream output = new FileOutputStream(part, false)) {
-                        actualSha256 = copyAndDigest(input, output, total, expectedSha256);
+                        actualSha256 = copyAndDigest(input, output, part.getParentFile(), total, expectedSha256);
                     }
                     installVerifiedFile(part);
                     dispatchModelProgress("complete", 100, modelFile.length(), modelFile.length(), actualSha256, null);
@@ -160,12 +166,13 @@ public final class AlexNativeLlmBridge {
                     Activity activity = activityRef.get();
                     if (activity == null) throw new IllegalStateException("Приложение закрыто.");
                     String actualSha256;
+                    File part = preparePartFile();
+                    ensureSufficientDiskSpace(part.getParentFile(), -1L);
                     try (InputStream input = activity.getContentResolver().openInputStream(uri);
-                         FileOutputStream output = new FileOutputStream(preparePartFile(), false)) {
+                         FileOutputStream output = new FileOutputStream(part, false)) {
                         if (input == null) throw new IllegalStateException("Не удалось открыть выбранный файл.");
-                        actualSha256 = copyAndDigest(input, output, -1, expected);
+                        actualSha256 = copyAndDigest(input, output, part.getParentFile(), -1L, expected);
                     }
-                    File part = partFile();
                     installVerifiedFile(part);
                     dispatchModelProgress("complete", 100, modelFile.length(), modelFile.length(), actualSha256, null);
                 } catch (Throwable error) {
@@ -193,19 +200,40 @@ public final class AlexNativeLlmBridge {
         if (part.exists()) part.delete();
     }
 
-    private String copyAndDigest(InputStream input, FileOutputStream output, long totalBytes,
-                                 String expectedSha256) throws Exception {
+    private void ensureSufficientDiskSpace(File directory, long expectedBytes) {
+        if (directory == null) return;
+        long usable = directory.getUsableSpace();
+        if (usable <= 0L) return;
+        long required = expectedBytes > 0L
+                ? expectedBytes + MIN_FREE_SPACE_MARGIN_BYTES
+                : MIN_FREE_SPACE_MARGIN_BYTES;
+        if (usable < required) {
+            long needMb = Math.max(1L, (required + (1024L * 1024L) - 1L) / (1024L * 1024L));
+            throw new IllegalStateException("Недостаточно свободного места (нужно минимум " + needMb + " МБ).");
+        }
+    }
+
+    private String copyAndDigest(InputStream input, FileOutputStream output, File targetDir,
+                                 long totalBytes, String expectedSha256) throws Exception {
         MessageDigest digest = MessageDigest.getInstance("SHA-256");
         byte[] buffer = new byte[IO_BUFFER_SIZE];
         long copied = 0;
+        long nextSpaceCheckBytes = 8L * 1024L * 1024L;
         int lastPercent = -2;
         long lastNotifyMs = 0L;
         int count;
         while ((count = input.read(buffer)) != -1) {
             if (destroyed.get()) throw new InterruptedException("Операция отменена.");
+            if (copied + count > MAX_MODEL_BYTES) {
+                throw new IllegalStateException("Файл модели превышает допустимый лимит (1 ГБ).");
+            }
             output.write(buffer, 0, count);
             digest.update(buffer, 0, count);
             copied += count;
+            if (copied >= nextSpaceCheckBytes) {
+                nextSpaceCheckBytes = copied + 8L * 1024L * 1024L;
+                ensureSufficientDiskSpace(targetDir, -1L);
+            }
             int percent = totalBytes > 0 ? (int) Math.min(99, copied * 100L / totalBytes) : -1;
             long now = System.currentTimeMillis();
             if (percent != lastPercent || now - lastNotifyMs >= 250L) {

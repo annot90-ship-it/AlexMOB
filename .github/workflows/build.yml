@@ -164,7 +164,7 @@ jobs:
           ls -lh android/app/libs/
           ls -lh android/app/src/main/assets/tts-models/
 
-      - name: Подключение офлайн-мостов (TTS, речь, приложения, библиотека знаний) и versionCode
+      - name: Подключение всех нативных мостов и служб (TTS, речь, приложения, библиотека, LLM, Accessibility, Wake) и versionCode
         env:
           RUN_NUMBER: ${{ github.run_number }}
         run: |
@@ -387,10 +387,8 @@ jobs:
           mkdir -p "$OUT_DIR"
           if [ -f "$GITHUB_WORKSPACE/android/app/build/outputs/apk/release/app-release.apk" ]; then
             cp "$GITHUB_WORKSPACE/android/app/build/outputs/apk/release/app-release.apk" "$OUT_DIR/$APK_NAME"
-          elif [ -f "$GITHUB_WORKSPACE/android/app/build/outputs/apk/debug/app-debug.apk" ]; then
-            cp "$GITHUB_WORKSPACE/android/app/build/outputs/apk/debug/app-debug.apk" "$OUT_DIR/$APK_NAME"
           else
-            echo "Готовый APK не найден!" >&2
+            echo "Готовый release APK не найден!" >&2
             exit 1
           fi
           echo "ARTIFACT_NAME=AlexMOB-v${SAFE_VERSION}-b${RUN_NUM}" >> "$GITHUB_ENV"
