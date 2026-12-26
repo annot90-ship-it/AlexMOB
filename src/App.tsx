@@ -629,7 +629,7 @@ export function App() {
 
   // Запуск локального Wi-Fi-сервера в Android APK и подписка на входящие пакеты
   useEffect(() => {
-    if (!isNativeWifiAvailable() || !state.settings.wifiListening) {
+    if (!isNativeWifiAvailable()) {
       stopNativeWifiServer();
       setLocalWifiAddress(null);
       return;
@@ -1304,7 +1304,6 @@ export function App() {
     };
   }, [
     activeDevice,
-    state.settings.wifiListening,
     state.settings.micEnabled,
     state.settings.speakerEnabled,
     upsertDiscoveredPeer,
@@ -1312,10 +1311,6 @@ export function App() {
   ]);
 
   const handleScanWifi = useCallback(() => {
-    if (!state.settings.wifiListening) {
-      setScanStatusText('Сначала включите «Приём сообщений по Wi-Fi» в настройках.');
-      return;
-    }
     if (!isNativeWifiAvailable()) {
       setScanStatusText(
         'В браузере Wi-Fi Direct и поиск телефонов рядом ограничены. Полный поиск без роутера работает в Android APK.'
@@ -1341,7 +1336,7 @@ export function App() {
         ? 'Ищу помощника рядом (напрямую по Wi-Fi Direct и в домашней сети)… Включите тот же поиск на втором телефоне.'
         : 'Не удалось запустить поиск в Wi-Fi. Проверьте разрешения и включённый Wi-Fi.'
     );
-  }, [state.settings.wifiListening, activeDevice]);
+  }, [activeDevice]);
 
   const handleToggleWifiDiscovery = useCallback(() => {
     if (isWifiDiscoveryEnabled) {
@@ -1354,8 +1349,8 @@ export function App() {
       }
       return;
     }
-    if (!state.settings.wifiListening || !isNativeWifiAvailable()) {
-      setScanStatusText('Для поиска включите приём по Wi-Fi и используйте Android APK.');
+    if (!isNativeWifiAvailable()) {
+      setScanStatusText('Поиск помощников рядом доступен в установленном Android APK.');
       return;
     }
     startNativeWifiServer(activeDevice);
@@ -1371,7 +1366,7 @@ export function App() {
     setIsWifiDiscoveryEnabled(true);
     setIsWifiScanning(true);
     setScanStatusText('Поиск помощников включён. Выключите переключатель, чтобы остановить поиск.');
-  }, [isWifiDiscoveryEnabled, state.settings.wifiListening, activeDevice]);
+  }, [isWifiDiscoveryEnabled, activeDevice]);
 
   const handleConnectDirectPeer = useCallback((deviceAddress: string) => {
     const ok = connectNativeWifiDirectPeer(deviceAddress);
