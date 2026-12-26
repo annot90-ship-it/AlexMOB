@@ -47,6 +47,7 @@ import {
   connectNativeWifiDirectPeer,
   disconnectNativeWifiDirect,
   discoverNativeWifiPeers,
+  stopNativeWifiDiscovery,
   getNativeWifiLocalAddress,
   isNativeFileStreamAvailable,
   isNativeWifiAvailable,
@@ -189,6 +190,7 @@ export function App() {
     null
   );
   const [isWifiScanning, setIsWifiScanning] = useState(false);
+  const [isWifiDiscoveryEnabled, setIsWifiDiscoveryEnabled] = useState(false);
   const [p2pPeers, setP2pPeers] = useState<WifiP2pPeerInfo[]>([]);
   const [p2pConnected, setP2pConnected] = useState(false);
   const [incomingPairRequest, setIncomingPairRequest] = useState<{
@@ -1329,6 +1331,7 @@ export function App() {
     }
     scanTimerRef.current = window.setTimeout(() => {
       setIsWifiScanning(false);
+      stopNativeWifiDiscovery();
       scanTimerRef.current = null;
     }, 12000);
     const p2pStarted = startNativeWifiDirectDiscovery();
@@ -1339,6 +1342,32 @@ export function App() {
         : 'Не удалось запустить поиск в Wi-Fi. Проверьте разрешения и включённый Wi-Fi.'
     );
   }, [state.settings.wifiListening, activeDevice]);
+
+  const handleToggleWifiDiscovery = useCallback(() => {
+    if (isWifiDiscoveryEnabled) {
+      stopNativeWifiDiscovery();
+      setIsWifiDiscoveryEnabled(false);
+      setIsWifiScanning(false);
+      if (scanTimerRef.current !== null) {
+        window.clearTimeout(scanTimerRef.current);
+        scanTimerRef.current = null;
+      }
+      return;
+    }
+    if (!state.settings.wifiListening || !isNativeWifiAvailable()) {
+      setScanStatusText('Для поиска включите приём по Wi-Fi и используйте Android APK.');
+      return;
+    }
+    startNativeWifiServer(activeDevice);
+    const started = discoverNativeWifiPeers();
+    if (!started) {
+      setScanStatusText('Не удалось включить поиск Wi-Fi. Проверьте разрешения.');
+      return;
+    }
+    setIsWifiDiscoveryEnabled(true);
+    setIsWifiScanning(true);
+    setScanStatusText('Поиск помощников включён. Выключите переключатель, чтобы остановить поиск.');
+  }, [isWifiDiscoveryEnabled, state.settings.wifiListening, activeDevice]);
 
   const handleConnectDirectPeer = useCallback((deviceAddress: string) => {
     const ok = connectNativeWifiDirectPeer(deviceAddress);
@@ -3576,6 +3605,8 @@ export function App() {
             isNativeWifi={isNativeWifiAvailable()}
             isNativeFileStream={isNativeFileStreamAvailable()}
             isScanning={isWifiScanning}
+            isWifiDiscoveryEnabled={isWifiDiscoveryEnabled}
+            onToggleWifiDiscovery={handleToggleWifiDiscovery}
             p2pPeers={p2pPeers}
             p2pConnected={p2pConnected}
             onConnectDirectPeer={handleConnectDirectPeer}
