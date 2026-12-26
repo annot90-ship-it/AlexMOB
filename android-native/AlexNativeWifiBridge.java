@@ -1,17 +1,29 @@
 package com.alexmob.assistant;
 
+import android.Manifest;
 import android.app.Activity;
+import android.content.BroadcastReceiver;
 import android.content.ContentResolver;
 import android.content.Context;
 import android.content.Intent;
+import android.content.IntentFilter;
+import android.content.pm.PackageManager;
 import android.database.Cursor;
 import android.net.ConnectivityManager;
 import android.net.Network;
 import android.net.NetworkCapabilities;
+import android.net.NetworkInfo;
 import android.net.Uri;
 import android.net.nsd.NsdManager;
 import android.net.nsd.NsdServiceInfo;
 import android.net.wifi.WifiManager;
+import android.net.wifi.WpsInfo;
+import android.net.wifi.p2p.WifiP2pConfig;
+import android.net.wifi.p2p.WifiP2pDevice;
+import android.net.wifi.p2p.WifiP2pDeviceList;
+import android.net.wifi.p2p.WifiP2pInfo;
+import android.net.wifi.p2p.WifiP2pManager;
+import android.os.Build;
 import android.os.Environment;
 import android.os.Handler;
 import android.os.Looper;
@@ -21,8 +33,11 @@ import android.util.Log;
 import android.webkit.JavascriptInterface;
 import android.webkit.WebView;
 
+import androidx.core.app.ActivityCompat;
+import androidx.core.content.ContextCompat;
 import androidx.core.content.FileProvider;
 
+import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.io.BufferedOutputStream;
@@ -62,10 +77,11 @@ import java.util.concurrent.atomic.AtomicInteger;
 
 /**
  * Локальный Wi-Fi мост для Алекса:
- * - поиск устройств рядом через NsdManager (_alexmob._tcp.);
- * - локальный TCP-сервер (порт 47381 с автоподбором свободного);
+ * - Wi-Fi Direct (WifiP2pManager) для прямой связи телефон-телефон в обход роутера и VPN;
+ * - поиск устройств в домашней сети через UDP-маяк (порт 8090), скан подсети и NsdManager (_alexmob._tcp.);
+ * - постоянный локальный TCP-сервер (порт 8089, резервный 21210) с живым HTTP-ответом (проверка в Chrome как FTP);
  * - прямое подключение по IP:порт (обход ограничений mDNS на точках доступа MIUI);
- * - обмен JSON-пакетами (сообщения, голосовые, обмен библиотекой, сигналинг звонков);
+ * - обмен JSON-пакетами (сообщения, сопряжение, голосовые, обмен библиотекой, сигналинг звонков, таймеры, SOS);
  * - потоковая бинарная передача файлов БЕЗ ограничения размера (фото 10+ МБ, видео, архивы 20+ ГБ)
  *   через фиксированный буфер 64 КБ напрямую между диском и TCP-сокетом, без base64 и без нагрузки на ОЗУ.
  */
@@ -76,8 +92,9 @@ public final class AlexNativeWifiBridge {
     private static final String FILE_STREAM_MAGIC = "ALEXFILE";
     private static final String UDP_BEACON_PREFIX = "ALEXBEACON:";
     private static final String UDP_DISCOVER_MAGIC = "ALEXDISCOVER:";
-    private static final int DEFAULT_PORT = 47381;
-    private static final int UDP_DISCOVERY_PORT = 47382;
+    private static final int DEFAULT_PORT = 8089;
+    private static final int FALLBACK_PORT = 21210;
+    private static final int UDP_DISCOVERY_PORT = 8090;
     private static final int CONNECT_TIMEOUT_MS = 4500;
     private static final int SWEEP_TIMEOUT_MS = 380;
     private static final int READ_TIMEOUT_MS = 18000;
@@ -87,6 +104,7 @@ public final class AlexNativeWifiBridge {
     private static final int MAX_META_LINE_BYTES = 256 * 1024;
     private static final long PROGRESS_THROTTLE_MS = 350L;
     private static final int REQ_PICK_WIFI_FILE = 47381;
+    private static final int REQ_WIFI_PERMISSIONS = 47382;
 
     private final WeakReference<Activity> activityRef;
     private final WeakReference<WebView> webViewRef;
@@ -96,6 +114,7 @@ public final class AlexNativeWifiBridge {
     private final AtomicBoolean discoveryRunning = new AtomicBoolean(false);
     private final AtomicBoolean udpRunning = new AtomicBoolean(false);
     private final AtomicBoolean sweepRunning = new AtomicBoolean(false);
+    private final AtomicBoolean p2pReceiverRegistered = new AtomicBoolean(false);
     private final Set<String> resolvingServices = ConcurrentHashMap.newKeySet();
 
     private NsdManager nsdManager;
@@ -103,6 +122,13 @@ public final class AlexNativeWifiBridge {
     private NsdManager.DiscoveryListener discoveryListener;
     private WifiManager.MulticastLock multicastLock;
     private WifiManager.WifiLock wifiLock;
+    private WifiP2pManager p2pManager;
+    private WifiP2pManager.Channel p2pChannel;
+    private BroadcastReceiver p2pReceiver;
+    private volatile boolean p2pConnected = false;
+    private volatile boolean p2pIsGroupOwner = false;
+    private volatile String p2pGroupOwnerIp = "";
+    private volatile String p2pOwnDeviceName = "";
     private ServerSocket serverSocket;
     private DatagramSocket udpSocket;
     private volatile int serverPort = 0;
@@ -135,6 +161,7 @@ public final class AlexNativeWifiBridge {
             Log.w(TAG, "NsdManager недоступен", t);
             this.nsdManager = null;
         }
+        initWifiP2p(activity);
     }
 
     @JavascriptInterface
@@ -234,10 +261,16 @@ public final class AlexNativeWifiBridge {
                     ss = new ServerSocket();
                     ss.setReuseAddress(true);
                     ss.bind(new InetSocketAddress(DEFAULT_PORT), 50);
-                } catch (Throwable busy) {
-                    ss = new ServerSocket();
-                    ss.setReuseAddress(true);
-                    ss.bind(new InetSocketAddress(0), 50);
+                } catch (Throwable busyPrimary) {
+                    try {
+                        ss = new ServerSocket();
+                        ss.setReuseAddress(true);
+                        ss.bind(new InetSocketAddress(FALLBACK_PORT), 50);
+                    } catch (Throwable busyFallback) {
+                        ss = new ServerSocket();
+                        ss.setReuseAddress(true);
+                        ss.bind(new InetSocketAddress(0), 50);
+                    }
                 }
                 serverSocket = ss;
                 serverPort = ss.getLocalPort();
@@ -274,11 +307,13 @@ public final class AlexNativeWifiBridge {
             acquireWifiLock();
             acquireMulticastLock();
             String vpnHint = isVpnActive() ? " (обнаружен VPN — лучше временно выключить)" : "";
-            dispatchEvent("status", "Ищу устройства (UDP-маяк + скан подсети + NSD)…" + vpnHint, "");
+            dispatchEvent("status", "Ищу устройства рядом (Wi-Fi Direct + UDP-маяк + скан подсети + NSD)…" + vpnHint, "");
+            // 0) Wi-Fi Direct (находит телефон напрямую по радио без роутера)
+            startDirectDiscoveryInternal();
             // 1) UDP broadcast маяк и запрос отклика (работает даже когда mDNS сломан на MIUI)
             startUdpDiscoveryListener();
             sendUdpDiscoverAndBeacon();
-            // 2) Параллельный скан локальной подсети /24 по порту 47381 (находит напрямую по TCP за ~2-3 сек)
+            // 2) Параллельный скан локальной подсети /24 по постоянному порту 8089 (находит напрямую по TCP за ~2-3 сек)
             sweepSubnetForPeers();
             // 3) Стандартный NSD (_alexmob._tcp.)
             if (nsdManager == null) {
@@ -414,6 +449,9 @@ public final class AlexNativeWifiBridge {
                         if (peer.optInt("port", 0) <= 0) {
                             peer.put("port", targetPort);
                         }
+                        if (!peer.has("connectionKind")) {
+                            peer.put("connectionKind", isWifiDirectIp(cleanIp) ? "wifi_direct" : "lan");
+                        }
                         if (peer.has("deviceId") || peer.has("assistantName")) {
                             dispatchEvent("peer_found", peer.toString(), cleanIp);
                             dispatchEvent("status", "Подключено к " + cleanIp + ":" + targetPort, cleanIp);
@@ -428,6 +466,7 @@ public final class AlexNativeWifiBridge {
                 fallback.put("ownerName", cleanIp);
                 fallback.put("ip", cleanIp);
                 fallback.put("port", targetPort);
+                fallback.put("connectionKind", isWifiDirectIp(cleanIp) ? "wifi_direct" : "lan");
                 dispatchEvent("peer_found", fallback.toString(), cleanIp);
                 dispatchEvent("status", "Подключено к " + cleanIp + ":" + targetPort, cleanIp);
             } catch (Throwable t) {
@@ -718,6 +757,7 @@ public final class AlexNativeWifiBridge {
 
     public void release() {
         stop();
+        unregisterP2pReceiver();
         try {
             executor.shutdownNow();
         } catch (Throwable ignored) {
@@ -747,6 +787,13 @@ public final class AlexNativeWifiBridge {
                 return;
             }
 
+            // Живой HTTP-ответ (как проверка FTP): открыв http://IP:8089 в Chrome,
+            // можно за 1 секунду проверить, пропускает ли роутер сигнал между устройствами.
+            if (trimmed.startsWith("GET ") || trimmed.startsWith("HEAD ")) {
+                respondHttpStatus(socket, rawIn, trimmed.startsWith("HEAD "));
+                return;
+            }
+
             String response = "{\"ok\":true}\n";
             try {
                 JSONObject obj = new JSONObject(trimmed);
@@ -755,11 +802,15 @@ public final class AlexNativeWifiBridge {
                     if (!obj.has("ip") || obj.optString("ip", "").isEmpty()) {
                         obj.put("ip", remoteIp);
                     }
+                    if (!obj.has("connectionKind")) {
+                        obj.put("connectionKind", isWifiDirectIp(remoteIp) ? "wifi_direct" : "lan");
+                    }
                     dispatchEvent("peer_found", obj.toString(), remoteIp);
                     JSONObject reply = new JSONObject(ownDeviceJson);
                     String myIp = getLocalIp();
                     if (!myIp.isEmpty()) reply.put("ip", myIp);
                     if (serverPort > 0) reply.put("port", serverPort);
+                    reply.put("connectionKind", isWifiDirectIp(remoteIp) ? "wifi_direct" : "lan");
                     reply.put("ok", true);
                     response = reply.toString() + "\n";
                 } else {
@@ -1179,28 +1230,37 @@ public final class AlexNativeWifiBridge {
     }
 
     private Socket openConnectedSocket(String ip, int port, int timeoutMs) throws Exception {
-        // Сначала пробуем привязать сокет напрямую к Wi-Fi сети (в обход 4G и VPN),
-        // затем fallback на обычный сокет (для режима точки доступа на самом телефоне).
-        Network wifiNet = findWifiNetwork();
-        Throwable firstErr = null;
-        if (wifiNet != null) {
-            Socket bound = null;
-            try {
-                bound = wifiNet.getSocketFactory().createSocket();
-                bound.connect(new InetSocketAddress(ip, port), timeoutMs);
-                return bound;
-            } catch (Throwable err) {
-                firstErr = err;
-                closeQuietly(bound);
+        // Для Wi-Fi Direct (192.168.49.x) и точки доступа используем прямой сокет:
+        // Android ConnectivityManager часто не относит p2p-wlan0 к TRANSPORT_WIFI.
+        boolean directP2p = isWifiDirectIp(ip);
+        Throwable wifiErr = null;
+        if (!directP2p) {
+            Network wifiNet = findWifiNetwork();
+            if (wifiNet != null) {
+                Socket bound = null;
+                try {
+                    bound = wifiNet.getSocketFactory().createSocket();
+                    bound.connect(new InetSocketAddress(ip, port), timeoutMs);
+                    return bound;
+                } catch (Throwable err) {
+                    wifiErr = err;
+                    closeQuietly(bound);
+                }
             }
         }
         Socket plain = new Socket();
         try {
             plain.connect(new InetSocketAddress(ip, port), timeoutMs);
             return plain;
-        } catch (Throwable err) {
+        } catch (Throwable plainErr) {
             closeQuietly(plain);
-            throw (firstErr instanceof Exception ? (Exception) firstErr : (err instanceof Exception ? (Exception) err : new RuntimeException(err)));
+            if (wifiErr != null) {
+                throw new Exception(
+                        "Wi-Fi: " + safeMsg(wifiErr) + " | прямой: " + safeMsg(plainErr),
+                        plainErr
+                );
+            }
+            throw (plainErr instanceof Exception ? (Exception) plainErr : new RuntimeException(plainErr));
         }
     }
 
@@ -1410,23 +1470,357 @@ public final class AlexNativeWifiBridge {
     }
 
     private static String describeNetworkError(Throwable t, boolean vpnActive) {
-        if (t instanceof ConnectException) {
-            String msg = safeMsg(t).toLowerCase();
-            if (msg.contains("econnrefused") || msg.contains("refused")) {
-                return "Второй телефон отказал в соединении — откройте на нём Алекс и убедитесь, что включён «Приём сообщений по Wi-Fi».";
-            }
+        String raw = safeMsg(t);
+        String lower = raw.toLowerCase();
+        if (t instanceof ConnectException || lower.contains("econnrefused") || lower.contains("refused")) {
+            return "Второй телефон отказал в соединении — откройте на нём Алекс и убедитесь, что включён «Приём сообщений по Wi-Fi». [" + raw + "]";
         }
-        if (t instanceof SocketTimeoutException || t instanceof NoRouteToHostException) {
+        if (t instanceof SocketTimeoutException || t instanceof NoRouteToHostException
+                || lower.contains("timed out") || lower.contains("etimedout") || lower.contains("ehostunreach")) {
             return (vpnActive
                     ? "Обнаружен включённый VPN — выключите его и повторите. "
                     : "")
-                    + "Время ожидания вышло: роутер может блокировать прямую связь между телефонами (изоляция клиентов / гостевой Wi-Fi / 2.4 и 5 ГГц). Попробуйте включить точку доступа на одном из телефонов.";
+                    + "Время ожидания вышло: роутер может блокировать связь телефон-телефон (изоляция клиентов / 2.4 и 5 ГГц). Используйте кнопку «Найти рядом (Wi-Fi Direct)» — она работает напрямую без роутера. [" + raw + "]";
         }
-        String raw = safeMsg(t);
-        if (raw.toLowerCase().contains("enetunreach") || raw.toLowerCase().contains("network is unreachable")) {
-            return "Локальная Wi-Fi сеть недоступна. Проверьте, что оба телефона подключены к Wi-Fi.";
+        if (lower.contains("eperm") || lower.contains("eacces") || lower.contains("permission denied")) {
+            return "Android заблокировал локальное соединение — проверьте разрешения Wi-Fi и местоположения в настройках приложения. [" + raw + "]";
+        }
+        if (lower.contains("enetunreach") || lower.contains("network is unreachable")) {
+            return "Локальная Wi-Fi сеть недоступна. Проверьте, что оба телефона подключены к Wi-Fi или используйте Wi-Fi Direct. [" + raw + "]";
         }
         return (vpnActive ? "[VPN активен] " : "") + raw;
+    }
+
+    private static boolean isWifiDirectIp(String ip) {
+        return ip != null && ip.trim().startsWith("192.168.49.");
+    }
+
+    private void respondHttpStatus(Socket socket, InputStream rawIn, boolean headOnly) {
+        try {
+            // Дочитываем заголовки HTTP-запроса до пустой строки.
+            for (int i = 0; i < 64; i++) {
+                String hdr = readRawLineUtf8(rawIn, 4096);
+                if (hdr == null || hdr.isEmpty()) break;
+            }
+            String assistantName = "Алекс";
+            try {
+                JSONObject own = new JSONObject(ownDeviceJson);
+                String name = own.optString("assistantName", "").trim();
+                if (!name.isEmpty()) assistantName = name;
+            } catch (Throwable ignored) {
+            }
+            String myIp = getLocalIp();
+            String safeName = assistantName.replace("<", "&lt;").replace(">", "&gt;");
+            String body = "<!DOCTYPE html><html lang=\"ru\"><head><meta charset=\"utf-8\">"
+                    + "<meta name=\"viewport\" content=\"width=device-width,initial-scale=1\">"
+                    + "<title>Алекс на связи</title></head>"
+                    + "<body style=\"font-family:sans-serif;background:#EAF3FF;color:#0B2242;padding:24px\">"
+                    + "<div style=\"max-width:420px;margin:0 auto;background:#fff;border-radius:16px;padding:20px;border:1px solid #DCEBFF\">"
+                    + "<h2 style=\"margin:0 0 8px;color:#0E7BFF\">" + safeName + " на связи!</h2>"
+                    + "<p style=\"margin:0;line-height:1.5\">Локальный Wi-Fi канал открыт.<br>"
+                    + "Адрес: <b>" + (myIp.isEmpty() ? "—" : myIp) + ":" + serverPort + "</b><br>"
+                    + "Wi-Fi Direct: <b>" + (p2pConnected ? "подключён" : "готов к поиску") + "</b></p>"
+                    + "</div></body></html>";
+            byte[] bodyBytes = body.getBytes(StandardCharsets.UTF_8);
+            String headers = "HTTP/1.1 200 OK\r\n"
+                    + "Content-Type: text/html; charset=utf-8\r\n"
+                    + "Content-Length: " + bodyBytes.length + "\r\n"
+                    + "Connection: close\r\n\r\n";
+            OutputStream out = socket.getOutputStream();
+            out.write(headers.getBytes(StandardCharsets.UTF_8));
+            if (!headOnly) {
+                out.write(bodyBytes);
+            }
+            out.flush();
+        } catch (Throwable ignored) {
+        }
+    }
+
+    // ==================== Wi-Fi Direct (работает как Bluetooth без роутера) ====================
+
+    private void initWifiP2p(Activity activity) {
+        if (activity == null) return;
+        try {
+            Context appCtx = activity.getApplicationContext();
+            p2pManager = (WifiP2pManager) appCtx.getSystemService(Context.WIFI_P2P_SERVICE);
+            if (p2pManager == null) return;
+            p2pChannel = p2pManager.initialize(appCtx, Looper.getMainLooper(), null);
+            p2pReceiver = new BroadcastReceiver() {
+                @Override
+                public void onReceive(Context context, Intent intent) {
+                    if (intent == null || intent.getAction() == null) return;
+                    String action = intent.getAction();
+                    if (WifiP2pManager.WIFI_P2P_STATE_CHANGED_ACTION.equals(action)) {
+                        int state = intent.getIntExtra(WifiP2pManager.EXTRA_WIFI_STATE, -1);
+                        if (state != WifiP2pManager.WIFI_P2P_STATE_ENABLED) {
+                            dispatchEvent("p2p_state", "{\"enabled\":false,\"connected\":false}", "");
+                        }
+                    } else if (WifiP2pManager.WIFI_P2P_PEERS_CHANGED_ACTION.equals(action)) {
+                        requestP2pPeersSafe();
+                    } else if (WifiP2pManager.WIFI_P2P_CONNECTION_CHANGED_ACTION.equals(action)) {
+                        NetworkInfo networkInfo = intent.getParcelableExtra(WifiP2pManager.EXTRA_NETWORK_INFO);
+                        if (networkInfo != null && networkInfo.isConnected()) {
+                            requestP2pConnectionInfoSafe();
+                        } else {
+                            if (p2pConnected) {
+                                p2pConnected = false;
+                                p2pIsGroupOwner = false;
+                                p2pGroupOwnerIp = "";
+                                dispatchEvent("p2p_state", "{\"enabled\":true,\"connected\":false}", "");
+                            }
+                        }
+                    } else if (WifiP2pManager.WIFI_P2P_THIS_DEVICE_CHANGED_ACTION.equals(action)) {
+                        WifiP2pDevice dev = intent.getParcelableExtra(WifiP2pManager.EXTRA_WIFI_P2P_DEVICE);
+                        if (dev != null && dev.deviceName != null) {
+                            p2pOwnDeviceName = dev.deviceName;
+                        }
+                    }
+                }
+            };
+            IntentFilter filter = new IntentFilter();
+            filter.addAction(WifiP2pManager.WIFI_P2P_STATE_CHANGED_ACTION);
+            filter.addAction(WifiP2pManager.WIFI_P2P_PEERS_CHANGED_ACTION);
+            filter.addAction(WifiP2pManager.WIFI_P2P_CONNECTION_CHANGED_ACTION);
+            filter.addAction(WifiP2pManager.WIFI_P2P_THIS_DEVICE_CHANGED_ACTION);
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                appCtx.registerReceiver(p2pReceiver, filter, Context.RECEIVER_EXPORTED);
+            } else {
+                appCtx.registerReceiver(p2pReceiver, filter);
+            }
+            p2pReceiverRegistered.set(true);
+        } catch (Throwable t) {
+            Log.w(TAG, "Wi-Fi Direct недоступен на этом устройстве", t);
+        }
+    }
+
+    private void unregisterP2pReceiver() {
+        if (!p2pReceiverRegistered.compareAndSet(true, false)) return;
+        Activity activity = activityRef.get();
+        if (activity == null || p2pReceiver == null) return;
+        try {
+            activity.getApplicationContext().unregisterReceiver(p2pReceiver);
+        } catch (Throwable ignored) {
+        }
+        p2pReceiver = null;
+    }
+
+    @JavascriptInterface
+    public boolean hasWifiDirectPermission() {
+        Activity activity = activityRef.get();
+        if (activity == null) return false;
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            return ContextCompat.checkSelfPermission(activity, Manifest.permission.NEARBY_WIFI_DEVICES)
+                    == PackageManager.PERMISSION_GRANTED
+                    || ContextCompat.checkSelfPermission(activity, Manifest.permission.ACCESS_FINE_LOCATION)
+                    == PackageManager.PERMISSION_GRANTED;
+        }
+        return ContextCompat.checkSelfPermission(activity, Manifest.permission.ACCESS_FINE_LOCATION)
+                == PackageManager.PERMISSION_GRANTED;
+    }
+
+    @JavascriptInterface
+    public boolean requestWifiPermissions() {
+        Activity activity = activityRef.get();
+        if (activity == null) return false;
+        if (hasWifiDirectPermission()) return true;
+        final String[] perms = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
+                ? new String[]{Manifest.permission.NEARBY_WIFI_DEVICES, Manifest.permission.ACCESS_FINE_LOCATION}
+                : new String[]{Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION};
+        activity.runOnUiThread(() -> {
+            try {
+                ActivityCompat.requestPermissions(activity, perms, REQ_WIFI_PERMISSIONS);
+            } catch (Throwable t) {
+                dispatchEvent("error", "Не удалось запросить разрешение Wi-Fi: " + safeMsg(t), "");
+            }
+        });
+        return true;
+    }
+
+    public void onPermissionResult(int requestCode, int[] grantResults) {
+        if (requestCode != REQ_WIFI_PERMISSIONS) return;
+        if (hasWifiDirectPermission()) {
+            dispatchEvent("status", "Разрешение на прямой поиск по Wi-Fi выдано — запускаю поиск…", "");
+            startDirectDiscovery();
+        } else {
+            dispatchEvent("error", "Без разрешения на поиск устройств рядом Wi-Fi Direct не сможет найти второй телефон.", "");
+        }
+    }
+
+    @JavascriptInterface
+    public boolean startDirectDiscovery() {
+        if (!hasWifiDirectPermission()) {
+            requestWifiPermissions();
+            return false;
+        }
+        return startDirectDiscoveryInternal();
+    }
+
+    private boolean startDirectDiscoveryInternal() {
+        if (p2pManager == null || p2pChannel == null) {
+            dispatchEvent("status", "Wi-Fi Direct не поддерживается этим телефоном — использую поиск по сети.", "");
+            return false;
+        }
+        if (!hasWifiDirectPermission()) {
+            dispatchEvent("status", "Для поиска напрямую без роутера разрешите доступ к устройствам рядом (геолокация на Android 11).", "");
+            return false;
+        }
+        try {
+            p2pManager.discoverPeers(p2pChannel, new WifiP2pManager.ActionListener() {
+                @Override
+                public void onSuccess() {
+                    dispatchEvent("p2p_state", "{\"enabled\":true,\"searching\":true,\"connected\":" + p2pConnected + "}", "");
+                }
+
+                @Override
+                public void onFailure(int reason) {
+                    String msg = describeP2pError(reason);
+                    dispatchEvent("status", "Wi-Fi Direct: " + msg, "");
+                }
+            });
+            return true;
+        } catch (SecurityException se) {
+            dispatchEvent("error", "Нет разрешения для Wi-Fi Direct: " + safeMsg(se), "");
+            return false;
+        } catch (Throwable t) {
+            dispatchEvent("status", "Wi-Fi Direct недоступен: " + safeMsg(t), "");
+            return false;
+        }
+    }
+
+    @JavascriptInterface
+    public boolean connectDirectPeer(String deviceAddress) {
+        final String cleanAddr = deviceAddress != null ? deviceAddress.trim() : "";
+        if (cleanAddr.isEmpty() || p2pManager == null || p2pChannel == null) {
+            return false;
+        }
+        if (!hasWifiDirectPermission()) {
+            requestWifiPermissions();
+            return false;
+        }
+        try {
+            WifiP2pConfig config = new WifiP2pConfig();
+            config.deviceAddress = cleanAddr;
+            config.wps.setup = WpsInfo.PBC;
+            p2pManager.connect(p2pChannel, config, new WifiP2pManager.ActionListener() {
+                @Override
+                public void onSuccess() {
+                    dispatchEvent("status", "Запрос на прямое подключение отправлен — подтвердите его на втором телефоне.", cleanAddr);
+                }
+
+                @Override
+                public void onFailure(int reason) {
+                    dispatchEvent("error", "Не удалось подключиться по Wi-Fi Direct: " + describeP2pError(reason), cleanAddr);
+                }
+            });
+            return true;
+        } catch (SecurityException se) {
+            dispatchEvent("error", "Нет разрешения для подключения по Wi-Fi Direct.", cleanAddr);
+            return false;
+        } catch (Throwable t) {
+            dispatchEvent("error", "Ошибка Wi-Fi Direct: " + safeMsg(t), cleanAddr);
+            return false;
+        }
+    }
+
+    @JavascriptInterface
+    public void disconnectDirect() {
+        if (p2pManager == null || p2pChannel == null) return;
+        try {
+            p2pManager.removeGroup(p2pChannel, new WifiP2pManager.ActionListener() {
+                @Override
+                public void onSuccess() {
+                    p2pConnected = false;
+                    p2pIsGroupOwner = false;
+                    p2pGroupOwnerIp = "";
+                    dispatchEvent("p2p_state", "{\"enabled\":true,\"connected\":false}", "");
+                }
+
+                @Override
+                public void onFailure(int reason) {
+                }
+            });
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private void requestP2pPeersSafe() {
+        if (p2pManager == null || p2pChannel == null || !hasWifiDirectPermission()) return;
+        try {
+            p2pManager.requestPeers(p2pChannel, new WifiP2pManager.PeerListListener() {
+                @Override
+                public void onPeersAvailable(WifiP2pDeviceList peerList) {
+                    try {
+                        JSONArray arr = new JSONArray();
+                        if (peerList != null) {
+                            for (WifiP2pDevice dev : peerList.getDeviceList()) {
+                                if (dev == null || dev.deviceAddress == null) continue;
+                                JSONObject item = new JSONObject();
+                                item.put("deviceAddress", dev.deviceAddress);
+                                item.put("deviceName", dev.deviceName != null && !dev.deviceName.isEmpty() ? dev.deviceName : dev.deviceAddress);
+                                item.put("status", dev.status);
+                                arr.put(item);
+                            }
+                        }
+                        dispatchEvent("p2p_peers", arr.toString(), "");
+                    } catch (Throwable ignored) {
+                    }
+                }
+            });
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private void requestP2pConnectionInfoSafe() {
+        if (p2pManager == null || p2pChannel == null) return;
+        try {
+            p2pManager.requestConnectionInfo(p2pChannel, new WifiP2pManager.ConnectionInfoListener() {
+                @Override
+                public void onConnectionInfoAvailable(WifiP2pInfo info) {
+                    if (info == null || !info.groupFormed || info.groupOwnerAddress == null) return;
+                    final String ownerIp = info.groupOwnerAddress.getHostAddress();
+                    if (ownerIp == null || ownerIp.isEmpty()) return;
+                    p2pConnected = true;
+                    p2pIsGroupOwner = info.isGroupOwner;
+                    p2pGroupOwnerIp = ownerIp;
+                    try {
+                        JSONObject payload = new JSONObject();
+                        payload.put("enabled", true);
+                        payload.put("connected", true);
+                        payload.put("isGroupOwner", info.isGroupOwner);
+                        payload.put("groupOwnerIp", ownerIp);
+                        payload.put("ownDeviceName", p2pOwnDeviceName);
+                        dispatchEvent("p2p_connected", payload.toString(), ownerIp);
+                    } catch (Throwable ignored) {
+                    }
+                    if (!serverRunning.get()) {
+                        startServerAndAdvertise(ownDeviceJson);
+                    }
+                    if (!info.isGroupOwner) {
+                        dispatchEvent("status", "Прямая связь Wi-Fi Direct установлена! Подключаю чат к " + ownerIp + "…", ownerIp);
+                        connectManual(ownerIp, DEFAULT_PORT, ownDeviceJson);
+                        mainHandler.postDelayed(() -> connectManual(ownerIp, DEFAULT_PORT, ownDeviceJson), 900L);
+                        mainHandler.postDelayed(() -> connectManual(ownerIp, DEFAULT_PORT, ownDeviceJson), 2300L);
+                    } else {
+                        dispatchEvent("status", "Прямая связь Wi-Fi Direct установлена (ведущий телефон " + ownerIp + "). Жду рукопожатия второго телефона…", ownerIp);
+                        executor.execute(() -> sendUdpBeaconTo("192.168.49.255"));
+                    }
+                }
+            });
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private static String describeP2pError(int reason) {
+        switch (reason) {
+            case WifiP2pManager.P2P_UNSUPPORTED:
+                return "не поддерживается этим телефоном";
+            case WifiP2pManager.BUSY:
+                return "радиомодуль занят — попробуйте через пару секунд";
+            case WifiP2pManager.ERROR:
+                return "внутренняя ошибка (проверьте, что включены Wi-Fi и «Геолокация» в шторке)";
+            default:
+                return "код " + reason;
+        }
     }
 
     private void updateOwnDeviceJsonWithPort() {

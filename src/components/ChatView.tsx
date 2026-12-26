@@ -7,12 +7,14 @@ import {
   Download,
   FileText,
   Home,
+  Loader2,
   Mic,
   MoreVertical,
   Paperclip,
   Phone,
   Play,
   PlugZap,
+  Radio,
   Search,
   Send,
   Square,
@@ -27,6 +29,8 @@ import type {
   PolitenessLevel,
 } from '../types';
 import { formatBytes, formatDuration, formatTimeShort } from '../utils/storage';
+import { ALEX_WIFI_DEFAULT_PORT, ALEX_WIFI_FALLBACK_PORT, buildBrowserCheckUrl } from '../utils/wifiProtocol';
+import type { WifiP2pPeerInfo } from '../utils/nativeWifi';
 import { RobotMascot } from './RobotMascot';
 
 interface ChatViewProps {
@@ -58,6 +62,21 @@ interface ChatViewProps {
   localAddress?: { ip: string; port: number } | null;
   isNativeWifi?: boolean;
   isNativeFileStream?: boolean;
+  isScanning?: boolean;
+  p2pPeers?: WifiP2pPeerInfo[];
+  p2pConnected?: boolean;
+  onConnectDirectPeer?: (deviceAddress: string) => void;
+  onDisconnectDirect?: () => void;
+  incomingPairRequest?: {
+    deviceId: string;
+    assistantName: string;
+    ownerName: string;
+    ip: string;
+    port: number;
+    connectionKind: 'lan' | 'wifi_direct';
+  } | null;
+  onRespondPairRequest?: (accepted: boolean) => void;
+  onRequestPair?: (peerId: string) => void;
   scanStatusText: string | null;
 }
 
@@ -105,6 +124,14 @@ export function ChatView({
   localAddress = null,
   isNativeWifi = false,
   isNativeFileStream = false,
+  isScanning = false,
+  p2pPeers = [],
+  p2pConnected = false,
+  onConnectDirectPeer,
+  onDisconnectDirect,
+  incomingPairRequest = null,
+  onRespondPairRequest,
+  onRequestPair,
   scanStatusText,
 }: ChatViewProps) {
   const [selectedPeerId, setSelectedPeerId] = useState<string>(peers[0]?.id ?? '');
@@ -114,7 +141,7 @@ export function ChatView({
   const [menuOpen, setMenuOpen] = useState(false);
   const [manualOpen, setManualOpen] = useState(false);
   const [manualIp, setManualIp] = useState('');
-  const [manualPort, setManualPort] = useState('47381');
+  const [manualPort, setManualPort] = useState(String(ALEX_WIFI_DEFAULT_PORT));
   const [sharingLib, setSharingLib] = useState(false);
   const [acceptingLibId, setAcceptingLibId] = useState<string | null>(null);
   const [draft, setDraft] = useState('');
@@ -562,20 +589,106 @@ export function ChatView({
           </div>
         )}
 
-        {/* Кнопка поиска в Wi-Fi + ручное подключение по IP (важно для точки доступа Xiaomi) */}
+        {/* Кнопка поиска (Wi-Fi Direct как Bluetooth + домашний Wi-Fi) + ручное подключение по IP */}
         <div className="space-y-2 p-4">
           <button
             type="button"
             onClick={onScanWifi}
             className="flex min-h-[52px] w-full items-center justify-center gap-2.5 rounded-2xl bg-[#0E7BFF] px-4 text-sm font-semibold text-white shadow-[0_6px_18px_rgba(14,123,255,0.28)] transition-colors hover:bg-[#0066E6]"
           >
-            <Wifi className="h-5 w-5" />
-            Найти устройства в Wi-Fi
+            {isScanning ? (
+              <Loader2 className="h-5 w-5 animate-spin" />
+            ) : (
+              <Radio className="h-5 w-5" />
+            )}
+            {isScanning ? 'Ищу помощника рядом…' : 'Найти помощника рядом'}
           </button>
+
+          {incomingPairRequest && onRespondPairRequest && (
+            <div className="space-y-2 rounded-2xl border border-[#0E7BFF] bg-[#EAF3FF] p-3">
+              <p className="text-xs font-bold text-[#0B2242]">
+                Запрос на подключение: {incomingPairRequest.assistantName}
+                {incomingPairRequest.ownerName ? ` (${incomingPairRequest.ownerName})` : ''}
+              </p>
+              <p className="text-[11px] text-[#31527A]">
+                Канал:{' '}
+                {incomingPairRequest.connectionKind === 'wifi_direct'
+                  ? 'Wi-Fi Direct (напрямую)'
+                  : 'домашний Wi-Fi'}{' '}
+                · {incomingPairRequest.ip}
+              </p>
+              <div className="flex gap-2">
+                <button
+                  type="button"
+                  onClick={() => onRespondPairRequest(true)}
+                  className="min-h-[38px] flex-1 rounded-xl bg-[#0E7BFF] px-3 text-xs font-semibold text-white hover:bg-[#0066E6]"
+                >
+                  Принять
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onRespondPairRequest(false)}
+                  className="min-h-[38px] flex-1 rounded-xl border border-[#C9E0FF] bg-white px-3 text-xs font-semibold text-[#31527A] hover:bg-[#F5F9FF]"
+                >
+                  Отклонить
+                </button>
+              </div>
+            </div>
+          )}
+
+          {p2pConnected && (
+            <div className="flex items-center justify-between gap-2 rounded-xl border border-[#99D6B5] bg-[#EFFAF4] px-3 py-2 text-xs text-[#0B5D35]">
+              <span className="font-semibold">Прямая связь Wi-Fi Direct активна</span>
+              {onDisconnectDirect && (
+                <button
+                  type="button"
+                  onClick={onDisconnectDirect}
+                  className="shrink-0 font-semibold underline"
+                >
+                  Отключить
+                </button>
+              )}
+            </div>
+          )}
+
+          {p2pPeers.length > 0 && onConnectDirectPeer && (
+            <div className="space-y-1.5 rounded-2xl border border-[#C9E0FF] bg-[#F5F9FF] p-2.5">
+              <p className="px-1 text-[11px] font-bold text-[#31527A]">
+                Найдены рядом без роутера (Wi-Fi Direct)
+              </p>
+              {p2pPeers.map((dev) => (
+                <div
+                  key={dev.deviceAddress}
+                  className="flex items-center justify-between gap-2 rounded-xl bg-white px-3 py-2"
+                >
+                  <div className="min-w-0">
+                    <p className="truncate text-xs font-bold text-[#0B2242]">
+                      {dev.deviceName}
+                    </p>
+                    <p className="font-mono text-[10px] text-[#6B85A6]">
+                      {dev.status === 0
+                        ? 'Подключено'
+                        : dev.status === 1
+                          ? 'Ожидает ответа…'
+                          : 'Готов к подключению'}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    disabled={dev.status === 0}
+                    onClick={() => onConnectDirectPeer(dev.deviceAddress)}
+                    className="min-h-[34px] shrink-0 rounded-xl bg-[#0E7BFF] px-3 text-xs font-semibold text-white hover:bg-[#0066E6] disabled:opacity-45"
+                  >
+                    {dev.status === 0 ? 'В сети' : 'Подключиться'}
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
 
           {localAddress && (
             <p className="rounded-xl bg-[#F5F9FF] px-3 py-1.5 text-center font-mono text-[11px] font-medium text-[#31527A] tabular-nums">
-              Ваш адрес в сети: {localAddress.ip}:{localAddress.port}
+              Ваш адрес: {localAddress.ip}:{localAddress.port}
             </p>
           )}
 
@@ -587,7 +700,7 @@ export function ChatView({
                 className="flex min-h-[38px] w-full items-center justify-center gap-1.5 rounded-xl border border-[#C9E0FF] bg-[#F5F9FF] px-3 text-xs font-semibold text-[#31527A] hover:bg-[#EAF3FF]"
               >
                 <PlugZap className="h-3.5 w-3.5 text-[#0E7BFF]" />
-                {manualOpen ? 'Скрыть подключение по IP' : 'Подключиться вручную по IP'}
+                {manualOpen ? 'Скрыть подключение по IP' : 'Запасной вход по IP'}
               </button>
               {manualOpen && (
                 <div className="mt-2 space-y-2 rounded-2xl border border-[#DCEBFF] bg-[#F8FBFF] p-3">
@@ -608,22 +721,28 @@ export function ChatView({
                       type="number"
                       value={manualPort}
                       onChange={(e) => setManualPort(e.target.value)}
-                      placeholder="47381"
+                      placeholder={String(ALEX_WIFI_DEFAULT_PORT)}
                       aria-label="Порт второго телефона"
                       className="w-20 rounded-xl border border-[#C9E0FF] bg-white px-2 py-2 font-mono text-xs text-[#0B2242] focus:border-[#0E7BFF] focus:outline-none"
                     />
                   </div>
                   <p className="text-[11px] leading-snug text-[#6B85A6]">
-                    Порт <strong>47381</strong> одинаковый на обоих телефонах — вводите только{' '}
-                    IP со второго экрана. Если роутер не пропускает связь (изоляция клиентов),
-                    включите точку доступа на одном телефоне и подключитесь к ней вторым.
+                    Основной порт <strong>{ALEX_WIFI_DEFAULT_PORT}</strong> (резервный{' '}
+                    <strong>{ALEX_WIFI_FALLBACK_PORT}</strong>). Чтобы проверить роутер как FTP,
+                    откройте в Chrome на втором телефоне:{' '}
+                    <span className="font-mono font-semibold text-[#31527A]">
+                      {buildBrowserCheckUrl(
+                        manualIp.trim() || localAddress?.ip || '192.168.0.102',
+                        Number(manualPort) || ALEX_WIFI_DEFAULT_PORT
+                      )}
+                    </span>
                   </p>
                   <div className="flex gap-2">
                     <button
                       type="button"
                       disabled={!manualIp.trim()}
                       onClick={() => {
-                        const portNum = Number(manualPort) || 47381;
+                        const portNum = Number(manualPort) || ALEX_WIFI_DEFAULT_PORT;
                         onConnectManualIp(manualIp.trim(), portNum);
                       }}
                       className="min-h-[38px] flex-1 rounded-xl bg-[#0E7BFF] px-3 text-xs font-semibold text-white hover:bg-[#0066E6] disabled:opacity-45"
@@ -635,7 +754,7 @@ export function ChatView({
                         type="button"
                         disabled={!manualIp.trim()}
                         onClick={() => {
-                          const portNum = Number(manualPort) || 47381;
+                          const portNum = Number(manualPort) || ALEX_WIFI_DEFAULT_PORT;
                           onProbeManualIp(manualIp.trim(), portNum);
                         }}
                         className="min-h-[38px] shrink-0 rounded-xl border border-[#C9E0FF] bg-white px-3 text-xs font-semibold text-[#31527A] hover:bg-[#EAF3FF] disabled:opacity-45"
@@ -646,7 +765,7 @@ export function ChatView({
                   </div>
                   {!isNativeWifi && (
                     <p className="text-[11px] text-[#6B85A6]">
-                      Прямое соединение по IP работает в установленном Android APK на двух телефонах.
+                      Прямое соединение по IP и Wi-Fi Direct работают в Android APK на двух телефонах.
                     </p>
                   )}
                 </div>
@@ -726,10 +845,16 @@ export function ChatView({
                         </div>
                         <p className="mt-0.5 truncate text-xs text-[#4A6B94]">
                           {!peer.allowed
-                            ? 'Доступ отключён'
+                            ? peer.pairStatus === 'pending_out'
+                              ? 'Ожидает подтверждения…'
+                              : 'Доступ отключён'
                             : lastMsg
                               ? lastMsg.spokenText
-                              : 'Нажмите, чтобы написать'}
+                              : peer.connectionKind === 'wifi_direct'
+                                ? 'Wi-Fi Direct (напрямую)'
+                                : peer.isNativePeer
+                                  ? 'Домашний Wi-Fi'
+                                  : 'Нажмите, чтобы написать'}
                         </p>
                       </div>
                     </button>
@@ -778,7 +903,13 @@ export function ChatView({
                     {selectedPeer.assistantName}
                   </p>
                   <p className="text-xs font-medium text-[#0E7BFF]">
-                    {selectedPeer.online && selectedPeer.allowed ? 'онлайн' : 'не в сети'}
+                    {selectedPeer.online && selectedPeer.allowed
+                      ? selectedPeer.connectionKind === 'wifi_direct'
+                        ? 'онлайн · Wi-Fi Direct'
+                        : 'онлайн · Wi-Fi'
+                      : selectedPeer.pairStatus === 'pending_out'
+                        ? 'ожидает ответа…'
+                        : 'не в сети'}
                   </p>
                 </div>
               </div>
@@ -834,6 +965,19 @@ export function ChatView({
                   </button>
                   {menuOpen && (
                     <div className="absolute top-12 right-0 z-20 w-56 rounded-2xl border border-[#DCEBFF] bg-white p-2 shadow-xl">
+                      {onRequestPair && selectedPeer.isNativePeer && selectedPeer.ip && selectedPeer.port && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setMenuOpen(false);
+                            onRequestPair(selectedPeer.id);
+                          }}
+                          className="mb-1 flex min-h-[40px] w-full items-center gap-2 rounded-xl bg-[#F5F9FF] px-2.5 text-xs font-semibold text-[#31527A] hover:bg-[#EAF3FF]"
+                        >
+                          <Radio className="h-4 w-4 shrink-0 text-[#0E7BFF]" />
+                          Отправить запрос на пару
+                        </button>
+                      )}
                       {onShareLibrary && (
                         <>
                           <button
@@ -1231,7 +1375,7 @@ export function ChatView({
               Выберите устройство из списка слева
             </p>
             <p className="mt-1 max-w-xs text-sm text-[#4A6B94]">
-              Нажмите «Найти устройства в Wi-Fi» или откройте тестовый чат для проверки переписки и звонков.
+              Нажмите «Найти помощника рядом» или откройте тестовый чат для проверки переписки и звонков.
             </p>
           </div>
         )}

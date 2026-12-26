@@ -139,6 +139,9 @@ public class MainActivity extends BridgeActivity {
         if (wakeBridge != null) {
             wakeBridge.onPermissionResult(requestCode, grantResults);
         }
+        if (wifiBridge != null) {
+            wifiBridge.onPermissionResult(requestCode, grantResults);
+        }
     }
 
     @Override

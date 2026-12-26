@@ -298,6 +298,10 @@ jobs:
               "android.permission.WAKE_LOCK",
               "android.permission.POST_NOTIFICATIONS",
               "android.permission.NEARBY_WIFI_DEVICES",
+              "android.permission.CHANGE_WIFI_STATE",
+              "android.permission.CHANGE_NETWORK_STATE",
+              "android.permission.ACCESS_FINE_LOCATION",
+              "android.permission.ACCESS_COARSE_LOCATION",
           ]
           missing = [perm for perm in perms if perm not in text]
           if missing:

@@ -3,9 +3,13 @@ import assert from 'node:assert/strict';
 import {
   ALEX_APP_VERSION,
   ALEX_FILE_STREAM_MAGIC,
+  ALEX_WIFI_DEFAULT_PORT,
+  ALEX_WIFI_FALLBACK_PORT,
+  buildBrowserCheckUrl,
   buildFileStreamHeader,
   decodeBase64ToBytes,
   encodeBytesToBase64,
+  isWifiDirectIp,
   parseFileStreamHeader,
   parseWifiPacket,
   sortRecentCommandsDesc,
@@ -13,8 +17,13 @@ import {
 } from './wifiProtocol';
 
 describe('wifiProtocol', () => {
-  it('sets version 0.17.3 and uses unlimited ALEXFILE streaming framing', () => {
-    assert.equal(ALEX_APP_VERSION, '0.17.3');
+  it('sets version 0.18.0, non-ephemeral ports, and unlimited ALEXFILE framing', () => {
+    assert.equal(ALEX_APP_VERSION, '0.18.0');
+    assert.equal(ALEX_WIFI_DEFAULT_PORT, 8089);
+    assert.equal(ALEX_WIFI_FALLBACK_PORT, 21210);
+    assert.equal(isWifiDirectIp('192.168.49.1'), true);
+    assert.equal(isWifiDirectIp('192.168.0.100'), false);
+    assert.equal(buildBrowserCheckUrl('192.168.0.102'), 'http://192.168.0.102:8089');
     const twentyGb = 20 * 1024 * 1024 * 1024;
     const header = buildFileStreamHeader({
       transferId: 'file-20gb',
@@ -95,6 +104,27 @@ describe('wifiProtocol', () => {
     const parsedFollow = parseWifiPacket(JSON.stringify(follow));
     assert.equal(parsedFollow?.envelope.type, 'sos_followup');
     assert.equal(parsedFollow?.envelope.payload.fullText, 'Давление поднялось, сижу на кухне');
+  });
+
+  it('round-trips pair_request and pair_response packets', () => {
+    const req = wrapWifiPacket('pair_request', 'dev-a', 'Алекс 1', {
+      ownerName: 'Иван',
+      ip: '192.168.49.2',
+      port: 8089,
+      connectionKind: 'wifi_direct',
+    });
+    const parsedReq = parseWifiPacket(JSON.stringify(req));
+    assert.ok(parsedReq?.compatible);
+    assert.equal(parsedReq?.envelope.type, 'pair_request');
+    assert.equal(parsedReq?.envelope.payload.connectionKind, 'wifi_direct');
+
+    const res = wrapWifiPacket('pair_response', 'dev-b', 'Алекс 2', {
+      accepted: true,
+      ownerName: 'Дмитрий',
+    });
+    const parsedRes = parseWifiPacket(JSON.stringify(res));
+    assert.equal(parsedRes?.envelope.type, 'pair_response');
+    assert.equal(parsedRes?.envelope.payload.accepted, true);
   });
 
   it('sorts recent commands strictly newest first', () => {

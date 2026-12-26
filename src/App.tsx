@@ -32,15 +32,19 @@ import {
   saveOwnerKnowledgePair,
 } from './utils/knowledgeStore';
 import {
+  ALEX_WIFI_DEFAULT_PORT,
   ALEX_WIFI_PROTOCOL_VERSION,
   base64ToBlob,
   blobToBase64,
+  isWifiDirectIp,
   parseWifiPacket,
   sortRecentCommandsDesc,
   wrapWifiPacket,
 } from './utils/wifiProtocol';
 import {
   connectManualNativeWifiPeer,
+  connectNativeWifiDirectPeer,
+  disconnectNativeWifiDirect,
   discoverNativeWifiPeers,
   getNativeWifiLocalAddress,
   isNativeFileStreamAvailable,
@@ -49,9 +53,11 @@ import {
   pickAndSendNativeWifiFile,
   probeNativeWifiPeer,
   sendNativeWifiPacket,
+  startNativeWifiDirectDiscovery,
   startNativeWifiServer,
   stopNativeWifiServer,
   subscribeNativeWifiEvents,
+  type WifiP2pPeerInfo,
   type WifiPeerDiscovered,
 } from './utils/nativeWifi';
 import { LocalWifiRtcSession, type RtcSignalPayload } from './utils/wifiRtc';
@@ -162,10 +168,22 @@ export function App() {
   const [localWifiAddress, setLocalWifiAddress] = useState<{ ip: string; port: number } | null>(
     null
   );
+  const [isWifiScanning, setIsWifiScanning] = useState(false);
+  const [p2pPeers, setP2pPeers] = useState<WifiP2pPeerInfo[]>([]);
+  const [p2pConnected, setP2pConnected] = useState(false);
+  const [incomingPairRequest, setIncomingPairRequest] = useState<{
+    deviceId: string;
+    assistantName: string;
+    ownerName: string;
+    ip: string;
+    port: number;
+    connectionKind: 'lan' | 'wifi_direct';
+  } | null>(null);
   const [remoteStream, setRemoteStream] = useState<MediaStream | null>(null);
   const rtcSessionRef = useRef<LocalWifiRtcSession | null>(null);
   const activeCallRef = useRef<ActiveCall | null>(null);
   const wifiObjectUrlsRef = useRef<Set<string>>(new Set());
+  const scanTimerRef = useRef<number | null>(null);
 
   const handleAddCustomCommandPhrase = useCallback(
     (commandId: string, phrase: string) => {
@@ -531,6 +549,10 @@ export function App() {
   const upsertDiscoveredPeer = useCallback(
     (peer: WifiPeerDiscovered) => {
       if (peer.deviceId === activeDevice.id) return;
+      const connectionKind: 'lan' | 'wifi_direct' =
+        peer.connectionKind === 'wifi_direct' || isWifiDirectIp(peer.ip)
+          ? 'wifi_direct'
+          : 'lan';
       setState((prev) => {
         const idx = prev.peers.findIndex(
           (p) => p.id === peer.deviceId || (p.ip === peer.ip && p.port === peer.port)
@@ -546,6 +568,7 @@ export function App() {
             ip: peer.ip,
             port: peer.port,
             isNativePeer: true,
+            connectionKind,
           };
           return { ...prev, peers: updated };
         }
@@ -561,6 +584,8 @@ export function App() {
           ip: peer.ip,
           port: peer.port,
           isNativePeer: true,
+          connectionKind,
+          pairStatus: 'paired',
         };
         return { ...prev, peers: [...prev.peers, created] };
       });
@@ -583,7 +608,30 @@ export function App() {
     const unsubscribe = subscribeNativeWifiEvents((ev) => {
       if (ev.type === 'peer_found') {
         upsertDiscoveredPeer(ev.peer);
-        setScanStatusText(`Найден помощник: ${ev.peer.assistantName} (${ev.peer.ip})`);
+        setScanStatusText(
+          `Найден помощник: ${ev.peer.assistantName} (${ev.peer.connectionKind === 'wifi_direct' ? 'Wi-Fi Direct' : ev.peer.ip})`
+        );
+        return;
+      }
+      if (ev.type === 'p2p_peers') {
+        setP2pPeers(ev.peers);
+        if (ev.peers.length > 0) {
+          setScanStatusText(
+            `Рядом найдено устройств по Wi-Fi Direct: ${ev.peers.length}. Нажмите «Подключиться».`
+          );
+        }
+        return;
+      }
+      if (ev.type === 'p2p_state') {
+        setP2pConnected(ev.state.connected);
+        if (ev.state.searching === true) {
+          setIsWifiScanning(true);
+        }
+        return;
+      }
+      if (ev.type === 'p2p_connected') {
+        setP2pConnected(true);
+        setIsWifiScanning(false);
         return;
       }
       if (ev.type === 'status') {
@@ -760,14 +808,75 @@ export function App() {
         const p = envelope.payload;
 
         if (envelope.type === 'hello') {
+          const peerIp = String(p.ip || ev.fromIp);
           upsertDiscoveredPeer({
             deviceId: String(p.deviceId || envelope.senderId),
             assistantName: String(p.assistantName || envelope.senderName || 'Алекс'),
             ownerName: String(p.ownerName || ''),
             ownerGreeting: String(p.ownerGreeting || ''),
-            ip: String(p.ip || ev.fromIp),
-            port: Number(p.port || 47381),
+            ip: peerIp,
+            port: Number(p.port || ALEX_WIFI_DEFAULT_PORT),
+            connectionKind:
+              p.connectionKind === 'wifi_direct' || isWifiDirectIp(peerIp)
+                ? 'wifi_direct'
+                : 'lan',
           });
+          return;
+        }
+
+        if (envelope.type === 'pair_request') {
+          const peerIp = String(p.ip || ev.fromIp);
+          const peerPort = Number(p.port || ALEX_WIFI_DEFAULT_PORT);
+          const kind: 'lan' | 'wifi_direct' =
+            p.connectionKind === 'wifi_direct' || isWifiDirectIp(peerIp)
+              ? 'wifi_direct'
+              : 'lan';
+          const req = {
+            deviceId: envelope.senderId,
+            assistantName: envelope.senderName || 'Алекс',
+            ownerName: String(p.ownerName || ''),
+            ip: peerIp,
+            port: peerPort,
+            connectionKind: kind,
+          };
+          setIncomingPairRequest(req);
+          setScanStatusText(`Запрос на подключение от ${req.assistantName} (${peerIp}).`);
+          speakForDevice(
+            activeDevice,
+            `Поступил запрос на подключение от помощника ${req.assistantName}. Подтвердите в чате.`,
+            false
+          );
+          return;
+        }
+
+        if (envelope.type === 'pair_response') {
+          const accepted = Boolean(p.accepted);
+          const remoteName = String(p.ownerName || envelope.senderName || 'Помощник');
+          setState((prev) => ({
+            ...prev,
+            peers: prev.peers.map((peer) =>
+              peer.id === envelope.senderId
+                ? {
+                    ...peer,
+                    allowed: accepted,
+                    online: accepted ? true : peer.online,
+                    pairStatus: accepted ? 'paired' : undefined,
+                  }
+                : peer
+            ),
+          }));
+          setScanStatusText(
+            accepted
+              ? `${remoteName} принял запрос на подключение!`
+              : `${remoteName} отклонил запрос на подключение.`
+          );
+          speakForDevice(
+            activeDevice,
+            accepted
+              ? `${remoteName} принял запрос на подключение.`
+              : `${remoteName} отклонил запрос на подключение.`,
+            false
+          );
           return;
         }
 
@@ -1159,20 +1268,96 @@ export function App() {
     }
     if (!isNativeWifiAvailable()) {
       setScanStatusText(
-        'В браузере прямой поиск других телефонов по Wi-Fi ограничен защитой браузера. Настоящий поиск и прямая связь работают в Android APK. Ниже можно открыть тестовый чат для проверки.'
+        'В браузере Wi-Fi Direct и поиск телефонов рядом ограничены. Полный поиск без роутера работает в Android APK.'
       );
       return;
     }
     startNativeWifiServer(activeDevice);
     const addr = getNativeWifiLocalAddress();
     if (addr) setLocalWifiAddress(addr);
+    setIsWifiScanning(true);
+    if (scanTimerRef.current !== null) {
+      window.clearTimeout(scanTimerRef.current);
+    }
+    scanTimerRef.current = window.setTimeout(() => {
+      setIsWifiScanning(false);
+      scanTimerRef.current = null;
+    }, 12000);
+    const p2pStarted = startNativeWifiDirectDiscovery();
     const ok = discoverNativeWifiPeers();
     setScanStatusText(
-      ok
-        ? 'Ищу телефоны с Алексом в этой сети Wi-Fi… Если точка доступа блокирует автопоиск, нажмите «Подключиться вручную по IP».'
-        : 'Не удалось запустить поиск в Wi-Fi. Проверьте подключение к сети или используйте ручной ввод IP.'
+      p2pStarted || ok
+        ? 'Ищу помощника рядом (напрямую по Wi-Fi Direct и в домашней сети)… Включите тот же поиск на втором телефоне.'
+        : 'Не удалось запустить поиск в Wi-Fi. Проверьте разрешения и включённый Wi-Fi.'
     );
   }, [state.settings.wifiListening, activeDevice]);
+
+  const handleConnectDirectPeer = useCallback((deviceAddress: string) => {
+    const ok = connectNativeWifiDirectPeer(deviceAddress);
+    setScanStatusText(
+      ok
+        ? 'Отправляю запрос на прямое подключение — нажмите «Принять» на втором телефоне.'
+        : 'Не удалось отправить запрос по Wi-Fi Direct. Проверьте разрешения Wi-Fi и геолокации.'
+    );
+  }, []);
+
+  const handleDisconnectDirect = useCallback(() => {
+    disconnectNativeWifiDirect();
+    setP2pConnected(false);
+    setScanStatusText('Прямое соединение Wi-Fi Direct отключено.');
+  }, []);
+
+  const handleRequestPair = useCallback(
+    (peerId: string) => {
+      const target = state.peers.find((p) => p.id === peerId);
+      if (!target?.ip || !target?.port) return;
+      const addr = getNativeWifiLocalAddress();
+      const pkt = wrapWifiPacket('pair_request', activeDevice.id, activeDevice.assistantName, {
+        ownerName: activeDevice.ownerName,
+        ip: addr?.ip ?? '',
+        port: addr?.port ?? ALEX_WIFI_DEFAULT_PORT,
+        connectionKind: target.connectionKind ?? (isWifiDirectIp(target.ip) ? 'wifi_direct' : 'lan'),
+      });
+      const ok = sendNativeWifiPacket(target.ip, target.port, JSON.stringify(pkt));
+      if (ok) {
+        setState((prev) => ({
+          ...prev,
+          peers: prev.peers.map((p) =>
+            p.id === peerId ? { ...p, pairStatus: 'pending_out' } : p
+          ),
+        }));
+        setScanStatusText(`Запрос на подключение отправлен помощнику ${target.assistantName}.`);
+      }
+    },
+    [state.peers, activeDevice]
+  );
+
+  const handleRespondPairRequest = useCallback(
+    (accepted: boolean) => {
+      if (!incomingPairRequest) return;
+      const req = incomingPairRequest;
+      const pkt = wrapWifiPacket('pair_response', activeDevice.id, activeDevice.assistantName, {
+        accepted,
+        ownerName: activeDevice.ownerName || activeDevice.assistantName,
+      });
+      sendNativeWifiPacket(req.ip, req.port, JSON.stringify(pkt));
+      if (accepted) {
+        upsertDiscoveredPeer({
+          deviceId: req.deviceId,
+          assistantName: req.assistantName,
+          ownerName: req.ownerName,
+          ip: req.ip,
+          port: req.port,
+          connectionKind: req.connectionKind,
+        });
+        setScanStatusText(`Подключено к ${req.assistantName} (${req.connectionKind === 'wifi_direct' ? 'Wi-Fi Direct' : 'домашний Wi-Fi'}).`);
+      } else {
+        setScanStatusText(`Запрос от ${req.assistantName} отклонён.`);
+      }
+      setIncomingPairRequest(null);
+    },
+    [incomingPairRequest, activeDevice, upsertDiscoveredPeer]
+  );
 
   const handleConnectManualIp = useCallback(
     (ip: string, port: number) => {
@@ -3321,6 +3506,14 @@ export function App() {
             localAddress={localWifiAddress}
             isNativeWifi={isNativeWifiAvailable()}
             isNativeFileStream={isNativeFileStreamAvailable()}
+            isScanning={isWifiScanning}
+            p2pPeers={p2pPeers}
+            p2pConnected={p2pConnected}
+            onConnectDirectPeer={handleConnectDirectPeer}
+            onDisconnectDirect={handleDisconnectDirect}
+            incomingPairRequest={incomingPairRequest}
+            onRespondPairRequest={handleRespondPairRequest}
+            onRequestPair={handleRequestPair}
             scanStatusText={scanStatusText}
           />
         )}

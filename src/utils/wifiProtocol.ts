@@ -4,9 +4,11 @@
  * а также игнорируют незнакомые поля от будущих версий приложения.
  */
 
-export const ALEX_APP_VERSION = '0.17.3';
+export const ALEX_APP_VERSION = '0.18.0';
 export const ALEX_WIFI_PROTOCOL_VERSION = 1;
 export const ALEX_MIN_SUPPORTED_PROTOCOL = 0;
+export const ALEX_WIFI_DEFAULT_PORT = 8089;
+export const ALEX_WIFI_FALLBACK_PORT = 21210;
 export const ALEX_FILE_STREAM_MAGIC = 'ALEXFILE';
 
 export interface FileStreamMeta {
@@ -32,6 +34,8 @@ export type WifiPacketType =
   | 'timer_ack'
   | 'sos_alert'
   | 'sos_followup'
+  | 'pair_request'
+  | 'pair_response'
   | 'ping';
 
 export type WifiCapability =
@@ -255,4 +259,14 @@ export function parseFileStreamHeader(line: string): FileStreamMeta | null {
     return null;
   }
 }
+export function isWifiDirectIp(ip: string): boolean {
+  const clean = ip.trim();
+  return clean.startsWith('192.168.49.');
+}
 
+export function buildBrowserCheckUrl(ip: string, port: number = ALEX_WIFI_DEFAULT_PORT): string {
+  const clean = ip.trim();
+  if (!clean) return '';
+  const safePort = Number.isFinite(port) && port > 0 ? Math.round(port) : ALEX_WIFI_DEFAULT_PORT;
+  return `http://${clean}:${safePort}`;
+}

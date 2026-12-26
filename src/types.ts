@@ -66,6 +66,9 @@ export interface DeviceProfile {
   ip?: string;
   port?: number;
   isNativePeer?: boolean;
+  connectionKind?: 'lan' | 'wifi_direct';
+  p2pAddress?: string;
+  pairStatus?: 'pending_out' | 'pending_in' | 'paired';
 }
 
 export interface MediaAttachment {

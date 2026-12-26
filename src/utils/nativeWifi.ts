@@ -7,6 +7,22 @@ export interface WifiPeerDiscovered {
   ownerGreeting?: string;
   ip: string;
   port: number;
+  connectionKind?: 'lan' | 'wifi_direct';
+}
+
+export interface WifiP2pPeerInfo {
+  deviceAddress: string;
+  deviceName: string;
+  status: number;
+}
+
+export interface WifiP2pStateInfo {
+  enabled: boolean;
+  searching?: boolean;
+  connected: boolean;
+  isGroupOwner?: boolean;
+  groupOwnerIp?: string;
+  ownDeviceName?: string;
 }
 
 export interface WifiFileTransferInfo {
@@ -33,6 +49,9 @@ export interface WifiFileProgressInfo {
 
 export type NativeWifiEvent =
   | { type: 'peer_found'; peer: WifiPeerDiscovered }
+  | { type: 'p2p_peers'; peers: WifiP2pPeerInfo[] }
+  | { type: 'p2p_state'; state: WifiP2pStateInfo }
+  | { type: 'p2p_connected'; state: WifiP2pStateInfo }
   | { type: 'packet'; rawJson: string; fromIp: string }
   | { type: 'file_send_start'; info: WifiFileTransferInfo }
   | { type: 'file_progress'; progress: WifiFileProgressInfo }
@@ -48,6 +67,11 @@ interface NativeWifiBridge {
   startServerAndAdvertise?: (deviceJson: string) => boolean;
   stop?: () => void;
   discoverPeers?: () => boolean;
+  startDirectDiscovery?: () => boolean;
+  connectDirectPeer?: (deviceAddress: string) => boolean;
+  disconnectDirect?: () => void;
+  hasWifiDirectPermission?: () => boolean;
+  requestWifiPermissions?: () => boolean;
   connectManual?: (ip: string, port: number, ownDeviceJson: string) => boolean;
   probePeer?: (ip: string, port: number) => boolean;
   getNetworkDiagnostics?: () => string;
@@ -110,7 +134,51 @@ export function probeNativeWifiPeer(ip: string, port: number): boolean {
   const bridge = getNativeWifiBridge();
   if (!bridge?.probePeer || !ip.trim()) return false;
   try {
-    return Boolean(bridge.probePeer(ip.trim(), Math.round(port || 47381)));
+    return Boolean(bridge.probePeer(ip.trim(), Math.round(port || 8089)));
+  } catch {
+    return false;
+  }
+}
+
+export function startNativeWifiDirectDiscovery(): boolean {
+  const bridge = getNativeWifiBridge();
+  if (!bridge?.startDirectDiscovery) return false;
+  try {
+    return Boolean(bridge.startDirectDiscovery());
+  } catch {
+    return false;
+  }
+}
+
+export function connectNativeWifiDirectPeer(deviceAddress: string): boolean {
+  const bridge = getNativeWifiBridge();
+  if (!bridge?.connectDirectPeer || !deviceAddress.trim()) return false;
+  try {
+    return Boolean(bridge.connectDirectPeer(deviceAddress.trim()));
+  } catch {
+    return false;
+  }
+}
+
+export function disconnectNativeWifiDirect(): void {
+  try {
+    getNativeWifiBridge()?.disconnectDirect?.();
+  } catch {
+    // в браузере Wi-Fi Direct недоступен
+  }
+}
+
+export function hasNativeWifiDirectPermission(): boolean {
+  try {
+    return Boolean(getNativeWifiBridge()?.hasWifiDirectPermission?.());
+  } catch {
+    return false;
+  }
+}
+
+export function requestNativeWifiPermissions(): boolean {
+  try {
+    return Boolean(getNativeWifiBridge()?.requestWifiPermissions?.());
   } catch {
     return false;
   }
@@ -244,9 +312,41 @@ export function subscribeNativeWifiEvents(
               ownerGreeting: String(parsed.ownerGreeting || ''),
               ip: String(parsed.ip),
               port: Number(parsed.port),
+              connectionKind:
+                parsed.connectionKind === 'wifi_direct' || String(parsed.ip).startsWith('192.168.49.')
+                  ? 'wifi_direct'
+                  : 'lan',
             },
           });
         }
+      } else if (type === 'p2p_peers' && payloadJson) {
+        const parsed = JSON.parse(payloadJson) as Array<Partial<WifiP2pPeerInfo>>;
+        if (Array.isArray(parsed)) {
+          listener({
+            type: 'p2p_peers',
+            peers: parsed
+              .filter((d) => d && d.deviceAddress)
+              .map((d) => ({
+                deviceAddress: String(d.deviceAddress),
+                deviceName: String(d.deviceName || d.deviceAddress),
+                status: Number(d.status ?? 3),
+              })),
+          });
+        }
+      } else if ((type === 'p2p_state' || type === 'p2p_connected') && payloadJson) {
+        const parsed = JSON.parse(payloadJson) as Partial<WifiP2pStateInfo>;
+        listener({
+          type,
+          state: {
+            enabled: Boolean(parsed.enabled),
+            searching: parsed.searching !== undefined ? Boolean(parsed.searching) : undefined,
+            connected: Boolean(parsed.connected),
+            isGroupOwner:
+              parsed.isGroupOwner !== undefined ? Boolean(parsed.isGroupOwner) : undefined,
+            groupOwnerIp: parsed.groupOwnerIp ? String(parsed.groupOwnerIp) : undefined,
+            ownDeviceName: parsed.ownDeviceName ? String(parsed.ownDeviceName) : undefined,
+          },
+        });
       } else if (type === 'packet' && payloadJson) {
         listener({ type: 'packet', rawJson: payloadJson, fromIp: extra });
       } else if (
