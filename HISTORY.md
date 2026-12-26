@@ -842,3 +842,4 @@
 - **Проверки и честные ограничения:**
   - Пройдены: `vite build`, `tsc --noEmit`, 11/11 модульных тестов (`commandTools`, `commandTraining`, `wifiProtocol`) и проверка баланса скобок в `AlexAccessibilityService.java`, `AlexWakeWordService.java` и `MainActivity.java`.
   - Не проверялось в этой среде (нет Android SDK / `javac` / Gradle и физического телефона): сборка `AlexMOB-v0.17.3-b<N>.apk` в GitHub Actions, поведение кнопки при реальном смахивании из «Недавних» MIUI и работа Android `SpeechRecognizer` внутри «Команды и обучение» на Redmi Note 8T.
+- **Хотфикс сборки GitHub Actions (Gradle):** `:app:compileReleaseJavaWithJavac` завершился с единственной ошибкой — `MainActivity.java:59`: `protected void onResume()` не мог переопределять `public void onResume()` из `BridgeActivity` (`attempting to assign weaker access privileges; was public`). Модификатор исправлен на `public`. Повторную сборку APK нужно запустить в GitHub Actions после отправки правки.
