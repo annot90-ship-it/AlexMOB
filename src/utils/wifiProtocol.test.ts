@@ -17,8 +17,8 @@ import {
 } from './wifiProtocol';
 
 describe('wifiProtocol', () => {
-  it('sets version 0.18.0, non-ephemeral ports, and unlimited ALEXFILE framing', () => {
-    assert.equal(ALEX_APP_VERSION, '0.18.0');
+  it('sets version 0.19.0, non-ephemeral ports, and unlimited ALEXFILE framing', () => {
+    assert.equal(ALEX_APP_VERSION, '0.19.0');
     assert.equal(ALEX_WIFI_DEFAULT_PORT, 8089);
     assert.equal(ALEX_WIFI_FALLBACK_PORT, 21210);
     assert.equal(isWifiDirectIp('192.168.49.1'), true);
@@ -108,6 +108,7 @@ describe('wifiProtocol', () => {
 
   it('round-trips pair_request and pair_response packets', () => {
     const req = wrapWifiPacket('pair_request', 'dev-a', 'Алекс 1', {
+      requestId: 'pair-test-123',
       ownerName: 'Иван',
       ip: '192.168.49.2',
       port: 8089,
@@ -117,14 +118,17 @@ describe('wifiProtocol', () => {
     assert.ok(parsedReq?.compatible);
     assert.equal(parsedReq?.envelope.type, 'pair_request');
     assert.equal(parsedReq?.envelope.payload.connectionKind, 'wifi_direct');
+    assert.equal(parsedReq?.envelope.payload.requestId, 'pair-test-123');
 
     const res = wrapWifiPacket('pair_response', 'dev-b', 'Алекс 2', {
       accepted: true,
+      requestId: 'pair-test-123',
       ownerName: 'Дмитрий',
     });
     const parsedRes = parseWifiPacket(JSON.stringify(res));
     assert.equal(parsedRes?.envelope.type, 'pair_response');
     assert.equal(parsedRes?.envelope.payload.accepted, true);
+    assert.equal(parsedRes?.envelope.payload.requestId, 'pair-test-123');
   });
 
   it('sorts recent commands strictly newest first', () => {

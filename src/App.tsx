@@ -43,6 +43,7 @@ import {
 } from './utils/wifiProtocol';
 import {
   connectManualNativeWifiPeer,
+  setNativeWifiTrustedPeers,
   connectNativeWifiDirectPeer,
   disconnectNativeWifiDirect,
   discoverNativeWifiPeers,
@@ -143,7 +144,25 @@ const NAV_ITEMS: { id: TabId; label: string; icon: typeof Home }[] = [
 ];
 
 export function App() {
-  const [state, setState] = useState<PersistedState>(() => loadAppState());
+  const [state, setState] = useState<PersistedState>(() => {
+    const loaded = loadAppState();
+    const migrationKey = 'alexmob-wifi-pairing-consent-v1';
+    let migrateNativePeers = true;
+    try {
+      migrateNativePeers = window.localStorage.getItem(migrationKey) !== '1';
+      if (migrateNativePeers) window.localStorage.setItem(migrationKey, '1');
+    } catch {
+      migrateNativePeers = true;
+    }
+    return migrateNativePeers
+      ? {
+          ...loaded,
+          peers: loaded.peers.map((peer) =>
+            peer.isNativePeer ? { ...peer, allowed: false, pairStatus: undefined } : peer
+          ),
+        }
+      : loaded;
+  });
   const [activeTab, setActiveTab] = useState<TabId>('home');
   const [isRecognizing, setIsRecognizing] = useState(false);
   const [isDictatingInput, setIsDictatingInput] = useState(false);
@@ -151,6 +170,7 @@ export function App() {
   const [showInfo, setShowInfo] = useState(false);
   const [activeCall, setActiveCall] = useState<ActiveCall | null>(null);
   const [scanStatusText, setScanStatusText] = useState<string | null>(null);
+  const [chatOpenPeerId, setChatOpenPeerId] = useState<string | null>(null);
   const [isThinking, setIsThinking] = useState(false);
   const [lastUserQuery, setLastUserQuery] = useState<string>('');
   const [wakeLog, setWakeLog] = useState<NativeWakeLogItem[]>(() =>
@@ -178,6 +198,7 @@ export function App() {
     ip: string;
     port: number;
     connectionKind: 'lan' | 'wifi_direct';
+    requestId: string;
   } | null>(null);
   const [remoteStream, setRemoteStream] = useState<MediaStream | null>(null);
   const rtcSessionRef = useRef<LocalWifiRtcSession | null>(null);
@@ -321,6 +342,7 @@ export function App() {
   );
   const timersRef = useRef<TimerItem[]>(state.timers);
   const peersRef = useRef<DeviceProfile[]>(state.peers);
+  const pendingPairRequestsRef = useRef<Map<string, string>>(new Map());
   const settingsRef = useRef(state.settings);
   const handleSendMessageRef = useRef<
     (toDeviceId: string, rawText: string, politeness: PolitenessLevel) => void
@@ -353,6 +375,14 @@ export function App() {
 
   useEffect(() => {
     peersRef.current = state.peers;
+  }, [state.peers]);
+
+  useEffect(() => {
+    setNativeWifiTrustedPeers(
+      state.peers
+        .filter((peer) => peer.isNativePeer && peer.allowed && peer.pairStatus === 'paired')
+        .map((peer) => peer.id)
+    );
   }, [state.peers]);
 
   useEffect(() => {
@@ -547,7 +577,7 @@ export function App() {
   );
 
   const upsertDiscoveredPeer = useCallback(
-    (peer: WifiPeerDiscovered) => {
+    (peer: WifiPeerDiscovered, paired = false) => {
       if (peer.deviceId === activeDevice.id) return;
       const connectionKind: 'lan' | 'wifi_direct' =
         peer.connectionKind === 'wifi_direct' || isWifiDirectIp(peer.ip)
@@ -565,6 +595,8 @@ export function App() {
             ownerName: peer.ownerName || updated[idx].ownerName,
             ownerGreeting: peer.ownerGreeting ?? updated[idx].ownerGreeting,
             online: true,
+            allowed: paired ? true : updated[idx].allowed,
+            pairStatus: paired ? 'paired' : updated[idx].pairStatus,
             ip: peer.ip,
             port: peer.port,
             isNativePeer: true,
@@ -578,14 +610,14 @@ export function App() {
           ownerName: peer.ownerName || '',
           ownerGreeting: peer.ownerGreeting || '',
           online: true,
-          allowed: true,
+          allowed: paired,
           avatarKind: 'robot',
           voice: activeDevice.voice,
           ip: peer.ip,
           port: peer.port,
           isNativePeer: true,
           connectionKind,
-          pairStatus: 'paired',
+          pairStatus: paired ? 'paired' : undefined,
         };
         return { ...prev, peers: [...prev.peers, created] };
       });
@@ -805,6 +837,11 @@ export function App() {
         if (!parsed || !parsed.compatible) return;
         const { envelope } = parsed;
         if (envelope.senderId === activeDevice.id) return;
+        const controlPacket = ['hello', 'pair_request', 'pair_response', 'ping'].includes(envelope.type);
+        if (!controlPacket) {
+          const sender = peersRef.current.find((peer) => peer.id === envelope.senderId);
+          if (!sender || !sender.allowed || (sender.isNativePeer && sender.pairStatus !== 'paired')) return;
+        }
         const p = envelope.payload;
 
         if (envelope.type === 'hello') {
@@ -825,6 +862,8 @@ export function App() {
         }
 
         if (envelope.type === 'pair_request') {
+          const existingPeer = peersRef.current.find((peer) => peer.id === envelope.senderId);
+          if (existingPeer?.allowed && existingPeer.pairStatus === 'paired') return;
           const peerIp = String(p.ip || ev.fromIp);
           const peerPort = Number(p.port || ALEX_WIFI_DEFAULT_PORT);
           const kind: 'lan' | 'wifi_direct' =
@@ -838,7 +877,9 @@ export function App() {
             ip: peerIp,
             port: peerPort,
             connectionKind: kind,
+            requestId: String(p.requestId || ''),
           };
+          setActiveTab('chat');
           setIncomingPairRequest(req);
           setScanStatusText(`Запрос на подключение от ${req.assistantName} (${peerIp}).`);
           speakForDevice(
@@ -850,6 +891,9 @@ export function App() {
         }
 
         if (envelope.type === 'pair_response') {
+          const pendingRequestId = pendingPairRequestsRef.current.get(envelope.senderId);
+          if (!pendingRequestId || String(p.requestId || '') !== pendingRequestId) return;
+          pendingPairRequestsRef.current.delete(envelope.senderId);
           const accepted = Boolean(p.accepted);
           const remoteName = String(p.ownerName || envelope.senderName || 'Помощник');
           setState((prev) => ({
@@ -865,6 +909,10 @@ export function App() {
                 : peer
             ),
           }));
+          if (accepted) {
+            setChatOpenPeerId(envelope.senderId);
+            setActiveTab('chat');
+          }
           setScanStatusText(
             accepted
               ? `${remoteName} принял запрос на подключение!`
@@ -1310,9 +1358,12 @@ export function App() {
   const handleRequestPair = useCallback(
     (peerId: string) => {
       const target = state.peers.find((p) => p.id === peerId);
-      if (!target?.ip || !target?.port) return;
+      if (!target?.isNativePeer || !target.ip || !target.port || target.allowed || target.pairStatus === 'pending_out') return;
+      const requestId = `pair-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+      pendingPairRequestsRef.current.set(peerId, requestId);
       const addr = getNativeWifiLocalAddress();
       const pkt = wrapWifiPacket('pair_request', activeDevice.id, activeDevice.assistantName, {
+        requestId,
         ownerName: activeDevice.ownerName,
         ip: addr?.ip ?? '',
         port: addr?.port ?? ALEX_WIFI_DEFAULT_PORT,
@@ -1327,6 +1378,9 @@ export function App() {
           ),
         }));
         setScanStatusText(`Запрос на подключение отправлен помощнику ${target.assistantName}.`);
+      } else {
+        pendingPairRequestsRef.current.delete(peerId);
+        setScanStatusText(`Не удалось отправить запрос помощнику ${target.assistantName}. Проверьте связь и повторите поиск.`);
       }
     },
     [state.peers, activeDevice]
@@ -1338,9 +1392,14 @@ export function App() {
       const req = incomingPairRequest;
       const pkt = wrapWifiPacket('pair_response', activeDevice.id, activeDevice.assistantName, {
         accepted,
+        requestId: req.requestId,
         ownerName: activeDevice.ownerName || activeDevice.assistantName,
       });
-      sendNativeWifiPacket(req.ip, req.port, JSON.stringify(pkt));
+      const sent = sendNativeWifiPacket(req.ip, req.port, JSON.stringify(pkt));
+      if (!sent) {
+        setScanStatusText(`Не удалось отправить ответ помощнику ${req.assistantName}. Повторите попытку.`);
+        return;
+      }
       if (accepted) {
         upsertDiscoveredPeer({
           deviceId: req.deviceId,
@@ -1349,7 +1408,9 @@ export function App() {
           ip: req.ip,
           port: req.port,
           connectionKind: req.connectionKind,
-        });
+        }, true);
+        setChatOpenPeerId(req.deviceId);
+        setActiveTab('chat');
         setScanStatusText(`Подключено к ${req.assistantName} (${req.connectionKind === 'wifi_direct' ? 'Wi-Fi Direct' : 'домашний Wi-Fi'}).`);
       } else {
         setScanStatusText(`Запрос от ${req.assistantName} отклонён.`);
@@ -3515,6 +3576,8 @@ export function App() {
             onRespondPairRequest={handleRespondPairRequest}
             onRequestPair={handleRequestPair}
             scanStatusText={scanStatusText}
+            openPeerId={chatOpenPeerId}
+            onPeerOpened={() => setChatOpenPeerId(null)}
           />
         )}
 

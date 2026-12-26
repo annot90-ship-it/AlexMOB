@@ -76,6 +76,7 @@ interface NativeWifiBridge {
   probePeer?: (ip: string, port: number) => boolean;
   getNetworkDiagnostics?: () => string;
   sendPacket?: (ip: string, port: number, packetJson: string) => boolean;
+  setTrustedPeerIds?: (peerIdsJson: string) => void;
   pickAndSendFile?: (ip: string, port: number, senderId: string, senderName: string) => boolean;
   openReceivedFile?: (localPath: string, mimeType: string) => boolean;
 }
@@ -203,6 +204,14 @@ export function startNativeWifiServer(device: DeviceProfile): boolean {
     return Boolean(bridge.startServerAndAdvertise(buildDeviceHandshakeJson(device)));
   } catch {
     return false;
+  }
+}
+
+export function setNativeWifiTrustedPeers(peerIds: string[]): void {
+  try {
+    getNativeWifiBridge()?.setTrustedPeerIds?.(JSON.stringify(peerIds));
+  } catch {
+    // Без списка подтверждённых устройств приём файлов остаётся закрытым.
   }
 }
 

@@ -78,6 +78,8 @@ interface ChatViewProps {
   onRespondPairRequest?: (accepted: boolean) => void;
   onRequestPair?: (peerId: string) => void;
   scanStatusText: string | null;
+  openPeerId?: string | null;
+  onPeerOpened?: () => void;
 }
 
 const POLITENESS_OPTIONS: { id: PolitenessLevel; label: string }[] = [
@@ -133,6 +135,8 @@ export function ChatView({
   onRespondPairRequest,
   onRequestPair,
   scanStatusText,
+  openPeerId = null,
+  onPeerOpened,
 }: ChatViewProps) {
   const [selectedPeerId, setSelectedPeerId] = useState<string>(peers[0]?.id ?? '');
   const [mobileShowThread, setMobileShowThread] = useState(false);
@@ -220,6 +224,15 @@ export function ChatView({
       urls.clear();
     };
   }, []);
+
+  useEffect(() => {
+    if (!openPeerId) return;
+    const peer = peers.find((item) => item.id === openPeerId);
+    if (!peer?.allowed || peer.pairStatus !== 'paired') return;
+    setSelectedPeerId(peer.id);
+    setMobileShowThread(true);
+    onPeerOpened?.();
+  }, [openPeerId, peers, onPeerOpened]);
 
   const selectedPeer = peers.find((d) => d.id === selectedPeerId) ?? peers[0];
 
@@ -821,8 +834,15 @@ export function ChatView({
                   >
                     <button
                       type="button"
-                      onClick={() => handleOpenPeer(peer.id)}
-                      className="flex min-w-0 flex-1 items-center gap-3 text-left"
+                      disabled={peer.isNativePeer && !peer.allowed && peer.pairStatus === 'pending_out'}
+                      onClick={() => {
+                        if (peer.isNativePeer && !peer.allowed) {
+                          if (peer.pairStatus !== 'pending_out') onRequestPair?.(peer.id);
+                          return;
+                        }
+                        handleOpenPeer(peer.id);
+                      }}
+                      className="flex min-w-0 flex-1 items-center gap-3 text-left disabled:cursor-wait"
                     >
                       {peer.avatarKind === 'robot' ? (
                         <RobotMascot size="sm" />
@@ -845,8 +865,10 @@ export function ChatView({
                         </div>
                         <p className="mt-0.5 truncate text-xs text-[#4A6B94]">
                           {!peer.allowed
-                            ? peer.pairStatus === 'pending_out'
-                              ? 'Ожидает подтверждения…'
+                            ? peer.isNativePeer
+                              ? peer.pairStatus === 'pending_out'
+                                ? 'Ожидает подтверждения…'
+                                : 'Найдено · нажмите для запроса'
                               : 'Доступ отключён'
                             : lastMsg
                               ? lastMsg.spokenText
@@ -859,17 +881,19 @@ export function ChatView({
                       </div>
                     </button>
 
-                    <button
-                      type="button"
-                      onClick={() => onTogglePeerAllowed(peer.id)}
-                      className={`min-h-[34px] shrink-0 rounded-xl px-2.5 text-xs font-semibold ${
-                        peer.allowed
-                          ? 'bg-[#0E7BFF] text-white'
-                          : 'bg-[#DDE6F2] text-[#4A6B94]'
-                      }`}
-                    >
-                      {peer.allowed ? 'Вкл' : 'Выкл'}
-                    </button>
+                    {(!peer.isNativePeer || peer.allowed) && (
+                      <button
+                        type="button"
+                        onClick={() => onTogglePeerAllowed(peer.id)}
+                        className={`min-h-[34px] shrink-0 rounded-xl px-2.5 text-xs font-semibold ${
+                          peer.allowed
+                            ? 'bg-[#0E7BFF] text-white'
+                            : 'bg-[#DDE6F2] text-[#4A6B94]'
+                        }`}
+                      >
+                        {peer.allowed ? 'Вкл' : 'Выкл'}
+                      </button>
+                    )}
                   </div>
                 );
               })}

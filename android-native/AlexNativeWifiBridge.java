@@ -116,6 +116,7 @@ public final class AlexNativeWifiBridge {
     private final AtomicBoolean sweepRunning = new AtomicBoolean(false);
     private final AtomicBoolean p2pReceiverRegistered = new AtomicBoolean(false);
     private final Set<String> resolvingServices = ConcurrentHashMap.newKeySet();
+    private final Set<String> trustedPeerIds = ConcurrentHashMap.newKeySet();
 
     private NsdManager nsdManager;
     private NsdManager.RegistrationListener registrationListener;
@@ -167,6 +168,20 @@ public final class AlexNativeWifiBridge {
     @JavascriptInterface
     public boolean isAvailable() {
         return true;
+    }
+
+    @JavascriptInterface
+    public void setTrustedPeerIds(String peerIdsJson) {
+        trustedPeerIds.clear();
+        try {
+            JSONArray ids = new JSONArray(peerIdsJson);
+            for (int i = 0; i < ids.length(); i++) {
+                String id = ids.optString(i, "").trim();
+                if (!id.isEmpty()) trustedPeerIds.add(id);
+            }
+        } catch (Throwable t) {
+            Log.w(TAG, "Не удалось обновить список подтверждённых Wi-Fi устройств", t);
+        }
     }
 
     @JavascriptInterface
@@ -848,6 +863,9 @@ public final class AlexNativeWifiBridge {
             String mimeType = meta.optString("mimeType", "application/octet-stream");
             expectedSize = meta.optLong("size", -1L);
             String senderId = meta.optString("senderId", "peer-" + remoteIp);
+            if (!trustedPeerIds.contains(senderId)) {
+                throw new IllegalStateException("Файл отклонён: устройство не подтверждено владельцем.");
+            }
             String senderName = meta.optString("senderName", "Устройство");
             long timestamp = meta.optLong("timestamp", System.currentTimeMillis());
 
