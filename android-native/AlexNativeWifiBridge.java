@@ -469,7 +469,7 @@ public final class AlexNativeWifiBridge {
                         }
                         if (peer.has("deviceId") || peer.has("assistantName")) {
                             dispatchEvent("peer_found", peer.toString(), cleanIp);
-                            dispatchEvent("status", "Подключено к " + cleanIp + ":" + targetPort, cleanIp);
+                            dispatchEvent("status", "Канал Wi-Fi доступен: " + cleanIp + ":" + targetPort + ". Сопряжение подтвердите отдельно в чате.", cleanIp);
                             return;
                         }
                     } catch (Throwable ignored) {
@@ -483,7 +483,7 @@ public final class AlexNativeWifiBridge {
                 fallback.put("port", targetPort);
                 fallback.put("connectionKind", isWifiDirectIp(cleanIp) ? "wifi_direct" : "lan");
                 dispatchEvent("peer_found", fallback.toString(), cleanIp);
-                dispatchEvent("status", "Подключено к " + cleanIp + ":" + targetPort, cleanIp);
+                dispatchEvent("status", "Канал Wi-Fi доступен: " + cleanIp + ":" + targetPort + ". Сопряжение подтвердите отдельно в чате.", cleanIp);
             } catch (Throwable t) {
                 dispatchEvent("error", "Не удалось подключиться к " + cleanIp + ":" + targetPort + ". " + describeNetworkError(t, vpn), cleanIp);
             } finally {
@@ -1814,12 +1814,12 @@ public final class AlexNativeWifiBridge {
                         startServerAndAdvertise(ownDeviceJson);
                     }
                     if (!info.isGroupOwner) {
-                        dispatchEvent("status", "Прямая связь Wi-Fi Direct установлена! Подключаю чат к " + ownerIp + "…", ownerIp);
+                        dispatchEvent("status", "Канал Wi-Fi Direct открыт с " + ownerIp + ". Сопряжение подтвердите отдельно в чате.", ownerIp);
                         connectManual(ownerIp, DEFAULT_PORT, ownDeviceJson);
                         mainHandler.postDelayed(() -> connectManual(ownerIp, DEFAULT_PORT, ownDeviceJson), 900L);
                         mainHandler.postDelayed(() -> connectManual(ownerIp, DEFAULT_PORT, ownDeviceJson), 2300L);
                     } else {
-                        dispatchEvent("status", "Прямая связь Wi-Fi Direct установлена (ведущий телефон " + ownerIp + "). Жду рукопожатия второго телефона…", ownerIp);
+                        dispatchEvent("status", "Канал Wi-Fi Direct открыт (ведущий телефон " + ownerIp + "). Ожидается запрос сопряжения в чате.", ownerIp);
                         executor.execute(() -> sendUdpBeaconTo("192.168.49.255"));
                     }
                 }
