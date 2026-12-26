@@ -28,11 +28,14 @@ import {
 } from '../utils/speech';
 import type { KnowledgeEntry } from '../types';
 import {
+  DEFAULT_FLOATING_BUTTON_CONFIG,
+  clampFloatingButtonConfig,
   isFloatingMicEnabled,
   isNativeAccessibilityAvailable,
   isNativeAccessibilityEnabled,
   openNativeAccessibilitySettings,
   setFloatingMicEnabled,
+  setNativeFloatingButtonConfig,
 } from '../utils/accessibility';
 import {
   configureNativeWake,
@@ -41,8 +44,13 @@ import {
   isNativeWakeRunning,
 } from '../utils/wake';
 import { ALEX_APP_VERSION } from '../utils/wifiProtocol';
-import type { CustomCommandPhrase } from '../utils/commandTraining';
+import type {
+  CustomCommandDefinition,
+  CustomCommandFolder,
+  CustomCommandPhrase,
+} from '../utils/commandTraining';
 import { CommandTrainingModal } from './CommandTrainingModal';
+import { FloatingButtonPositionModal } from './FloatingButtonPositionModal';
 import { KnowledgeLibrarySection } from './KnowledgeLibrarySection';
 import { RobotMascot } from './RobotMascot';
 import sampleThreeImg from '../assets/images/telegram_chat_three_screens_1798133341067.jpg';
@@ -57,8 +65,20 @@ interface SettingsViewProps {
   onResetAllData: () => void;
   onKnowledgeChanged?: (entries: KnowledgeEntry[]) => void;
   customCommandPhrases?: CustomCommandPhrase[];
+  customFolders?: CustomCommandFolder[];
+  customDefs?: CustomCommandDefinition[];
   onAddCustomCommandPhrase?: (commandId: string, phrase: string) => void;
   onRemoveCustomCommandPhrase?: (phraseId: string) => void;
+  onCreateCustomFolder?: (title: string, appName: string, packageName?: string) => void;
+  onDeleteCustomFolder?: (folderId: string) => void;
+  onCreateCustomCommandDef?: (params: {
+    folderId: string;
+    title: string;
+    actionType: 'open_app' | 'click_text' | 'alex_open_chat' | 'alex_read_last_message';
+    appName?: string;
+    clickTarget?: string;
+  }) => void;
+  onDeleteCustomCommandDef?: (defId: string) => void;
   onStartDictation?: (
     onResult: (text: string) => void,
     onPartial?: (text: string) => void
@@ -94,18 +114,28 @@ export function SettingsView({
   onResetAllData,
   onKnowledgeChanged,
   customCommandPhrases = [],
+  customFolders = [],
+  customDefs = [],
   onAddCustomCommandPhrase,
   onRemoveCustomCommandPhrase,
+  onCreateCustomFolder,
+  onDeleteCustomFolder,
+  onCreateCustomCommandDef,
+  onDeleteCustomCommandDef,
   onStartDictation,
   onStopDictation,
   isDictatingInput = false,
 }: SettingsViewProps) {
   const [showSamples, setShowSamples] = useState(false);
   const [showCommandTraining, setShowCommandTraining] = useState(false);
+  const [showFloatingPositioner, setShowFloatingPositioner] = useState(false);
   const [llmProgress, setLlmProgress] = useState<number | null>(null);
   const [llmStatus, setLlmStatus] = useState('Проверка локальной модели…');
   const [accessibilityEnabled, setAccessibilityEnabled] = useState(false);
   const [floatingMicOn, setFloatingMicOn] = useState(true);
+  const floatingConfig = clampFloatingButtonConfig(
+    settings.floatingButton ?? DEFAULT_FLOATING_BUTTON_CONFIG
+  );
   const [wakeRunning, setWakeRunning] = useState(false);
   const [wakeChargingOnly, setWakeChargingOnly] = useState(false);
   const [llmSha256, setLlmSha256] = useState('6eb923e7d26e9cea28811e1a8e852009b21242fb157b26149d3b188f3a8c8653');
@@ -965,6 +995,128 @@ export function SettingsView({
         )}
       </section>
 
+      {/* Отдельный раздел: Настройки синей плавающей кнопки микрофона */}
+      <section className="rounded-[2rem] border border-[#DCEBFF] bg-white p-6 shadow-[0_8px_28px_rgba(14,96,204,0.05)]">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div className="min-w-0 flex-1">
+            <h2 className="text-base font-bold text-[#0B2242]">
+              Синяя плавающая кнопка микрофона
+            </h2>
+            <p className="mt-1 text-xs leading-relaxed text-[#4A6B94]">
+              Точное место на экране без прилипания к краю, прозрачность в покое и таймер ухода в прозрачность. Теперь кнопка не отключается сама при паузе прослушки или сворачивании окна.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => {
+              const next = { ...floatingConfig, enabled: !floatingMicOn };
+              setFloatingMicOn(next.enabled);
+              setFloatingMicEnabled(next.enabled);
+              setNativeFloatingButtonConfig(next);
+              onUpdateSettings({ floatingButton: next });
+            }}
+            className={`min-h-[40px] shrink-0 whitespace-nowrap rounded-xl px-4 text-xs font-semibold transition-colors ${
+              floatingMicOn
+                ? 'bg-[#0E7BFF] text-white'
+                : 'bg-[#DDE6F2] text-[#4A6B94]'
+            }`}
+          >
+            {floatingMicOn ? 'Включена' : 'Выключена'}
+          </button>
+        </div>
+
+        <div className="mt-4 space-y-4">
+          {/* Положение на экране */}
+          <div className="flex flex-col gap-2 rounded-2xl bg-[#F5F9FF] p-3.5 sm:flex-row sm:items-center sm:justify-between">
+            <div>
+              <p className="text-sm font-semibold text-[#0B2242]">
+                Расположение на экране
+              </p>
+              <p className="font-mono text-xs text-[#4A6B94] tabular-nums">
+                X {floatingConfig.xPercent}% · Y {floatingConfig.yPercent}%
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setShowFloatingPositioner(true)}
+              className="min-h-[42px] shrink-0 whitespace-nowrap rounded-xl bg-[#0E7BFF] px-4 text-xs font-semibold text-white hover:bg-[#0066E6]"
+            >
+              Изменить расположение
+            </button>
+          </div>
+
+          {/* Прозрачность в покое */}
+          <div className="rounded-2xl bg-[#F5F9FF] p-3.5">
+            <div className="flex items-center justify-between gap-2 text-xs font-semibold text-[#0B2242]">
+              <span>Прозрачность кнопки в покое</span>
+              <span className="font-mono text-[#0E7BFF] tabular-nums">
+                {floatingConfig.idleOpacity === 0
+                  ? 'Невидимая (0%)'
+                  : floatingConfig.idleOpacity === 100
+                    ? 'Полностью яркая (100%)'
+                    : `${floatingConfig.idleOpacity}%`}
+              </span>
+            </div>
+            <input
+              type="range"
+              min={0}
+              max={100}
+              step={5}
+              value={floatingConfig.idleOpacity}
+              aria-label="Прозрачность синей кнопки в покое"
+              onChange={(e) => {
+                const next = {
+                  ...floatingConfig,
+                  idleOpacity: Number(e.target.value),
+                };
+                onUpdateSettings({ floatingButton: next });
+                setNativeFloatingButtonConfig(next);
+              }}
+              className="mt-2 h-2 w-full accent-[#0E7BFF]"
+            />
+            <div className="mt-1 flex justify-between text-[11px] text-[#6B85A6]">
+              <span>Невидимая</span>
+              <span>Посередине (50%)</span>
+              <span>Максимум</span>
+            </div>
+          </div>
+
+          {/* Таймер ухода в прозрачность */}
+          <div className="rounded-2xl bg-[#F5F9FF] p-3.5">
+            <div className="flex items-center justify-between gap-2 text-xs font-semibold text-[#0B2242]">
+              <span>Таймер ухода в прозрачность</span>
+              <span className="font-mono text-[#0E7BFF] tabular-nums">
+                {floatingConfig.idleDelaySec === 0
+                  ? 'Не затухает'
+                  : `Через ${floatingConfig.idleDelaySec} сек`}
+              </span>
+            </div>
+            <input
+              type="range"
+              min={0}
+              max={120}
+              step={5}
+              value={Math.min(120, floatingConfig.idleDelaySec)}
+              aria-label="Таймер ухода кнопки в прозрачность в секундах"
+              onChange={(e) => {
+                const next = {
+                  ...floatingConfig,
+                  idleDelaySec: Number(e.target.value),
+                };
+                onUpdateSettings({ floatingButton: next });
+                setNativeFloatingButtonConfig(next);
+              }}
+              className="mt-2 h-2 w-full accent-[#0E7BFF]"
+            />
+            <div className="mt-1 flex justify-between text-[11px] text-[#6B85A6]">
+              <span>Откл.</span>
+              <span>30 сек (по умолч.)</span>
+              <span>120 сек</span>
+            </div>
+          </div>
+        </div>
+      </section>
+
       <section className="rounded-[2rem] border border-[#DCEBFF] bg-white p-6 shadow-[0_8px_28px_rgba(14,96,204,0.05)]">
         <h2 className="text-base font-bold text-[#0B2242]">
           Фоновый отклик на имя (и на зарядке)
@@ -1067,7 +1219,6 @@ export function SettingsView({
               enterNativeStandby();
               onUpdateSettings({ activationMode: 'manual' });
               setWakeRunning(false);
-              setFloatingMicOn(false);
             }}
             className="min-h-[42px] rounded-xl border border-[#FECACA] bg-[#FEF2F2] px-4 text-xs font-semibold text-[#B91C1C]"
           >
@@ -1158,12 +1309,30 @@ export function SettingsView({
       {showCommandTraining && (
         <CommandTrainingModal
           customPhrases={customCommandPhrases}
+          customFolders={customFolders}
+          customDefs={customDefs}
           onAddPhrase={(commandId, phrase) => onAddCustomCommandPhrase?.(commandId, phrase)}
           onRemovePhrase={(phraseId) => onRemoveCustomCommandPhrase?.(phraseId)}
+          onCreateFolder={onCreateCustomFolder}
+          onDeleteFolder={onDeleteCustomFolder}
+          onCreateCommandDef={onCreateCustomCommandDef}
+          onDeleteCommandDef={onDeleteCustomCommandDef}
           onStartDictation={onStartDictation}
           onStopDictation={onStopDictation}
           isDictating={isDictatingInput}
           onClose={() => setShowCommandTraining(false)}
+        />
+      )}
+
+      {showFloatingPositioner && (
+        <FloatingButtonPositionModal
+          config={floatingConfig}
+          onSave={(next) => {
+            onUpdateSettings({ floatingButton: next });
+            setNativeFloatingButtonConfig(next);
+            setShowFloatingPositioner(false);
+          }}
+          onClose={() => setShowFloatingPositioner(false)}
         />
       )}
 

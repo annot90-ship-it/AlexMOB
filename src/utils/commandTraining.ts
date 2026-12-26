@@ -1,6 +1,7 @@
 import { saveCustomNativeCommands } from './wake';
 
-export type CommandFolderId = 'tiktok' | 'youtube' | 'system' | 'help';
+export type BuiltInFolderId = 'tiktok' | 'youtube' | 'system' | 'help';
+export type CommandFolderId = BuiltInFolderId | string;
 
 export type ExecutableCommandAction =
   | 'tiktok_open'
@@ -19,12 +20,25 @@ export type ExecutableCommandAction =
   | 'sys_lock'
   | 'sys_unlock'
   | 'sys_unload_model'
-  | 'sys_standby';
+  | 'sys_standby'
+  | 'alex_open_chat'
+  | 'alex_read_last_message'
+  | 'custom_open_app'
+  | 'custom_click_text';
 
 export interface CommandFolder {
   id: CommandFolderId;
   title: string;
   subtitle: string;
+  isCustom?: boolean;
+  appName?: string;
+  packageName?: string;
+}
+
+export interface CustomCommandFolder extends CommandFolder {
+  isCustom: true;
+  appName: string;
+  createdAt: number;
 }
 
 export interface CommandDefinition {
@@ -34,6 +48,15 @@ export interface CommandDefinition {
   description: string;
   builtInPhrases: string[];
   executableAction?: ExecutableCommandAction;
+  isCustom?: boolean;
+  appName?: string;
+  packageName?: string;
+  clickTarget?: string;
+}
+
+export interface CustomCommandDefinition extends CommandDefinition {
+  isCustom: true;
+  createdAt: number;
 }
 
 export interface CustomCommandPhrase {
@@ -44,6 +67,8 @@ export interface CustomCommandPhrase {
 }
 
 const STORAGE_KEY = 'alexmob_custom_commands_v1';
+const FOLDERS_STORAGE_KEY = 'alexmob_custom_folders_v1';
+const DEFS_STORAGE_KEY = 'alexmob_custom_defs_v1';
 
 export const COMMAND_FOLDERS: CommandFolder[] = [
   {
@@ -64,7 +89,7 @@ export const COMMAND_FOLDERS: CommandFolder[] = [
   {
     id: 'help',
     title: 'Справка и базовые функции',
-    subtitle: 'Справочник по запросу, таймеры, расчёты, Wi-Fi и память',
+    subtitle: 'Свой чат, озвучка сообщений, таймеры, расчёты и справочник',
   },
 ];
 
@@ -145,6 +170,7 @@ export const COMMAND_DEFINITIONS: CommandDefinition[] = [
     executableAction: 'tiktok_close',
     builtInPhrases: [
       'закрой тикток',
+      'закрыть тикток',
       'выйди из тиктока',
       'сверни тикток',
       'убери тикток',
@@ -242,6 +268,7 @@ export const COMMAND_DEFINITIONS: CommandDefinition[] = [
     executableAction: 'youtube_close',
     builtInPhrases: [
       'закрой ютуб',
+      'закрыть ютуб',
       'выйди из ютуба',
       'сверни ютуб',
       'убери youtube',
@@ -364,7 +391,7 @@ export const COMMAND_DEFINITIONS: CommandDefinition[] = [
     id: 'sys_standby',
     folderId: 'system',
     title: 'Ждущий режим (пауза прослушки)',
-    description: 'Выключает фоновое слушание имени, выгружает модель и скрывает плавающую кнопку.',
+    description: 'Выключает фоновое слушание имени, выгружает модель и переводит помощника в ожидание.',
     executableAction: 'sys_standby',
     builtInPhrases: [
       'прекрати работу',
@@ -375,7 +402,48 @@ export const COMMAND_DEFINITIONS: CommandDefinition[] = [
     ],
   },
 
-  // Справка и базовые функции
+  // Справка и базовые функции (включая реальные действия своего чата!)
+  {
+    id: 'basic_open_chat',
+    folderId: 'help',
+    title: 'Открыть свой чат (по Wi-Fi)',
+    description: 'Переключает Алекса на вкладку «Чат» для переписки, файлов, звонков и обмена библиотекой.',
+    executableAction: 'alex_open_chat',
+    builtInPhrases: [
+      'открой свой чат',
+      'открыть свой чат',
+      'свой чат',
+      'открой чат',
+      'открой чаты',
+      'открой переписку',
+      'сообщения и звонки по вай фаю',
+    ],
+  },
+  {
+    id: 'basic_read_chat',
+    folderId: 'help',
+    title: 'Прочитать входящее из чата',
+    description: 'Открывает чат и вслух озвучивает последнее входящее сообщение от другого помощника.',
+    executableAction: 'alex_read_last_message',
+    builtInPhrases: [
+      'прочти свой чат от помощника',
+      'прочитай свой чат',
+      'прочитай последнее сообщение',
+      'прочитай входящее',
+      'что мне написали',
+      'прочти сообщение',
+    ],
+  },
+  {
+    id: 'basic_wifi',
+    folderId: 'help',
+    title: 'Автоозвучка сообщений по Wi-Fi',
+    description: 'Включает или выключает автоматическое чтение новых входящих сообщений.',
+    builtInPhrases: [
+      'читай мне каждое сообщение',
+      'не читай сообщения',
+    ],
+  },
   {
     id: 'help_guide',
     folderId: 'help',
@@ -412,17 +480,6 @@ export const COMMAND_DEFINITIONS: CommandDefinition[] = [
     ],
   },
   {
-    id: 'basic_wifi',
-    folderId: 'help',
-    title: 'Сообщения и звонки по Wi-Fi',
-    description: 'Управление озвучкой входящих сообщений и звонками в домашней сети.',
-    builtInPhrases: [
-      'прочитай последнее сообщение',
-      'читай мне каждое сообщение',
-      'не читай сообщения',
-    ],
-  },
-  {
     id: 'basic_memory',
     folderId: 'help',
     title: 'Обучение памяти ответов',
@@ -449,6 +506,189 @@ export function normalizeCommandPhrase(raw: string): string {
     .trim();
 }
 
+export function getAllFolders(customFolders: CustomCommandFolder[] = []): CommandFolder[] {
+  return [...COMMAND_FOLDERS, ...customFolders];
+}
+
+export function getAllCommandDefinitions(
+  customDefs: CustomCommandDefinition[] = []
+): CommandDefinition[] {
+  return [...COMMAND_DEFINITIONS, ...customDefs];
+}
+
+export function loadCustomFolders(): CustomCommandFolder[] {
+  if (typeof window === 'undefined') return [];
+  try {
+    const raw = window.localStorage.getItem(FOLDERS_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter(
+      (f): f is CustomCommandFolder =>
+        Boolean(f) &&
+        typeof f === 'object' &&
+        typeof f.id === 'string' &&
+        typeof f.title === 'string' &&
+        f.title.trim().length > 0
+    );
+  } catch {
+    return [];
+  }
+}
+
+export function saveCustomFolders(folders: CustomCommandFolder[]): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(FOLDERS_STORAGE_KEY, JSON.stringify(folders));
+  } catch {
+    // Игнорируем переполнение localStorage
+  }
+}
+
+export function loadCustomCommandDefs(): CustomCommandDefinition[] {
+  if (typeof window === 'undefined') return [];
+  try {
+    const raw = window.localStorage.getItem(DEFS_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter(
+      (d): d is CustomCommandDefinition =>
+        Boolean(d) &&
+        typeof d === 'object' &&
+        typeof d.id === 'string' &&
+        typeof d.folderId === 'string' &&
+        typeof d.title === 'string'
+    );
+  } catch {
+    return [];
+  }
+}
+
+export function saveCustomCommandDefs(defs: CustomCommandDefinition[]): void {
+  if (typeof window === 'undefined') return;
+  try {
+    window.localStorage.setItem(DEFS_STORAGE_KEY, JSON.stringify(defs));
+  } catch {
+    // Игнорируем переполнение localStorage
+  }
+}
+
+export function createCustomFolder(
+  title: string,
+  appName: string,
+  packageName?: string
+): { folders: CustomCommandFolder[]; defs: CustomCommandDefinition[]; folder: CustomCommandFolder } {
+  const cleanTitle = title.trim();
+  const cleanApp = appName.trim() || cleanTitle;
+  const folderId = `cfolder-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+  const folder: CustomCommandFolder = {
+    id: folderId,
+    title: cleanTitle,
+    subtitle: packageName
+      ? `Приложение: ${cleanApp} (${packageName})`
+      : `Приложение: ${cleanApp}`,
+    isCustom: true,
+    appName: cleanApp,
+    packageName: packageName || undefined,
+    createdAt: Date.now(),
+  };
+
+  const folders = [...loadCustomFolders(), folder];
+  saveCustomFolders(folders);
+
+  // Автоматически добавляем готовую команду «Открыть <приложение>» внутри новой папки.
+  const openDef: CustomCommandDefinition = {
+    id: `cdef-open-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+    folderId,
+    title: `Открыть ${cleanApp}`,
+    description: `Запускает привязанное приложение «${cleanApp}».`,
+    builtInPhrases: [`открой ${cleanApp.toLowerCase()}`, `запусти ${cleanApp.toLowerCase()}`],
+    executableAction: 'custom_open_app',
+    appName: cleanApp,
+    packageName: packageName || undefined,
+    isCustom: true,
+    createdAt: Date.now(),
+  };
+  const defs = [...loadCustomCommandDefs(), openDef];
+  saveCustomCommandDefs(defs);
+
+  return { folders, defs, folder };
+}
+
+export function deleteCustomFolder(folderId: string): {
+  folders: CustomCommandFolder[];
+  defs: CustomCommandDefinition[];
+  phrases: CustomCommandPhrase[];
+} {
+  const folders = loadCustomFolders().filter((f) => f.id !== folderId);
+  saveCustomFolders(folders);
+
+  const removedDefIds = new Set(
+    loadCustomCommandDefs()
+      .filter((d) => d.folderId === folderId)
+      .map((d) => d.id)
+  );
+  const defs = loadCustomCommandDefs().filter((d) => d.folderId !== folderId);
+  saveCustomCommandDefs(defs);
+
+  const phrases = loadCustomCommands().filter((p) => !removedDefIds.has(p.commandId));
+  saveCustomCommands(phrases, defs);
+
+  return { folders, defs, phrases };
+}
+
+export function createCustomCommandDef(params: {
+  folderId: string;
+  title: string;
+  description?: string;
+  actionType: 'open_app' | 'click_text' | 'alex_open_chat' | 'alex_read_last_message';
+  appName?: string;
+  packageName?: string;
+  clickTarget?: string;
+}): CustomCommandDefinition[] {
+  const actionMap: Record<typeof params.actionType, ExecutableCommandAction> = {
+    open_app: 'custom_open_app',
+    click_text: 'custom_click_text',
+    alex_open_chat: 'alex_open_chat',
+    alex_read_last_message: 'alex_read_last_message',
+  };
+  const def: CustomCommandDefinition = {
+    id: `cdef-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+    folderId: params.folderId,
+    title: params.title.trim(),
+    description:
+      params.description?.trim() ||
+      (params.actionType === 'click_text' && params.clickTarget
+        ? `Нажимает кнопку «${params.clickTarget}» на экране.`
+        : params.actionType === 'open_app' && params.appName
+          ? `Открывает приложение «${params.appName}».`
+          : 'Пользовательская команда.'),
+    builtInPhrases: [],
+    executableAction: actionMap[params.actionType],
+    appName: params.appName?.trim() || undefined,
+    packageName: params.packageName?.trim() || undefined,
+    clickTarget: params.clickTarget?.trim() || undefined,
+    isCustom: true,
+    createdAt: Date.now(),
+  };
+  const next = [...loadCustomCommandDefs(), def];
+  saveCustomCommandDefs(next);
+  syncCustomCommandsToNative(loadCustomCommands(), next);
+  return next;
+}
+
+export function deleteCustomCommandDef(defId: string): {
+  defs: CustomCommandDefinition[];
+  phrases: CustomCommandPhrase[];
+} {
+  const defs = loadCustomCommandDefs().filter((d) => d.id !== defId);
+  saveCustomCommandDefs(defs);
+  const phrases = loadCustomCommands().filter((p) => p.commandId !== defId);
+  saveCustomCommands(phrases, defs);
+  return { defs, phrases };
+}
+
 export function loadCustomCommands(): CustomCommandPhrase[] {
   if (typeof window === 'undefined') return [];
   try {
@@ -470,18 +710,24 @@ export function loadCustomCommands(): CustomCommandPhrase[] {
   }
 }
 
-export function saveCustomCommands(items: CustomCommandPhrase[]): void {
+export function saveCustomCommands(
+  items: CustomCommandPhrase[],
+  customDefs: CustomCommandDefinition[] = loadCustomCommandDefs()
+): void {
   if (typeof window === 'undefined') return;
   try {
     window.localStorage.setItem(STORAGE_KEY, JSON.stringify(items));
   } catch {
     // Игнорируем переполнение localStorage
   }
-  syncCustomCommandsToNative(items);
+  syncCustomCommandsToNative(items, customDefs);
 }
 
-export function syncCustomCommandsToNative(items: CustomCommandPhrase[] = loadCustomCommands()): void {
-  const defMap = new Map(COMMAND_DEFINITIONS.map((d) => [d.id, d]));
+export function syncCustomCommandsToNative(
+  items: CustomCommandPhrase[] = loadCustomCommands(),
+  customDefs: CustomCommandDefinition[] = loadCustomCommandDefs()
+): void {
+  const defMap = new Map(getAllCommandDefinitions(customDefs).map((d) => [d.id, d]));
   const payload = items
     .map((item) => {
       const def = defMap.get(item.commandId);
@@ -492,14 +738,21 @@ export function syncCustomCommandsToNative(items: CustomCommandPhrase[] = loadCu
         phrase: norm,
         action: def.executableAction,
         commandId: def.id,
+        appName: def.appName ?? '',
+        packageName: def.packageName ?? '',
+        clickTarget: def.clickTarget ?? '',
       };
     })
-    .filter((x): x is { phrase: string; action: ExecutableCommandAction; commandId: string } => x !== null);
+    .filter((x): x is NonNullable<typeof x> => x !== null);
 
   saveCustomNativeCommands(JSON.stringify(payload));
 }
 
-export function addCustomCommandPhrase(commandId: string, phrase: string): CustomCommandPhrase[] {
+export function addCustomCommandPhrase(
+  commandId: string,
+  phrase: string,
+  customDefs: CustomCommandDefinition[] = loadCustomCommandDefs()
+): CustomCommandPhrase[] {
   const cleanDisplay = phrase.trim().replace(/\s+/g, ' ');
   const norm = normalizeCommandPhrase(cleanDisplay);
   if (!norm) return loadCustomCommands();
@@ -515,18 +768,24 @@ export function addCustomCommandPhrase(commandId: string, phrase: string): Custo
     },
     ...deduped,
   ];
-  saveCustomCommands(next);
+  saveCustomCommands(next, customDefs);
   return next;
 }
 
-export function removeCustomCommandPhrase(phraseId: string): CustomCommandPhrase[] {
+export function removeCustomCommandPhrase(
+  phraseId: string,
+  customDefs: CustomCommandDefinition[] = loadCustomCommandDefs()
+): CustomCommandPhrase[] {
   const next = loadCustomCommands().filter((item) => item.id !== phraseId);
-  saveCustomCommands(next);
+  saveCustomCommands(next, customDefs);
   return next;
 }
 
-export function getCommandDefinitionById(commandId: string): CommandDefinition | undefined {
-  return COMMAND_DEFINITIONS.find((d) => d.id === commandId);
+export function getCommandDefinitionById(
+  commandId: string,
+  customDefs: CustomCommandDefinition[] = []
+): CommandDefinition | undefined {
+  return getAllCommandDefinitions(customDefs).find((d) => d.id === commandId);
 }
 
 function stripLeadingFillers(norm: string): string {
@@ -537,13 +796,14 @@ function stripLeadingFillers(norm: string): string {
 
 export function matchCustomCommand(
   rawText: string,
-  items: CustomCommandPhrase[] = loadCustomCommands()
+  items: CustomCommandPhrase[] = loadCustomCommands(),
+  customDefs: CustomCommandDefinition[] = loadCustomCommandDefs()
 ): (CommandDefinition & { executableAction: ExecutableCommandAction; matchedPhrase: string }) | null {
   const full = normalizeCommandPhrase(rawText);
   if (!full) return null;
   const stripped = stripLeadingFillers(full);
 
-  const defMap = new Map(COMMAND_DEFINITIONS.map((d) => [d.id, d]));
+  const defMap = new Map(getAllCommandDefinitions(customDefs).map((d) => [d.id, d]));
 
   for (const item of items) {
     const def = defMap.get(item.commandId);
@@ -563,18 +823,19 @@ export function matchCustomCommand(
 
 export function findMatchingCommandPreview(
   rawText: string,
-  customItems: CustomCommandPhrase[]
+  customItems: CustomCommandPhrase[],
+  customDefs: CustomCommandDefinition[] = []
 ): { command: CommandDefinition; kind: 'custom' | 'built_in' } | null {
   const norm = normalizeCommandPhrase(rawText);
   if (!norm) return null;
 
-  const customMatch = matchCustomCommand(norm, customItems);
+  const customMatch = matchCustomCommand(norm, customItems, customDefs);
   if (customMatch) {
     return { command: customMatch, kind: 'custom' };
   }
 
   const stripped = stripLeadingFillers(norm);
-  for (const def of COMMAND_DEFINITIONS) {
+  for (const def of getAllCommandDefinitions(customDefs)) {
     if (
       def.builtInPhrases.some((p) => {
         const pn = normalizeCommandPhrase(p);

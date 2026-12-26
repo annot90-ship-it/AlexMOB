@@ -940,4 +940,44 @@ Workflow `.github/workflows/build-golden-dialogue-library.yml` скачивае�
 - **Инварианты:** версия остаётся `0.16.0`; `applicationId`, подпись и `versionCode` не менялись. Аппаратный тест на Redmi Note 8T обязателен после сборки APK в GitHub Actions.
 
 
+## Версия 0.17.0 — Исправление истории команд, свои папки, синяя кнопка и настоящий локальный Wi-Fi (2026-12-26)
+- **База и версия:** синхронизировано с `0.16.0` из GitHub `annot90-ship-it/AlexMOB`, версия поднята до **`0.17.0`** (`package.json`, `src/utils/wifiProtocol.ts`). Сборка APK в `.github/workflows/build.yml` сохраняет именование `AlexMOB-v${SAFE_VERSION}-b${RUN_NUM}.apk` и копирует новый мост `AlexNativeWifiBridge.java`.
+- **История команд и окно «Исправить» (`HomeView.tsx`, `CommandTrainingModal.tsx`):**
+  - Убран фильтр поиска (`historyFilter`) в «История команд».
+  - Список обновляется вживую и сортируется строго от новых к старым (`sortRecentCommandsDesc`).
+  - Кнопка **«Исправить»** открывает то же самое окно проводника по папкам (`CommandTrainingModal mode="pick"`), что и «Команды и обучение».
+- **Команды своего чата и инфинитив «закрыть» (`commandTools.ts`, `commandTraining.ts`, `AlexAccessibilityService.java`, `AlexWakeWordService.java`):**
+  - Разделены команды `alex_open_chat` (*«открой свой чат»*, *«свой чат»*) и `alex_read_last_message` (*«прочти свой чат от помощника»*, *«прочитай последнее сообщение»*) в папке «Справка и базовые функции».
+  - В `parseGlobalNavCommand()`, `isHomePhrase()` и встроенные фразы добавлен инфинитив **«закрыть ютуб» / «закрыть тикток»** наряду с «закрой».
+- **Свои папки и приложения в «Команды и обучение» (`commandTraining.ts`, `CommandTrainingModal.tsx`, `AlexAccessibilityService.java`, `AlexWakeWordService.java`):**
+  - Создание/удаление собственных папок с привязкой к приложению и пользовательских команд (`custom_open_app`, `custom_click_text`) внутри них.
+  - Синхронизация метаданных (`appName`, `packageName`, `clickTarget`) в Android через `matchCustomCommandEntry()`.
+- **Отдельный раздел «Синяя плавающая кнопка микрофона» (`SettingsView.tsx`, `FloatingButtonPositionModal.tsx`, `AlexAccessibilityService.java`, `AlexNativeAccessibilityBridge.java`, `AlexWakeWordService.java`, `AlexNativeWakeBridge.java`):**
+  - Убрано самопроизвольное отключение кнопки при паузе/ждущем режиме (`enterStandby()` / `isStandbyCommand`) и скрытие кнопки при выгрузке `MainActivity` системой MIUI.
+  - Полноэкранный режим **«Изменить расположение»** на реальных размерах экрана **без прилипания к краю**, с координатами `X%/Y%` и кнопкой «Сохранить».
+  - Ползунки **прозрачности в покое** (0–100%, по умолчанию **50%**) и **таймера ухода в прозрачность** (0–120 сек, по умолчанию **30 сек**).
+- **Настоящий локальный Wi-Fi (`AlexNativeWifiBridge.java`, `MainActivity.java`, `src/utils/nativeWifi.ts`, `src/utils/wifiRtc.ts`, `ChatView.tsx`, `App.tsx`):**
+  - Автопоиск устройств рядом через `NsdManager` (`_alexmob._tcp.`) + `WifiManager.MulticastLock` + локальный TCP JSON-сервер (порт `47381` с автоподбором свободного).
+  - Ручное подключение по **`IP:порт`** для обхода блокировки mDNS на точках доступа Xiaomi/MIUI.
+  - Передача файлов, фото, видео, аудио и голосовых напрямую по Wi-Fi (пакет `file_transfer`, base64, безопасный предел **5 МБ** для Redmi Note 8T).
+  - Аудио- и видеозвонки в локальной сети: сигналинг (`call_invite / call_answer / call_end / call_signal`) + офлайн WebRTC (`iceServers: []`).
+  - Кнопка **«Поделиться библиотекой»** прямо в чате (`library_share`): отправка обезличенной общей базы и карточка с кнопкой **«Принять в библиотеку»** (проверка SHA-256 и слияние без дублей).
+- **Честные ограничения:** в этой веб-среде отсутствуют Android SDK, `javac` и Gradle. Выполнены `vite build`, `tsc --noEmit`, 9 модульных тестов (`commandTools`, `commandTraining`, `wifiProtocol`), проверка баланса скобок в Java-файлах, AST-проверка `build.yml` и браузерная проверка интерфейса (`playwright-cli`, `1440x900` и `390x844`). Реальная компиляция APK (`AlexMOB-v0.17.0-b<N>.apk`) и проверка работы NSD, точки доступа MIUI, передачи файлов, WebRTC-звонков и плавающей кнопки на двух телефонах Redmi Note 8T выполняются после отправки в GitHub.
+
+
+## Версия 0.17.1 — Передача файлов по Wi-Fi без ограничений размера (потоковый `ALEXFILE`) (2026-12-26)
+- **Причина отказа от лимита 5 МБ из 0.17.0:** ранее файлы упаковывались в текстовый `base64` внутри одного JSON-пакета в оперативной памяти WebView и Java — на телефоне Redmi Note 8T (4 ГБ ОЗУ) уже фото 10–15 МБ или видео раздували память и могли уронить приложение.
+- **Новый протокол `ALEXFILE` (`src/utils/wifiProtocol.ts`, `android-native/AlexNativeWifiBridge.java`):**
+  - Полностью убран лимит размера файла (`MAX_WIFI_FILE_BYTES` удалён). Передача ограничена только свободным местом на принимающем телефоне.
+  - На том же локальном TCP-порту (`47381`) первая строка читается строго побайтно через `readRawLineUtf8()` (без `BufferedReader`, чтобы не захватить и не повредить бинарные байты файла).
+  - При заголовке `ALEXFILE\n` далее идёт JSON-строка метаданных и сырые бинарные байты, передаваемые фиксированным буфером **64 КБ (`STREAM_BUFFER_BYTES`)** напрямую между диском и сокетом — без `base64` и без загрузки всего файла в память.
+  - Таймаут I/O `STREAM_IO_TIMEOUT_MS = 60000` на каждый кусок, чтобы многогигабайтные передачи не обрывались.
+  - Проверка свободного места на приёме через `StatFs`; запись идёт во временный файл `.part` с переименованием после успешного завершения и удалением `.part` при обрыве.
+  - Папка приёма: `getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS)/AlexMOB` (с резервом `filesDir/received-files`).
+- **Нативный выбор, открытие и прогресс (`MainActivity.java`, `.github/workflows/build.yml`, `src/types.ts`, `src/utils/nativeWifi.ts`, `src/App.tsx`, `src/components/ChatView.tsx`):**
+  - Кнопка скрепки в APK на реальном Wi-Fi пире вызывает системный выбор `ACTION_OPEN_DOCUMENT` (`*/*`, код запроса `47381`) с потоковой отправкой прямо из `ContentResolver.openInputStream(uri)`. В `MainActivity.onActivityResult` добавлено перенаправление в `wifiBridge.handleFilePickActivityResult(...)`.
+  - В `build.yml` (`file_paths.xml`) добавлены `<files-path name="received_files" path="received-files/" />` и `<external-files-path name="received_downloads" path="Download/AlexMOB/" />` для безопасного открытия принятых файлов через `FileProvider` (`openReceivedFile`, с проверкой канонического пути).
+  - События `file_send_start`, `file_progress`, `file_sent`, `file_received` отображают живую полоску прогресса (`отправка X%` / `приём X%` / ошибка) и кнопку «Открыть» для файлов с `localPath`.
+  - В браузерном режиме запасной `<input type="file" accept="*/*">` также не имеет блокировки 5 МБ.
+- **Инвариант и честные ограничения:** версия поднята до **`0.17.1`** (`package.json`, `src/utils/wifiProtocol.ts`). В этой веб-среде нет Android SDK, `javac`, Gradle и двух телефонов Redmi Note 8T: проверены `vite build`, `tsc --noEmit`, 9 модульных тестов (`wifiProtocol.test.ts` проверяет заголовок для файла **20 ГБ**), баланс скобок `AlexNativeWifiBridge.java` и `MainActivity.java`, а также наличие путей `FileProvider` в `build.yml`. Реальная сборка `AlexMOB-v0.17.1-b<N>.apk` и физическая передача больших фото/видео/архивов проверяются после отправки в GitHub на двух телефонах; скорость для файлов на десятки ГБ зависит от качества локального Wi-Fi (2.4 ГГц на Redmi Note 8T).
 

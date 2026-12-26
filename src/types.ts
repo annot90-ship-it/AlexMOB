@@ -15,8 +15,10 @@ export type MessageKind =
   | 'image'
   | 'video'
   | 'audio'
+  | 'file'
   | 'voice_note'
   | 'video_circle'
+  | 'library_share'
   | 'call_event';
 
 export type AudioOutputRoute = 'earpiece' | 'speaker';
@@ -61,6 +63,9 @@ export interface DeviceProfile {
   avatarKind: 'robot' | 'home';
   voice: VoiceConfig;
   voiceSamples?: VoiceNameSample[];
+  ip?: string;
+  port?: number;
+  isNativePeer?: boolean;
 }
 
 export interface MediaAttachment {
@@ -69,6 +74,19 @@ export interface MediaAttachment {
   url: string;
   sizeBytes: number;
   durationSec?: number;
+  localPath?: string;
+  transferId?: string;
+  transferProgress?: number; // 0..100
+  transferState?: 'sending' | 'receiving' | 'done' | 'error';
+  transferError?: string;
+}
+
+export interface LibrarySharePayload {
+  bundleJson: string;
+  entryCount: number;
+  senderName: string;
+  accepted?: boolean;
+  acceptedSummary?: string;
 }
 
 export interface ChatMessage {
@@ -84,6 +102,7 @@ export interface ChatMessage {
   announced: boolean;
   protocolVersion?: number;
   attachment?: MediaAttachment;
+  libraryShare?: LibrarySharePayload;
 }
 
 export interface TimerItem {
@@ -155,6 +174,14 @@ export interface ActiveCall {
   declineReason?: string;
 }
 
+export interface FloatingButtonConfig {
+  enabled: boolean;
+  xPercent: number; // 0..100 по горизонтали
+  yPercent: number; // 0..100 по вертикали
+  idleOpacity: number; // 0..100 (по умолчанию 50)
+  idleDelaySec: number; // 0 = не затухать (по умолчанию 30)
+}
+
 export interface AppSettings {
   activeDeviceId: string;
   activationMode: ActivationMode;
@@ -169,6 +196,7 @@ export interface AppSettings {
   trustedDomains: string[];
   selectedVpnApp: string; // Одно выбранное установленное VPN-приложение (для Android)
   autoReadIncoming?: boolean; // Читать вслух только входящие сообщения от собеседников (выкл по умолчанию)
+  floatingButton?: FloatingButtonConfig;
 }
 
 export interface PersistedState {

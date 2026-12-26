@@ -1,0 +1,79 @@
+import { describe, it } from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  ALEX_APP_VERSION,
+  ALEX_FILE_STREAM_MAGIC,
+  buildFileStreamHeader,
+  decodeBase64ToBytes,
+  encodeBytesToBase64,
+  parseFileStreamHeader,
+  parseWifiPacket,
+  sortRecentCommandsDesc,
+  wrapWifiPacket,
+} from './wifiProtocol';
+
+describe('wifiProtocol', () => {
+  it('sets version 0.17.1 and uses unlimited ALEXFILE streaming framing', () => {
+    assert.equal(ALEX_APP_VERSION, '0.17.1');
+    const twentyGb = 20 * 1024 * 1024 * 1024;
+    const header = buildFileStreamHeader({
+      transferId: 'file-20gb',
+      fileName: 'archive.zip',
+      mimeType: 'application/zip',
+      size: twentyGb,
+      senderId: 'dev-a',
+      senderName: 'Алекс',
+      timestamp: 123456,
+    });
+    const lines = header.split('\n');
+    assert.equal(lines[0], ALEX_FILE_STREAM_MAGIC);
+    const parsed = parseFileStreamHeader(lines[1]);
+    assert.ok(parsed);
+    assert.equal(parsed?.transferId, 'file-20gb');
+    assert.equal(parsed?.size, twentyGb);
+    assert.equal(parsed?.fileName, 'archive.zip');
+  });
+
+  it('round-trips file_transfer, library_share, and call_signal packets', () => {
+    const filePkt = wrapWifiPacket('file_transfer', 'dev-a', 'Алекс', {
+      fileName: 'note.txt',
+      mimeType: 'text/plain',
+      base64: encodeBytesToBase64(new Uint8Array([1, 2, 3, 255])),
+    });
+    const parsedFile = parseWifiPacket(JSON.stringify(filePkt));
+    assert.ok(parsedFile?.compatible);
+    assert.equal(parsedFile?.envelope.type, 'file_transfer');
+    assert.deepEqual(
+      Array.from(decodeBase64ToBytes(String(parsedFile?.envelope.payload.base64))),
+      [1, 2, 3, 255]
+    );
+
+    const libPkt = wrapWifiPacket('library_share', 'dev-a', 'Алекс', {
+      bundleId: 'b-1',
+      itemCount: 3,
+    });
+    const parsedLib = parseWifiPacket(JSON.stringify(libPkt));
+    assert.ok(parsedLib?.compatible);
+    assert.equal(parsedLib?.envelope.type, 'library_share');
+    assert.equal(parsedLib?.envelope.payload.itemCount, 3);
+
+    const sigPkt = wrapWifiPacket('call_signal', 'dev-a', 'Алекс', {
+      callId: 'c-1',
+      signalType: 'offer',
+    });
+    const parsedSig = parseWifiPacket(JSON.stringify(sigPkt));
+    assert.equal(parsedSig?.envelope.type, 'call_signal');
+  });
+
+  it('sorts recent commands strictly newest first', () => {
+    const sorted = sortRecentCommandsDesc([
+      { id: 'old', timestamp: 100 },
+      { id: 'new', timestamp: 500 },
+      { id: 'mid', timestamp: 300 },
+    ]);
+    assert.deepEqual(
+      sorted.map((x) => x.id),
+      ['new', 'mid', 'old']
+    );
+  });
+});

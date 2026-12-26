@@ -303,7 +303,7 @@ public final class AlexWakeWordService extends Service {
         }
     }
 
-    public static String matchCustomCommandAction(Context context, String rawText) {
+    public static JSONObject matchCustomCommandEntry(Context context, String rawText) {
         if (context == null || rawText == null || rawText.trim().isEmpty()) return null;
         String full = rawText.toLowerCase(Locale.ROOT)
                 .replace('ё', 'е')
@@ -326,12 +326,19 @@ public final class AlexWakeWordService extends Service {
                 String action = obj.optString("action", "").trim();
                 if (phrase.isEmpty() || action.isEmpty()) continue;
                 if (full.equals(phrase) || stripped.equals(phrase)) {
-                    return action;
+                    return obj;
                 }
             }
         } catch (Throwable ignored) {
         }
         return null;
+    }
+
+    public static String matchCustomCommandAction(Context context, String rawText) {
+        JSONObject entry = matchCustomCommandEntry(context, rawText);
+        if (entry == null) return null;
+        String action = entry.optString("action", "").trim();
+        return action.isEmpty() ? null : action;
     }
 
     @Override
@@ -1173,7 +1180,6 @@ public final class AlexWakeWordService extends Service {
             appendWakeLog(this, safeCmd, "Перехожу в ждущий режим", "wake");
             AlexAccessibilityService.resumeMediaIfPausedByAlex(this, false);
             AlexNativeLlmBridge.unloadActiveModel();
-            AlexAccessibilityService.setFloatingMicEnabled(this, false);
             saveConfig(this, false, getWakeWord(this), isChargingOnly(this));
             stopSelfCleanly();
             return;
@@ -1228,6 +1234,15 @@ public final class AlexWakeWordService extends Service {
                     if (running && isEnabled(this)) scheduleRestart(400L);
                 });
             }
+            return;
+        }
+
+        // 1.6. Команды своего чата (открыть чат или прочитать входящее сообщение) открывают интерфейс Алекса.
+        if ("alex_open_chat".equals(customAction) || "alex_read_last_message".equals(customAction)) {
+            String note = "alex_open_chat".equals(customAction) ? "Открываю свой чат" : "Читаю сообщение из чата";
+            appendWakeLog(this, safeCmd, note, "wake");
+            AlexAccessibilityService.resumeMediaIfPausedByAlex(this, false);
+            openMainActivity(false, safeCmd);
             return;
         }
 

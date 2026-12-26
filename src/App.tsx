@@ -25,15 +25,42 @@ import type {
   TimerItem,
 } from './types';
 import {
+  buildPublicLibraryBundle,
   findKnowledgeReply,
+  importPublicLibraryJson,
   initializeKnowledgeStore,
   saveOwnerKnowledgePair,
 } from './utils/knowledgeStore';
-import { ALEX_WIFI_PROTOCOL_VERSION } from './utils/wifiProtocol';
+import {
+  ALEX_WIFI_PROTOCOL_VERSION,
+  base64ToBlob,
+  blobToBase64,
+  parseWifiPacket,
+  sortRecentCommandsDesc,
+  wrapWifiPacket,
+} from './utils/wifiProtocol';
+import {
+  connectManualNativeWifiPeer,
+  discoverNativeWifiPeers,
+  getNativeWifiLocalAddress,
+  isNativeFileStreamAvailable,
+  isNativeWifiAvailable,
+  openNativeReceivedFile,
+  pickAndSendNativeWifiFile,
+  sendNativeWifiPacket,
+  startNativeWifiServer,
+  stopNativeWifiServer,
+  subscribeNativeWifiEvents,
+  type WifiPeerDiscovered,
+} from './utils/nativeWifi';
+import { LocalWifiRtcSession, type RtcSignalPayload } from './utils/wifiRtc';
 import {
   clickAccessibilityText,
+  DEFAULT_FLOATING_BUTTON_CONFIG,
+  clampFloatingButtonConfig,
   performAccessibilityGlobalAction,
   performAccessibilitySwipe,
+  setNativeFloatingButtonConfig,
 } from './utils/accessibility';
 import { generateLocalReply, unloadLocalModel } from './utils/nativeLlm';
 import {
@@ -60,7 +87,9 @@ import {
   parseLearnCommand,
   parseCloseAndOpenAppCommand,
   parseOpenAppCommand,
+  parseOpenOwnChatCommand,
   parsePowerCommand,
+  parseReadChatCommand,
   parseScreenClickCommand,
   parseTimerCommand,
   parsePageSwipeCommand,
@@ -68,10 +97,18 @@ import {
 } from './utils/commandTools';
 import {
   addCustomCommandPhrase,
+  createCustomCommandDef,
+  createCustomFolder,
+  deleteCustomCommandDef,
+  deleteCustomFolder,
+  loadCustomCommandDefs,
   loadCustomCommands,
+  loadCustomFolders,
   matchCustomCommand,
   removeCustomCommandPhrase,
   syncCustomCommandsToNative,
+  type CustomCommandDefinition,
+  type CustomCommandFolder,
   type CustomCommandPhrase,
 } from './utils/commandTraining';
 import {
@@ -114,37 +151,130 @@ export function App() {
   const [customCommandPhrases, setCustomCommandPhrases] = useState<CustomCommandPhrase[]>(
     () => loadCustomCommands()
   );
+  const [customFolders, setCustomFolders] = useState<CustomCommandFolder[]>(() =>
+    loadCustomFolders()
+  );
+  const [customDefs, setCustomDefs] = useState<CustomCommandDefinition[]>(() =>
+    loadCustomCommandDefs()
+  );
+  const [localWifiAddress, setLocalWifiAddress] = useState<{ ip: string; port: number } | null>(
+    null
+  );
+  const [remoteStream, setRemoteStream] = useState<MediaStream | null>(null);
+  const rtcSessionRef = useRef<LocalWifiRtcSession | null>(null);
+  const activeCallRef = useRef<ActiveCall | null>(null);
+  const wifiObjectUrlsRef = useRef<Set<string>>(new Set());
 
-  const handleAddCustomCommandPhrase = useCallback((commandId: string, phrase: string) => {
-    const next = addCustomCommandPhrase(commandId, phrase);
-    setCustomCommandPhrases(next);
+  const handleAddCustomCommandPhrase = useCallback(
+    (commandId: string, phrase: string) => {
+      const next = addCustomCommandPhrase(commandId, phrase, customDefs);
+      setCustomCommandPhrases(next);
+    },
+    [customDefs]
+  );
+
+  const handleRemoveCustomCommandPhrase = useCallback(
+    (phraseId: string) => {
+      const next = removeCustomCommandPhrase(phraseId, customDefs);
+      setCustomCommandPhrases(next);
+    },
+    [customDefs]
+  );
+
+  const handleCreateCustomFolder = useCallback(
+    (title: string, appName: string, packageName?: string) => {
+      const res = createCustomFolder(title, appName, packageName);
+      setCustomFolders(res.folders);
+      setCustomDefs(res.defs);
+      syncCustomCommandsToNative(customCommandPhrases, res.defs);
+    },
+    [customCommandPhrases]
+  );
+
+  const handleDeleteCustomFolder = useCallback((folderId: string) => {
+    const res = deleteCustomFolder(folderId);
+    setCustomFolders(res.folders);
+    setCustomDefs(res.defs);
+    setCustomCommandPhrases(res.phrases);
   }, []);
 
-  const handleRemoveCustomCommandPhrase = useCallback((phraseId: string) => {
-    const next = removeCustomCommandPhrase(phraseId);
-    setCustomCommandPhrases(next);
+  const handleCreateCustomCommandDef = useCallback(
+    (params: {
+      folderId: string;
+      title: string;
+      actionType: 'open_app' | 'click_text' | 'alex_open_chat' | 'alex_read_last_message';
+      appName?: string;
+      clickTarget?: string;
+    }) => {
+      const next = createCustomCommandDef(params);
+      setCustomDefs(next);
+    },
+    []
+  );
+
+  const handleDeleteCustomCommandDef = useCallback((defId: string) => {
+    const res = deleteCustomCommandDef(defId);
+    setCustomDefs(res.defs);
+    setCustomCommandPhrases(res.phrases);
   }, []);
 
   useEffect(() => {
-    syncCustomCommandsToNative(customCommandPhrases);
-  }, [customCommandPhrases]);
+    syncCustomCommandsToNative(customCommandPhrases, customDefs);
+  }, [customCommandPhrases, customDefs]);
 
   const refreshWakeLog = useCallback(() => {
     setWakeLog(getRecentNativeWakeLog());
   }, []);
 
+  // Живое обновление истории команд при возврате, фокусе и каждые 2 сек на главной вкладке
   useEffect(() => {
     refreshWakeLog();
-    const onVisible = () => {
+    const onRefresh = () => {
       if (document.visibilityState === 'visible') {
         refreshWakeLog();
       }
     };
-    document.addEventListener('visibilitychange', onVisible);
+    window.addEventListener('focus', onRefresh);
+    window.addEventListener('pageshow', onRefresh);
+    document.addEventListener('visibilitychange', onRefresh);
     return () => {
-      document.removeEventListener('visibilitychange', onVisible);
+      window.removeEventListener('focus', onRefresh);
+      window.removeEventListener('pageshow', onRefresh);
+      document.removeEventListener('visibilitychange', onRefresh);
     };
   }, [refreshWakeLog]);
+
+  useEffect(() => {
+    if (activeTab !== 'home') return;
+    const id = window.setInterval(refreshWakeLog, 2000);
+    return () => window.clearInterval(id);
+  }, [activeTab, refreshWakeLog]);
+
+  // Синхронизируем настройки синей плавающей кнопки микрофона с нативным Android-слоем
+  useEffect(() => {
+    const cfg = clampFloatingButtonConfig(
+      state.settings.floatingButton ?? DEFAULT_FLOATING_BUTTON_CONFIG
+    );
+    setNativeFloatingButtonConfig(cfg);
+  }, [state.settings.floatingButton]);
+
+  useEffect(() => {
+    activeCallRef.current = activeCall;
+    if (rtcSessionRef.current && activeCall) {
+      rtcSessionRef.current.setMicMuted(activeCall.micMuted);
+      rtcSessionRef.current.setVideoEnabled(activeCall.videoEnabled);
+    }
+  }, [activeCall]);
+
+  useEffect(() => {
+    const urls = wifiObjectUrlsRef.current;
+    return () => {
+      rtcSessionRef.current?.close();
+      rtcSessionRef.current = null;
+      urls.forEach((u) => URL.revokeObjectURL(u));
+      urls.clear();
+    };
+  }, []);
 
   useEffect(() => {
     initializeKnowledgeStore()
@@ -370,15 +500,486 @@ export function App() {
     []
   );
 
+  const upsertDiscoveredPeer = useCallback(
+    (peer: WifiPeerDiscovered) => {
+      if (peer.deviceId === activeDevice.id) return;
+      setState((prev) => {
+        const idx = prev.peers.findIndex(
+          (p) => p.id === peer.deviceId || (p.ip === peer.ip && p.port === peer.port)
+        );
+        if (idx >= 0) {
+          const updated = prev.peers.slice();
+          updated[idx] = {
+            ...updated[idx],
+            assistantName: peer.assistantName || updated[idx].assistantName,
+            ownerName: peer.ownerName || updated[idx].ownerName,
+            ownerGreeting: peer.ownerGreeting ?? updated[idx].ownerGreeting,
+            online: true,
+            ip: peer.ip,
+            port: peer.port,
+            isNativePeer: true,
+          };
+          return { ...prev, peers: updated };
+        }
+        const created: DeviceProfile = {
+          id: peer.deviceId,
+          assistantName: peer.assistantName || 'Алекс',
+          ownerName: peer.ownerName || '',
+          ownerGreeting: peer.ownerGreeting || '',
+          online: true,
+          allowed: true,
+          avatarKind: 'robot',
+          voice: activeDevice.voice,
+          ip: peer.ip,
+          port: peer.port,
+          isNativePeer: true,
+        };
+        return { ...prev, peers: [...prev.peers, created] };
+      });
+    },
+    [activeDevice.id, activeDevice.voice]
+  );
+
+  // Запуск локального Wi-Fi-сервера в Android APK и подписка на входящие пакеты
+  useEffect(() => {
+    if (!isNativeWifiAvailable() || !state.settings.wifiListening) {
+      stopNativeWifiServer();
+      setLocalWifiAddress(null);
+      return;
+    }
+
+    startNativeWifiServer(activeDevice);
+    const addr = getNativeWifiLocalAddress();
+    if (addr) setLocalWifiAddress(addr);
+
+    const unsubscribe = subscribeNativeWifiEvents((ev) => {
+      if (ev.type === 'peer_found') {
+        upsertDiscoveredPeer(ev.peer);
+        setScanStatusText(`Найден помощник: ${ev.peer.assistantName} (${ev.peer.ip})`);
+        return;
+      }
+      if (ev.type === 'status') {
+        setScanStatusText(ev.text);
+        const refreshed = getNativeWifiLocalAddress();
+        if (refreshed) setLocalWifiAddress(refreshed);
+        return;
+      }
+      if (ev.type === 'error') {
+        setScanStatusText(ev.text);
+        return;
+      }
+      if (ev.type === 'file_send_start') {
+        const { info } = ev;
+        const targetPeer = state.peers.find((p) => p.ip === info.peerIp);
+        const kind: ChatMessage['kind'] = info.mimeType.startsWith('image/')
+          ? 'image'
+          : info.mimeType.startsWith('video/')
+            ? 'video'
+            : info.mimeType.startsWith('audio/')
+              ? 'audio'
+              : 'file';
+        const msg: ChatMessage = {
+          id: info.transferId,
+          fromDeviceId: activeDevice.id,
+          toDeviceId: targetPeer?.id ?? `peer-${info.peerIp ?? 'wifi'}`,
+          kind,
+          rawText: `Файл: ${info.fileName}`,
+          spokenText: `Отправка файла: ${info.fileName}`,
+          politeness: 'short',
+          timestamp: info.timestamp ?? Date.now(),
+          delivered: false,
+          announced: true,
+          protocolVersion: ALEX_WIFI_PROTOCOL_VERSION,
+          attachment: {
+            name: info.fileName,
+            mimeType: info.mimeType,
+            url: '',
+            sizeBytes: Math.max(0, info.size),
+            transferId: info.transferId,
+            transferProgress: 0,
+            transferState: 'sending',
+          },
+        };
+        setState((prev) =>
+          prev.messages.some((m) => m.id === msg.id)
+            ? prev
+            : { ...prev, messages: [...prev.messages, msg] }
+        );
+        return;
+      }
+      if (ev.type === 'file_received') {
+        const { info } = ev;
+        const kind: ChatMessage['kind'] = info.mimeType.startsWith('image/')
+          ? 'image'
+          : info.mimeType.startsWith('video/')
+            ? 'video'
+            : info.mimeType.startsWith('audio/')
+              ? 'audio'
+              : 'file';
+        const isDone = Boolean(info.localPath);
+        setState((prev) => {
+          const existing = prev.messages.find((m) => m.id === info.transferId);
+          if (existing) {
+            return {
+              ...prev,
+              messages: prev.messages.map((m) =>
+                m.id === info.transferId
+                  ? {
+                      ...m,
+                      delivered: isDone,
+                      attachment: {
+                        name: info.fileName,
+                        mimeType: info.mimeType,
+                        url: m.attachment?.url ?? '',
+                        sizeBytes: Math.max(0, info.size),
+                        localPath: info.localPath ?? m.attachment?.localPath,
+                        transferId: info.transferId,
+                        transferProgress: isDone ? 100 : (m.attachment?.transferProgress ?? 0),
+                        transferState: isDone ? 'done' : 'receiving',
+                      },
+                    }
+                  : m
+              ),
+            };
+          }
+          const msg: ChatMessage = {
+            id: info.transferId,
+            fromDeviceId: info.senderId || `peer-${info.peerIp ?? 'wifi'}`,
+            toDeviceId: activeDevice.id,
+            kind,
+            rawText: `Файл: ${info.fileName}`,
+            spokenText: `Файл: ${info.fileName}`,
+            politeness: 'short',
+            timestamp: info.timestamp ?? Date.now(),
+            delivered: isDone,
+            announced: state.settings.wifiListening,
+            protocolVersion: ALEX_WIFI_PROTOCOL_VERSION,
+            attachment: {
+              name: info.fileName,
+              mimeType: info.mimeType,
+              url: '',
+              sizeBytes: Math.max(0, info.size),
+              localPath: info.localPath,
+              transferId: info.transferId,
+              transferProgress: isDone ? 100 : 0,
+              transferState: isDone ? 'done' : 'receiving',
+            },
+          };
+          return { ...prev, messages: [...prev.messages, msg] };
+        });
+        return;
+      }
+      if (ev.type === 'file_sent') {
+        const { info } = ev;
+        setState((prev) => ({
+          ...prev,
+          messages: prev.messages.map((m) =>
+            m.id === info.transferId
+              ? {
+                  ...m,
+                  delivered: true,
+                  attachment: m.attachment
+                    ? {
+                        ...m.attachment,
+                        sizeBytes: info.size >= 0 ? info.size : m.attachment.sizeBytes,
+                        transferProgress: 100,
+                        transferState: 'done',
+                      }
+                    : m.attachment,
+                }
+              : m
+          ),
+        }));
+        return;
+      }
+      if (ev.type === 'file_progress') {
+        const { progress } = ev;
+        setState((prev) => ({
+          ...prev,
+          messages: prev.messages.map((m) =>
+            m.id === progress.transferId || m.attachment?.transferId === progress.transferId
+              ? {
+                  ...m,
+                  delivered: progress.state === 'done' ? true : m.delivered,
+                  attachment: m.attachment
+                    ? {
+                        ...m.attachment,
+                        sizeBytes:
+                          progress.total > 0 ? progress.total : m.attachment.sizeBytes,
+                        transferProgress: progress.percent,
+                        transferState:
+                          progress.state === 'done'
+                            ? 'done'
+                            : progress.state === 'error'
+                              ? 'error'
+                              : progress.direction === 'receive'
+                                ? 'receiving'
+                                : 'sending',
+                        transferError: progress.error,
+                      }
+                    : m.attachment,
+                }
+              : m
+          ),
+        }));
+        return;
+      }
+      if (ev.type === 'packet') {
+        const parsed = parseWifiPacket(ev.rawJson);
+        if (!parsed || !parsed.compatible) return;
+        const { envelope } = parsed;
+        if (envelope.senderId === activeDevice.id) return;
+        const p = envelope.payload;
+
+        if (envelope.type === 'hello') {
+          upsertDiscoveredPeer({
+            deviceId: String(p.deviceId || envelope.senderId),
+            assistantName: String(p.assistantName || envelope.senderName || 'Алекс'),
+            ownerName: String(p.ownerName || ''),
+            ownerGreeting: String(p.ownerGreeting || ''),
+            ip: String(p.ip || ev.fromIp),
+            port: Number(p.port || 47381),
+          });
+          return;
+        }
+
+        if (envelope.type === 'chat_message') {
+          const msg: ChatMessage = {
+            id: envelope.packetId,
+            fromDeviceId: envelope.senderId,
+            toDeviceId: activeDevice.id,
+            kind: 'text',
+            rawText: String(p.rawText || p.spokenText || ''),
+            spokenText: String(p.spokenText || p.rawText || ''),
+            politeness: (p.politeness as PolitenessLevel) || 'polite',
+            timestamp: envelope.timestamp,
+            delivered: true,
+            announced: state.settings.wifiListening,
+            protocolVersion: envelope.protocolVersion,
+          };
+          setState((prev) =>
+            prev.messages.some((m) => m.id === msg.id)
+              ? prev
+              : { ...prev, messages: [...prev.messages, msg] }
+          );
+          return;
+        }
+
+        if (envelope.type === 'file_transfer') {
+          const base64 = typeof p.base64 === 'string' ? p.base64 : '';
+          const mimeType =
+            typeof p.mimeType === 'string' ? p.mimeType : 'application/octet-stream';
+          let url = '';
+          if (base64) {
+            try {
+              const blob = base64ToBlob(base64, mimeType);
+              url = URL.createObjectURL(blob);
+              wifiObjectUrlsRef.current.add(url);
+            } catch {
+              url = '';
+            }
+          }
+          const kind = (p.kind as ChatMessage['kind']) || 'file';
+          const msg: ChatMessage = {
+            id: envelope.packetId,
+            fromDeviceId: envelope.senderId,
+            toDeviceId: activeDevice.id,
+            kind,
+            rawText: String(p.rawText || p.name || 'Файл'),
+            spokenText: String(p.spokenText || p.name || 'Файл'),
+            politeness: 'short',
+            timestamp: envelope.timestamp,
+            delivered: true,
+            announced: state.settings.wifiListening,
+            protocolVersion: envelope.protocolVersion,
+            attachment: {
+              name: String(p.name || 'file'),
+              mimeType,
+              url,
+              sizeBytes: Number(p.sizeBytes || 0),
+              durationSec: typeof p.durationSec === 'number' ? p.durationSec : undefined,
+            },
+          };
+          setState((prev) =>
+            prev.messages.some((m) => m.id === msg.id)
+              ? prev
+              : { ...prev, messages: [...prev.messages, msg] }
+          );
+          return;
+        }
+
+        if (envelope.type === 'library_share') {
+          const bundleJson = typeof p.bundleJson === 'string' ? p.bundleJson : '';
+          const entryCount = typeof p.entryCount === 'number' ? p.entryCount : 0;
+          if (!bundleJson) return;
+          const msg: ChatMessage = {
+            id: envelope.packetId,
+            fromDeviceId: envelope.senderId,
+            toDeviceId: activeDevice.id,
+            kind: 'library_share',
+            rawText: `Общая библиотека знаний (${entryCount} записей)`,
+            spokenText: `${envelope.senderName} поделился общей библиотекой (${entryCount} записей).`,
+            politeness: 'polite',
+            timestamp: envelope.timestamp,
+            delivered: true,
+            announced: state.settings.wifiListening,
+            protocolVersion: envelope.protocolVersion,
+            libraryShare: {
+              bundleJson,
+              entryCount,
+              senderName: envelope.senderName,
+              accepted: false,
+            },
+          };
+          setState((prev) =>
+            prev.messages.some((m) => m.id === msg.id)
+              ? prev
+              : { ...prev, messages: [...prev.messages, msg] }
+          );
+          return;
+        }
+
+        if (envelope.type === 'call_invite') {
+          const callId = String(p.callId || `call-${Date.now()}`);
+          const callType: CallType = p.callType === 'video' ? 'video' : 'audio';
+          const incomingCall: ActiveCall = {
+            id: callId,
+            fromDeviceId: envelope.senderId,
+            toDeviceId: activeDevice.id,
+            type: callType,
+            status: 'ringing_incoming',
+            startedAt: Date.now(),
+            micMuted: !state.settings.micEnabled,
+            speakerMuted: !state.settings.speakerEnabled,
+            audioOutput: 'speaker',
+            cameraFacing: 'user',
+            videoEnabled: callType === 'video',
+          };
+          setActiveCall(incomingCall);
+          speakForDevice(
+            activeDevice,
+            `${envelope.senderName} звонит вам${callType === 'video' ? ' по видеосвязи' : ''}. Ответить?`,
+            true
+          );
+          return;
+        }
+
+        if (envelope.type === 'call_answer') {
+          const accepted = Boolean(p.accepted);
+          if (accepted) {
+            setActiveCall((prev) =>
+              prev ? { ...prev, status: 'connected', connectedAt: Date.now() } : null
+            );
+            const peer = peersRef.current.find((d) => d.id === envelope.senderId);
+            const callNow = activeCallRef.current;
+            if (peer?.ip && peer?.port && callNow) {
+              rtcSessionRef.current?.close();
+              const session = new LocalWifiRtcSession(callNow.id, {
+                onSignal: (signal) => {
+                  const pkt = wrapWifiPacket(
+                    'call_signal',
+                    activeDevice.id,
+                    activeDevice.assistantName,
+                    signal as unknown as Record<string, unknown>
+                  );
+                  sendNativeWifiPacket(peer.ip!, peer.port!, JSON.stringify(pkt));
+                },
+                onRemoteStream: (stream) => setRemoteStream(stream),
+              });
+              rtcSessionRef.current = session;
+              void session.createOffer(callNow.videoEnabled);
+            }
+          } else {
+            const reason = String(p.reason || 'вызов отклонён');
+            setActiveCall(null);
+            speakForDevice(activeDevice, `${envelope.senderName} отклонил звонок: ${reason}.`);
+          }
+          return;
+        }
+
+        if (envelope.type === 'call_end') {
+          rtcSessionRef.current?.close();
+          rtcSessionRef.current = null;
+          setRemoteStream(null);
+          setActiveCall(null);
+          stopSpeaking();
+          return;
+        }
+
+        if (envelope.type === 'call_signal') {
+          const signal = p as unknown as RtcSignalPayload;
+          const peer = peersRef.current.find((d) => d.id === envelope.senderId);
+          if (!rtcSessionRef.current && peer?.ip && peer?.port && signal.callId) {
+            rtcSessionRef.current = new LocalWifiRtcSession(signal.callId, {
+              onSignal: (outSignal) => {
+                const pkt = wrapWifiPacket(
+                  'call_signal',
+                  activeDevice.id,
+                  activeDevice.assistantName,
+                  outSignal as unknown as Record<string, unknown>
+                );
+                sendNativeWifiPacket(peer.ip!, peer.port!, JSON.stringify(pkt));
+              },
+              onRemoteStream: (stream) => setRemoteStream(stream),
+            });
+          }
+          void rtcSessionRef.current?.handleSignal(signal);
+        }
+      }
+    });
+
+    return () => {
+      unsubscribe();
+    };
+  }, [
+    activeDevice,
+    state.settings.wifiListening,
+    state.settings.micEnabled,
+    state.settings.speakerEnabled,
+    upsertDiscoveredPeer,
+    speakForDevice,
+  ]);
+
   const handleScanWifi = useCallback(() => {
     if (!state.settings.wifiListening) {
       setScanStatusText('Сначала включите «Приём сообщений по Wi-Fi» в настройках.');
       return;
     }
+    if (!isNativeWifiAvailable()) {
+      setScanStatusText(
+        'В браузере прямой поиск других телефонов по Wi-Fi ограничен защитой браузера. Настоящий поиск и прямая связь работают в Android APK. Ниже можно открыть тестовый чат для проверки.'
+      );
+      return;
+    }
+    startNativeWifiServer(activeDevice);
+    const addr = getNativeWifiLocalAddress();
+    if (addr) setLocalWifiAddress(addr);
+    const ok = discoverNativeWifiPeers();
     setScanStatusText(
-      'В браузере прямой поиск других телефонов по Wi-Fi ограничен защитой браузера. Настоящий поиск появится в Android-версии. Ниже можно открыть тестовый чат для проверки.'
+      ok
+        ? 'Ищу телефоны с Алексом в этой сети Wi-Fi… Если точка доступа блокирует автопоиск, нажмите «Подключиться вручную по IP».'
+        : 'Не удалось запустить поиск в Wi-Fi. Проверьте подключение к сети или используйте ручной ввод IP.'
     );
-  }, [state.settings.wifiListening]);
+  }, [state.settings.wifiListening, activeDevice]);
+
+  const handleConnectManualIp = useCallback(
+    (ip: string, port: number) => {
+      if (!isNativeWifiAvailable()) {
+        setScanStatusText('Ручное подключение по IP работает в установленном Android APK.');
+        return;
+      }
+      startNativeWifiServer(activeDevice);
+      const addr = getNativeWifiLocalAddress();
+      if (addr) setLocalWifiAddress(addr);
+      const ok = connectManualNativeWifiPeer(ip, port, activeDevice);
+      setScanStatusText(
+        ok
+          ? `Подключаюсь к ${ip}:${port}…`
+          : `Не удалось подключиться к ${ip}:${port}. Проверьте IP и что второй телефон в той же сети Wi-Fi.`
+      );
+    },
+    [activeDevice]
+  );
 
   const handleAddDemoPeer = useCallback(() => {
     setState((prev) => {
@@ -397,7 +998,8 @@ export function App() {
       rawText: string,
       politeness: PolitenessLevel,
       attachment?: MediaAttachment,
-      explicitKind?: ChatMessage['kind']
+      explicitKind?: ChatMessage['kind'],
+      rawBlob?: Blob
     ) => {
       const target = state.peers.find((d) => d.id === toDeviceId);
       if (!target || !target.allowed) return;
@@ -414,11 +1016,16 @@ export function App() {
             ? 'image'
             : attachment.mimeType.startsWith('video/')
               ? 'video'
-              : 'audio'
+              : attachment.mimeType.startsWith('audio/')
+                ? 'audio'
+                : 'file'
           : 'text');
 
+      const msgId = `msg-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+      const hasNetworkPeer = Boolean(target.ip && target.port && isNativeWifiAvailable());
+
       const msg: ChatMessage = {
-        id: `msg-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        id: msgId,
         fromDeviceId: activeDevice.id,
         toDeviceId: target.id,
         kind,
@@ -426,7 +1033,7 @@ export function App() {
         spokenText,
         politeness,
         timestamp: Date.now(),
-        delivered: true,
+        delivered: !hasNetworkPeer,
         announced: state.settings.wifiListening,
         protocolVersion: ALEX_WIFI_PROTOCOL_VERSION,
         attachment,
@@ -437,10 +1044,142 @@ export function App() {
         messages: [...prev.messages, msg],
       }));
       seenIncomingIdsRef.current.add(msg.id);
+
+      // Отправка по Wi-Fi (текст и голосовые/мелкие вложения через пакеты; большие файлы идут потоком ALEXFILE)
+      if (hasNetworkPeer && target.ip && target.port) {
+        const peerIp = target.ip;
+        const peerPort = target.port;
+        if (rawBlob && attachment) {
+          void blobToBase64(rawBlob).then((base64) => {
+            const pkt = wrapWifiPacket(
+              'file_transfer',
+              activeDevice.id,
+              activeDevice.assistantName,
+              {
+                kind,
+                name: attachment.name,
+                mimeType: attachment.mimeType,
+                sizeBytes: attachment.sizeBytes,
+                durationSec: attachment.durationSec,
+                rawText,
+                spokenText,
+                base64,
+              }
+            );
+            const sent = sendNativeWifiPacket(peerIp, peerPort, JSON.stringify(pkt));
+            if (sent) {
+              setState((prev) => ({
+                ...prev,
+                messages: prev.messages.map((m) =>
+                  m.id === msgId ? { ...m, delivered: true } : m
+                ),
+              }));
+            }
+          });
+        } else {
+          const pkt = wrapWifiPacket(
+            'chat_message',
+            activeDevice.id,
+            activeDevice.assistantName,
+            { rawText, spokenText, politeness }
+          );
+          const sent = sendNativeWifiPacket(peerIp, peerPort, JSON.stringify(pkt));
+          if (sent) {
+            setState((prev) => ({
+              ...prev,
+              messages: prev.messages.map((m) =>
+                m.id === msgId ? { ...m, delivered: true } : m
+              ),
+            }));
+          }
+        }
+      }
       // Собственные отправленные сообщения НИКОГДА не озвучиваются вслух.
     },
     [state.peers, state.settings.wifiListening, activeDevice]
   );
+
+  const handleShareLibraryInChat = useCallback(
+    async (peerId: string) => {
+      const target = state.peers.find((d) => d.id === peerId);
+      if (!target || !target.allowed) return;
+      const { bundle, json } = await buildPublicLibraryBundle();
+      const msgId = `msg-lib-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+      const msg: ChatMessage = {
+        id: msgId,
+        fromDeviceId: activeDevice.id,
+        toDeviceId: target.id,
+        kind: 'library_share',
+        rawText: `Общая библиотека знаний (${bundle.entryCount} записей)`,
+        spokenText: `Отправил общую библиотеку знаний (${bundle.entryCount} записей).`,
+        politeness: 'polite',
+        timestamp: Date.now(),
+        delivered: !target.ip,
+        announced: false,
+        protocolVersion: ALEX_WIFI_PROTOCOL_VERSION,
+        libraryShare: {
+          bundleJson: json,
+          entryCount: bundle.entryCount,
+          senderName: activeDevice.ownerName.trim() || activeDevice.assistantName,
+          accepted: false,
+        },
+      };
+      setState((prev) => ({
+        ...prev,
+        messages: [...prev.messages, msg],
+      }));
+      seenIncomingIdsRef.current.add(msgId);
+
+      if (target.ip && target.port && isNativeWifiAvailable()) {
+        const pkt = wrapWifiPacket(
+          'library_share',
+          activeDevice.id,
+          activeDevice.ownerName.trim() || activeDevice.assistantName,
+          {
+            bundleJson: json,
+            entryCount: bundle.entryCount,
+          }
+        );
+        const sent = sendNativeWifiPacket(target.ip, target.port, JSON.stringify(pkt));
+        if (sent) {
+          setState((prev) => ({
+            ...prev,
+            messages: prev.messages.map((m) =>
+              m.id === msgId ? { ...m, delivered: true } : m
+            ),
+          }));
+        }
+      }
+    },
+    [state.peers, activeDevice]
+  );
+
+  const handleAcceptLibraryShare = useCallback(async (messageId: string) => {
+    const msg = state.messages.find((m) => m.id === messageId);
+    if (!msg?.libraryShare?.bundleJson) return;
+    try {
+      const report = await importPublicLibraryJson(msg.libraryShare.bundleJson, 'merge');
+      const summary = `Принято: +${report.added}, обновлено: ${report.updated}, пропущено: ${report.skipped}`;
+      setState((prev) => ({
+        ...prev,
+        messages: prev.messages.map((m) =>
+          m.id === messageId && m.libraryShare
+            ? {
+                ...m,
+                libraryShare: {
+                  ...m.libraryShare,
+                  accepted: true,
+                  acceptedSummary: summary,
+                },
+              }
+            : m
+        ),
+      }));
+    } catch (err) {
+      const errText = err instanceof Error ? err.message : 'Не удалось импортировать библиотеку.';
+      setScanStatusText(errText);
+    }
+  }, [state.messages]);
 
   // Озвучивать только новые ВХОДЯЩИЕ сообщения от других собеседников и только если включено авточтение голосом
   useEffect(() => {
@@ -474,21 +1213,36 @@ export function App() {
       const callee = state.peers.find((d) => d.id === toDeviceId);
       if (!callee || !callee.allowed) return;
 
+      const callId = `call-${Date.now()}`;
+      const isRemotePeer = Boolean(callee.ip && callee.port && isNativeWifiAvailable());
+
       const call: ActiveCall = {
-        id: `call-${Date.now()}`,
+        id: callId,
         fromDeviceId: activeDevice.id,
         toDeviceId: callee.id,
         type,
-        status: 'ringing_incoming',
+        status: isRemotePeer ? 'outgoing' : 'ringing_incoming',
         startedAt: Date.now(),
         micMuted: !state.settings.micEnabled,
         speakerMuted: !state.settings.speakerEnabled,
-        audioOutput: 'speaker', // по умолчанию громкая связь
-        cameraFacing: 'user', // по умолчанию фронтальная камера
+        audioOutput: 'speaker',
+        cameraFacing: 'user',
         videoEnabled: type === 'video',
       };
 
       setActiveCall(call);
+
+      if (isRemotePeer && callee.ip && callee.port) {
+        const pkt = wrapWifiPacket(
+          'call_invite',
+          activeDevice.id,
+          activeDevice.ownerName.trim() || activeDevice.assistantName,
+          { callId, callType: type }
+        );
+        sendNativeWifiPacket(callee.ip, callee.port, JSON.stringify(pkt));
+        speakForDevice(activeDevice, `Звоню ${callee.assistantName} по Wi-Fi.`, false);
+        return;
+      }
 
       const callerLabel = activeDevice.ownerName.trim() || activeDevice.assistantName;
       const greet = callee.ownerGreeting.trim()
@@ -511,6 +1265,7 @@ export function App() {
   );
 
   const handleAcceptCall = useCallback(() => {
+    const callNow = activeCallRef.current;
     setActiveCall((prev) =>
       prev ? { ...prev, status: 'connected', connectedAt: Date.now() } : null
     );
@@ -518,6 +1273,24 @@ export function App() {
       ...prev,
       settings: { ...prev.settings, nightReplied: true },
     }));
+    if (callNow) {
+      const peer = peersRef.current.find(
+        (d) =>
+          d.id ===
+          (callNow.fromDeviceId === activeDevice.id
+            ? callNow.toDeviceId
+            : callNow.fromDeviceId)
+      );
+      if (peer?.ip && peer?.port && isNativeWifiAvailable()) {
+        const pkt = wrapWifiPacket(
+          'call_answer',
+          activeDevice.id,
+          activeDevice.ownerName.trim() || activeDevice.assistantName,
+          { callId: callNow.id, accepted: true }
+        );
+        sendNativeWifiPacket(peer.ip, peer.port, JSON.stringify(pkt));
+      }
+    }
     speakForDevice(activeDevice, 'Соединяю.', false);
   }, [activeDevice, speakForDevice]);
 
@@ -525,7 +1298,20 @@ export function App() {
     (reason: string) => {
       if (!activeCall) return;
       const caller = activeDevice;
-      const callee = state.peers.find((d) => d.id === activeCall.toDeviceId);
+      const peerId =
+        activeCall.fromDeviceId === activeDevice.id
+          ? activeCall.toDeviceId
+          : activeCall.fromDeviceId;
+      const callee = state.peers.find((d) => d.id === peerId);
+      if (callee?.ip && callee?.port && isNativeWifiAvailable()) {
+        const pkt = wrapWifiPacket(
+          'call_answer',
+          activeDevice.id,
+          activeDevice.ownerName.trim() || activeDevice.assistantName,
+          { callId: activeCall.id, accepted: false, reason }
+        );
+        sendNativeWifiPacket(callee.ip, callee.port, JSON.stringify(pkt));
+      }
       if (callee) {
         const calleeLabel = callee.ownerName.trim() || callee.assistantName;
         const feedback = `${calleeLabel} отклонил ${
@@ -552,6 +1338,9 @@ export function App() {
         }));
         speakForDevice(caller, feedback);
       }
+      rtcSessionRef.current?.close();
+      rtcSessionRef.current = null;
+      setRemoteStream(null);
       setActiveCall(null);
     },
     [activeCall, activeDevice, state.peers, speakForDevice]
@@ -559,7 +1348,20 @@ export function App() {
 
   const handleEndCall = useCallback(() => {
     if (!activeCall) return;
-    const callee = state.peers.find((d) => d.id === activeCall.toDeviceId);
+    const peerId =
+      activeCall.fromDeviceId === activeDevice.id
+        ? activeCall.toDeviceId
+        : activeCall.fromDeviceId;
+    const callee = state.peers.find((d) => d.id === peerId);
+    if (callee?.ip && callee?.port && isNativeWifiAvailable()) {
+      const pkt = wrapWifiPacket(
+        'call_end',
+        activeDevice.id,
+        activeDevice.assistantName,
+        { callId: activeCall.id }
+      );
+      sendNativeWifiPacket(callee.ip, callee.port, JSON.stringify(pkt));
+    }
     if (callee) {
       const text = `${activeCall.type === 'video' ? 'Видеозвонок' : 'Звонок'} завершён.`;
       setState((prev) => ({
@@ -582,9 +1384,12 @@ export function App() {
         ],
       }));
     }
+    rtcSessionRef.current?.close();
+    rtcSessionRef.current = null;
+    setRemoteStream(null);
     setActiveCall(null);
     stopSpeaking();
-  }, [activeCall, state.peers, activeDevice.id]);
+  }, [activeCall, state.peers, activeDevice.id, activeDevice.assistantName]);
 
   useEffect(() => {
     handleSendMessageRef.current = (toDeviceId, rawText, politeness) => {
@@ -1071,18 +1876,26 @@ export function App() {
         return;
       }
 
+      if (parseOpenOwnChatCommand(cleaned)) {
+        setActiveTab('chat');
+        reply('Открываю ваш чат по Wi-Fi.');
+        return;
+      }
+
       if (
+        parseReadChatCommand(cleaned) ||
         lower.includes('прочитай сообщение') ||
         lower.includes('прочитай последнее сообщение') ||
         lower.includes('прочти сообщение') ||
         lower.includes('что мне написали')
       ) {
+        setActiveTab('chat');
         const incoming = state.messages.filter(
           (m) => m.fromDeviceId !== activeDevice.id && m.kind !== 'call_event'
         );
         const lastIncoming = incoming[incoming.length - 1];
         if (!lastIncoming) {
-          reply('Новых входящих сообщений пока нет.');
+          reply('Открыл чат. Новых входящих сообщений пока нет.');
           return;
         }
         const sender = state.peers.find((p) => p.id === lastIncoming.fromDeviceId);
@@ -1092,15 +1905,72 @@ export function App() {
         reply(
           lastIncoming.kind === 'voice_note'
             ? `Последнее от ${senderName}: голосовое сообщение.`
-            : `${senderName} написал: ${lastIncoming.rawText || lastIncoming.spokenText}`
+            : lastIncoming.kind === 'library_share'
+              ? `${senderName} прислал общую библиотеку знаний (${lastIncoming.libraryShare?.entryCount ?? 0} записей). Нажмите «Принять в библиотеку».`
+              : `${senderName} написал: ${lastIncoming.rawText || lastIncoming.spokenText}`
         );
         return;
       }
 
       // Обученные пользователем команды из раздела «Настройки → Команды и обучение»
-      const customCmd = matchCustomCommand(cleaned, customCommandPhrases);
+      const customCmd = matchCustomCommand(cleaned, customCommandPhrases, customDefs);
       if (customCmd) {
         switch (customCmd.executableAction) {
+          case 'alex_open_chat':
+            setActiveTab('chat');
+            reply('Открываю ваш чат по Wi-Fi.', 'tool');
+            return;
+          case 'alex_read_last_message': {
+            setActiveTab('chat');
+            const incoming = state.messages.filter(
+              (m) => m.fromDeviceId !== activeDevice.id && m.kind !== 'call_event'
+            );
+            const lastIncoming = incoming[incoming.length - 1];
+            if (!lastIncoming) {
+              reply('Открыл чат. Входящих сообщений пока нет.', 'tool');
+              return;
+            }
+            const sender = state.peers.find((p) => p.id === lastIncoming.fromDeviceId);
+            const senderName = sender
+              ? sender.ownerName.trim() || sender.assistantName
+              : 'Собеседник';
+            reply(
+              lastIncoming.kind === 'voice_note'
+                ? `Последнее от ${senderName}: голосовое сообщение.`
+                : `${senderName} написал: ${lastIncoming.rawText || lastIncoming.spokenText}`,
+              'tool'
+            );
+            return;
+          }
+          case 'custom_open_app': {
+            const label = customCmd.appName || customCmd.title;
+            if (!isNativeAppsReady()) {
+              reply(`Открытие «${label}» работает в установленной Android-версии.`, 'tool');
+              return;
+            }
+            if (customCmd.packageName && launchAndroidApp(customCmd.packageName)) {
+              reply(`Открываю ${label}.`, 'tool');
+              return;
+            }
+            const appMatch = findInstalledAppByQuery(label, listInstalledAndroidApps());
+            if (appMatch && launchAndroidApp(appMatch.packageName)) {
+              reply(`Открываю ${appMatch.label}.`, 'tool');
+            } else {
+              reply(`Не нашёл приложение «${label}» на телефоне.`, 'tool');
+            }
+            return;
+          }
+          case 'custom_click_text': {
+            const targetText = customCmd.clickTarget || customCmd.title;
+            const clicked = clickAccessibilityText(targetText);
+            reply(
+              clicked
+                ? `Нажал «${targetText}».`
+                : `Не вижу на экране кнопку «${targetText}».`,
+              'tool'
+            );
+            return;
+          }
           case 'tiktok_open':
           case 'youtube_open': {
             const targetKey = customCmd.executableAction === 'tiktok_open' ? 'tiktok' : 'youtube';
@@ -1720,9 +2590,7 @@ export function App() {
         origin: w.origin,
       }));
 
-    return [...appItems, ...filteredWake]
-      .sort((a, b) => b.timestamp - a.timestamp)
-      .slice(0, 100);
+    return sortRecentCommandsDesc([...appItems, ...filteredWake]).slice(0, 100);
   }, [state.history, wakeLog]);
 
   const handleClearRecentCommands = useCallback(() => {
@@ -1798,8 +2666,12 @@ export function App() {
             lastAssistantEntry={lastAssistantEntry}
             lastUserQuery={lastUserQuery}
             recentCommands={recentCommands}
+            customCommandPhrases={customCommandPhrases}
+            customFolders={customFolders}
+            customDefs={customDefs}
             onClearRecentCommands={handleClearRecentCommands}
             onTrainPhraseToCommand={handleAddCustomCommandPhrase}
+            onRemoveCustomCommandPhrase={handleRemoveCustomCommandPhrase}
             timers={state.timers}
             onChangeActivationMode={(mode) =>
               handleUpdateSettings({ activationMode: mode })
@@ -1844,6 +2716,21 @@ export function App() {
                 state.peers.find((d) => d.id === deviceId) ?? activeDevice;
               speakForDevice(target, text);
             }}
+            onConnectManualIp={handleConnectManualIp}
+            onShareLibrary={handleShareLibraryInChat}
+            onAcceptLibraryShare={handleAcceptLibraryShare}
+            onPickAndSendNativeFile={(peerId) => {
+              const target = state.peers.find((p) => p.id === peerId);
+              if (target?.ip && target?.port) {
+                pickAndSendNativeWifiFile(target.ip, target.port, activeDevice);
+              }
+            }}
+            onOpenReceivedFile={(localPath, mimeType) => {
+              openNativeReceivedFile(localPath, mimeType);
+            }}
+            localAddress={localWifiAddress}
+            isNativeWifi={isNativeWifiAvailable()}
+            isNativeFileStream={isNativeFileStreamAvailable()}
             scanStatusText={scanStatusText}
           />
         )}
@@ -1862,8 +2749,14 @@ export function App() {
             }
             onResetAllData={handleResetAllData}
             customCommandPhrases={customCommandPhrases}
+            customFolders={customFolders}
+            customDefs={customDefs}
             onAddCustomCommandPhrase={handleAddCustomCommandPhrase}
             onRemoveCustomCommandPhrase={handleRemoveCustomCommandPhrase}
+            onCreateCustomFolder={handleCreateCustomFolder}
+            onDeleteCustomFolder={handleDeleteCustomFolder}
+            onCreateCustomCommandDef={handleCreateCustomCommandDef}
+            onDeleteCustomCommandDef={handleDeleteCustomCommandDef}
             onStartDictation={handleStartDictation}
             onStopDictation={handleStopDictation}
             isDictatingInput={isDictatingInput}
@@ -1918,6 +2811,7 @@ export function App() {
           call={activeCall}
           caller={activeDevice}
           callee={calleePeer}
+          remoteStream={remoteStream}
           onAccept={handleAcceptCall}
           onDecline={handleDeclineCall}
           onEnd={handleEndCall}

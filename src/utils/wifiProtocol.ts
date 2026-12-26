@@ -4,16 +4,30 @@
  * а также игнорируют незнакомые поля от будущих версий приложения.
  */
 
-export const ALEX_APP_VERSION = '0.16.0';
+export const ALEX_APP_VERSION = '0.17.1';
 export const ALEX_WIFI_PROTOCOL_VERSION = 1;
 export const ALEX_MIN_SUPPORTED_PROTOCOL = 0;
+export const ALEX_FILE_STREAM_MAGIC = 'ALEXFILE';
+
+export interface FileStreamMeta {
+  transferId: string;
+  fileName: string;
+  mimeType: string;
+  size: number;
+  senderId: string;
+  senderName: string;
+  timestamp: number;
+}
 
 export type WifiPacketType =
   | 'hello'
   | 'chat_message'
+  | 'file_transfer'
+  | 'library_share'
   | 'call_invite'
   | 'call_answer'
   | 'call_end'
+  | 'call_signal'
   | 'ping';
 
 export type WifiCapability =
@@ -21,7 +35,9 @@ export type WifiCapability =
   | 'voice_note'
   | 'video_circle'
   | 'audio_call'
-  | 'video_call';
+  | 'video_call'
+  | 'file_transfer'
+  | 'library_share';
 
 export const DEFAULT_WIFI_CAPABILITIES: WifiCapability[] = [
   'text',
@@ -29,6 +45,8 @@ export const DEFAULT_WIFI_CAPABILITIES: WifiCapability[] = [
   'video_circle',
   'audio_call',
   'video_call',
+  'file_transfer',
+  'library_share',
 ];
 
 export interface WifiPacketEnvelope<TPayload = Record<string, unknown>> {
@@ -163,3 +181,70 @@ export function intersectCapabilities(
 ): WifiCapability[] {
   return DEFAULT_WIFI_CAPABILITIES.filter((cap) => remoteCaps.includes(cap));
 }
+
+export function sortRecentCommandsDesc<T extends { timestamp: number }>(items: T[]): T[] {
+  return items.slice().sort((a, b) => b.timestamp - a.timestamp);
+}
+
+export function encodeBytesToBase64(bytes: Uint8Array): string {
+  const chunkSize = 0x8000;
+  let binary = '';
+  for (let i = 0; i < bytes.length; i += chunkSize) {
+    const slice = bytes.subarray(i, i + chunkSize);
+    binary += String.fromCharCode(...slice);
+  }
+  return btoa(binary);
+}
+
+export function decodeBase64ToBytes(base64: string): Uint8Array {
+  const binary = atob(base64);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  return bytes;
+}
+
+export async function blobToBase64(blob: Blob): Promise<string> {
+  const buf = await blob.arrayBuffer();
+  return encodeBytesToBase64(new Uint8Array(buf));
+}
+
+export function base64ToBlob(base64: string, mimeType: string): Blob {
+  const bytes = decodeBase64ToBytes(base64);
+  const copy = new Uint8Array(bytes.byteLength);
+  copy.set(bytes);
+  return new Blob([copy.buffer], { type: mimeType || 'application/octet-stream' });
+}
+
+export function buildFileStreamHeader(meta: FileStreamMeta): string {
+  const payload: FileStreamMeta = {
+    transferId: meta.transferId,
+    fileName: meta.fileName.replace(/[\r\n]/g, ' ').trim() || 'file',
+    mimeType: meta.mimeType || 'application/octet-stream',
+    size: Number.isFinite(meta.size) && meta.size >= 0 ? Math.floor(meta.size) : -1,
+    senderId: meta.senderId,
+    senderName: meta.senderName || 'Алекс',
+    timestamp: meta.timestamp || Date.now(),
+  };
+  return `${ALEX_FILE_STREAM_MAGIC}\n${JSON.stringify(payload)}\n`;
+}
+
+export function parseFileStreamHeader(line: string): FileStreamMeta | null {
+  try {
+    const obj = JSON.parse(line) as Partial<FileStreamMeta>;
+    if (!obj || typeof obj !== 'object' || !obj.transferId) return null;
+    return {
+      transferId: String(obj.transferId),
+      fileName: String(obj.fileName || 'file'),
+      mimeType: String(obj.mimeType || 'application/octet-stream'),
+      size: typeof obj.size === 'number' && Number.isFinite(obj.size) ? Math.floor(obj.size) : -1,
+      senderId: String(obj.senderId || 'unknown'),
+      senderName: String(obj.senderName || 'Устройство'),
+      timestamp: typeof obj.timestamp === 'number' ? obj.timestamp : Date.now(),
+    };
+  } catch {
+    return null;
+  }
+}
+

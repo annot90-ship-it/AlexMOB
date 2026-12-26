@@ -22,6 +22,7 @@ public class MainActivity extends BridgeActivity {
     private AlexNativeLlmBridge llmBridge;
     private AlexNativeAccessibilityBridge accessibilityBridge;
     private AlexNativeWakeBridge wakeBridge;
+    private AlexNativeWifiBridge wifiBridge;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -39,6 +40,7 @@ public class MainActivity extends BridgeActivity {
             llmBridge = new AlexNativeLlmBridge(this, this.bridge.getWebView());
             accessibilityBridge = new AlexNativeAccessibilityBridge(this);
             wakeBridge = new AlexNativeWakeBridge(this, this.bridge.getWebView());
+            wifiBridge = new AlexNativeWifiBridge(this, this.bridge.getWebView());
 
             this.bridge.getWebView().addJavascriptInterface(ttsBridge, "AlexNativeTTS");
             this.bridge.getWebView().addJavascriptInterface(speechBridge, "AlexNativeSpeech");
@@ -47,6 +49,7 @@ public class MainActivity extends BridgeActivity {
             this.bridge.getWebView().addJavascriptInterface(llmBridge, "AlexNativeLLM");
             this.bridge.getWebView().addJavascriptInterface(accessibilityBridge, "AlexNativeAccessibility");
             this.bridge.getWebView().addJavascriptInterface(wakeBridge, "AlexNativeWake");
+            this.bridge.getWebView().addJavascriptInterface(wifiBridge, "AlexNativeWifi");
         }
         handleWakeIntent(getIntent());
     }
@@ -138,6 +141,7 @@ public class MainActivity extends BridgeActivity {
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
         if (llmBridge != null) llmBridge.handleImportActivityResult(requestCode, resultCode, data);
+        if (wifiBridge != null) wifiBridge.handleFilePickActivityResult(requestCode, resultCode, data);
     }
 
     @Override
@@ -156,6 +160,10 @@ public class MainActivity extends BridgeActivity {
         libraryBridge = null;
         accessibilityBridge = null;
         wakeBridge = null;
+        if (wifiBridge != null) {
+            wifiBridge.release();
+            wifiBridge = null;
+        }
         if (llmBridge != null) {
             llmBridge.release();
             llmBridge = null;

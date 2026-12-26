@@ -57,4 +57,14 @@ public final class AlexNativeAccessibilityBridge {
     public void setFloatingMicEnabled(boolean enabled) {
         AlexAccessibilityService.setFloatingMicEnabled(activity, enabled);
     }
+
+    @JavascriptInterface
+    public String getFloatingMicConfig() {
+        return AlexAccessibilityService.getFloatingMicConfigJson(activity);
+    }
+
+    @JavascriptInterface
+    public void setFloatingMicConfig(String json) {
+        AlexAccessibilityService.setFloatingMicConfigJson(activity, json);
+    }
 }

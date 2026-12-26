@@ -37,6 +37,8 @@ import android.widget.TextView;
 
 import androidx.core.content.ContextCompat;
 
+import org.json.JSONObject;
+
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -59,6 +61,14 @@ public final class AlexAccessibilityService extends AccessibilityService {
     private static final String KEY_FLOATING_MIC = "floating_mic_enabled";
     private static final String KEY_BTN_X = "floating_btn_x";
     private static final String KEY_BTN_Y = "floating_btn_y";
+    private static final String KEY_BTN_X_PCT = "floating_btn_x_pct";
+    private static final String KEY_BTN_Y_PCT = "floating_btn_y_pct";
+    private static final String KEY_BTN_IDLE_OPACITY = "floating_btn_idle_opacity";
+    private static final String KEY_BTN_IDLE_DELAY = "floating_btn_idle_delay";
+    private static final float DEFAULT_BTN_X_PCT = 4f;
+    private static final float DEFAULT_BTN_Y_PCT = 42f;
+    private static final int DEFAULT_BTN_IDLE_OPACITY = 50;
+    private static final int DEFAULT_BTN_IDLE_DELAY = 30;
     private static final int MAX_SWIPE_COUNT = 20;
     private static final int MAX_TREE_DEPTH = 24;
     private static final int MAX_TREE_NODES = 450;
@@ -156,6 +166,7 @@ public final class AlexAccessibilityService extends AccessibilityService {
         }
     };
     private final Runnable hideStatusRunnable = this::hideStatusPill;
+    private final Runnable idleFadeRunnable = this::applyIdleFadeNow;
     private final Runnable longPressRunnable = () -> {
         longPressTriggered = true;
         openAlexApp();
@@ -283,6 +294,60 @@ public final class AlexAccessibilityService extends AccessibilityService {
         AlexAccessibilityService service = instance;
         if (service != null) {
             service.handler.post(service::syncOverlayVisibility);
+        }
+    }
+
+    public static String getFloatingMicConfigJson(Context context) {
+        SharedPreferences prefs = context.getApplicationContext()
+                .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+        try {
+            JSONObject obj = new JSONObject();
+            obj.put("enabled", prefs.getBoolean(KEY_FLOATING_MIC, true));
+            obj.put("xPercent", prefs.getFloat(KEY_BTN_X_PCT, DEFAULT_BTN_X_PCT));
+            obj.put("yPercent", prefs.getFloat(KEY_BTN_Y_PCT, DEFAULT_BTN_Y_PCT));
+            obj.put("idleOpacity", prefs.getInt(KEY_BTN_IDLE_OPACITY, DEFAULT_BTN_IDLE_OPACITY));
+            obj.put("idleDelaySec", prefs.getInt(KEY_BTN_IDLE_DELAY, DEFAULT_BTN_IDLE_DELAY));
+            return obj.toString();
+        } catch (Throwable ignored) {
+            return "{}";
+        }
+    }
+
+    public static void setFloatingMicConfigJson(Context context, String json) {
+        if (context == null || json == null || json.trim().isEmpty()) return;
+        try {
+            JSONObject obj = new JSONObject(json);
+            SharedPreferences prefs = context.getApplicationContext()
+                    .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+            SharedPreferences.Editor ed = prefs.edit();
+            if (obj.has("enabled")) {
+                ed.putBoolean(KEY_FLOATING_MIC, obj.optBoolean("enabled", true));
+            }
+            if (obj.has("xPercent")) {
+                float xPct = (float) Math.max(0.0, Math.min(100.0, obj.optDouble("xPercent", DEFAULT_BTN_X_PCT)));
+                ed.putFloat(KEY_BTN_X_PCT, xPct);
+            }
+            if (obj.has("yPercent")) {
+                float yPct = (float) Math.max(0.0, Math.min(100.0, obj.optDouble("yPercent", DEFAULT_BTN_Y_PCT)));
+                ed.putFloat(KEY_BTN_Y_PCT, yPct);
+            }
+            if (obj.has("idleOpacity")) {
+                int opacity = Math.max(0, Math.min(100, obj.optInt("idleOpacity", DEFAULT_BTN_IDLE_OPACITY)));
+                ed.putInt(KEY_BTN_IDLE_OPACITY, opacity);
+            }
+            if (obj.has("idleDelaySec")) {
+                int delaySec = Math.max(0, Math.min(120, obj.optInt("idleDelaySec", DEFAULT_BTN_IDLE_DELAY)));
+                ed.putInt(KEY_BTN_IDLE_DELAY, delaySec);
+            }
+            ed.apply();
+            AlexAccessibilityService service = instance;
+            if (service != null) {
+                service.handler.post(() -> {
+                    service.syncOverlayVisibility();
+                    service.applyFloatingConfig();
+                });
+            }
+        } catch (Throwable ignored) {
         }
     }
 
@@ -483,7 +548,7 @@ public final class AlexAccessibilityService extends AccessibilityService {
                     || "tiktok_pause".equals(customAction) || "youtube_pause".equals(customAction)
                     || "sys_home".equals(customAction) || "sys_back".equals(customAction)
                     || "sys_recents".equals(customAction) || "sys_lock".equals(customAction)
-                    || "sys_unlock".equals(customAction)) {
+                    || "sys_unlock".equals(customAction) || "custom_open_app".equals(customAction)) {
                 return true;
             }
         }
@@ -501,6 +566,7 @@ public final class AlexAccessibilityService extends AccessibilityService {
                 || clean.equals("сверни все") || clean.equals("сверни всё")
                 || clean.equals("сверни приложение") || clean.equals("сверни программу")
                 || clean.equals("закрой приложение") || clean.equals("закрой программу")
+                || clean.equals("закрыть приложение") || clean.equals("закрыть программу")
                 || clean.equals("на рабочий стол") || clean.equals("открой рабочий стол")
                 || clean.equals("перейди на рабочий стол") || clean.equals("выйди на рабочий стол")
                 || clean.equals("вернись на рабочий стол") || clean.equals("покажи рабочий стол")
@@ -513,8 +579,8 @@ public final class AlexAccessibilityService extends AccessibilityService {
             return true;
         }
         return clean.matches("^(?:(?:перейди|выйди|вернись|открой|покажи|зайди|сверни(?:\\s+все)?\\s+и\\s+выйди)\\s+)?(?:на\\s+)?(?:рабоч[а-я]*\\s+стол|главн(?:ую|ая)\\s+страниц[а-я]*|главн(?:ый|ом)\\s+экран)(?:\\s+(?:телефона|смартфона|пожалуйста))?$")
-                || clean.matches("^(закрой|выйди из|выход из|убери|сверни)\\s+(?:приложение\\s+|программу\\s+)?(тикток|тиктока|тик ток|тик тока|tiktok|ютуб|ютуба|youtube|телеграм|телеграма|телеграмм|ватсап|ватсапа|whatsapp|вк|вконтакте|хром|браузер|программу|прогу|приложение|все|это)$")
-                || clean.matches("^(закрой|выйди из|сверни)\\s+(?:(?:приложение|программу)\\s+)?(?!окно\\b|видео\\b|страниц[а-я]*\\b|вкладк[а-я]*\\b|экран\\b|телефон\\b)[a-zа-я0-9][a-zа-я0-9 ._-]{1,40}$");
+                || clean.matches("^(закрой|закрыть|выйди из|выход из|убери|сверни)\\s+(?:приложение\\s+|программу\\s+)?(тикток|тиктока|тик ток|тик тока|tiktok|ютуб|ютуба|youtube|телеграм|телеграма|телеграмм|ватсап|ватсапа|whatsapp|вк|вконтакте|хром|браузер|программу|прогу|приложение|все|это)$")
+                || clean.matches("^(закрой|закрыть|выйди из|сверни)\\s+(?:(?:приложение|программу)\\s+)?(?!окно\\b|видео\\b|страниц[а-я]*\\b|вкладк[а-я]*\\b|экран\\b|телефон\\b)[a-zа-я0-9][a-zа-я0-9 ._-]{1,40}$");
     }
 
     public static boolean isUnlockScreenCommand(String raw) {
@@ -689,7 +755,11 @@ public final class AlexAccessibilityService extends AccessibilityService {
                 || "sys_back".equals(action)
                 || "sys_recents".equals(action)
                 || "sys_lock".equals(action)
-                || "sys_unlock".equals(action);
+                || "sys_unlock".equals(action)
+                || "custom_open_app".equals(action)
+                || "custom_click_text".equals(action)
+                || "alex_open_chat".equals(action)
+                || "alex_read_last_message".equals(action);
     }
 
     public static boolean canExecuteCommandFromWake(String raw) {
@@ -748,8 +818,8 @@ public final class AlexAccessibilityService extends AccessibilityService {
         boolean enabled = isFloatingMicEnabled(this);
         String activePkg = getActiveAppPackage();
         boolean insideAlex = getPackageName().equals(activePkg);
-        boolean alexActive = MainActivity.isActivityAlive() || AlexWakeWordService.isRunning();
-        if (!enabled || insideAlex || !alexActive) {
+        // Не скрываем кнопку, если система (MIUI) выгрузила MainActivity — видимость управляется только настройкой пользователя.
+        if (!enabled || insideAlex) {
             stopOverlayListening();
             removeOverlayViews();
             return;
@@ -784,13 +854,15 @@ public final class AlexAccessibilityService extends AccessibilityService {
                     PixelFormat.TRANSLUCENT
             );
             lp.gravity = Gravity.TOP | Gravity.START;
-            int defaultX = dp(8);
-            int defaultY = Math.max(dp(120), Math.round(screen[1] * 0.42f));
             SharedPreferences prefs = getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
-            int savedX = prefs.getInt(KEY_BTN_X, defaultX);
-            int savedY = prefs.getInt(KEY_BTN_Y, defaultY);
-            lp.x = Math.max(0, Math.min(Math.max(0, screen[0] - size), savedX));
-            lp.y = Math.max(dp(40), Math.min(Math.max(dp(40), screen[1] - size - dp(40)), savedY));
+            int maxXInit = Math.max(0, screen[0] - size);
+            int maxYInit = Math.max(dp(40), screen[1] - size - dp(40));
+            float xPct = Math.max(0f, Math.min(100f, prefs.getFloat(KEY_BTN_X_PCT, DEFAULT_BTN_X_PCT)));
+            float yPct = Math.max(0f, Math.min(100f, prefs.getFloat(KEY_BTN_Y_PCT, DEFAULT_BTN_Y_PCT)));
+            int initX = Math.round(maxXInit * (xPct / 100f));
+            int initY = dp(40) + Math.round(Math.max(0, maxYInit - dp(40)) * (yPct / 100f));
+            lp.x = Math.max(0, Math.min(maxXInit, initX));
+            lp.y = Math.max(dp(40), Math.min(maxYInit, initY));
 
             btn.setOnTouchListener(new View.OnTouchListener() {
                 private int startX;
@@ -805,6 +877,7 @@ public final class AlexAccessibilityService extends AccessibilityService {
                     if (floatingParams == null || windowManager == null) return false;
                     switch (event.getActionMasked()) {
                         case MotionEvent.ACTION_DOWN:
+                            wakeButtonAlpha();
                             startX = floatingParams.x;
                             startY = floatingParams.y;
                             touchStartX = event.getRawX();
@@ -824,9 +897,9 @@ public final class AlexAccessibilityService extends AccessibilityService {
                             if (moved) {
                                 int[] s = getScreenSize();
                                 int maxX = Math.max(0, s[0] - floatingParams.width);
-                                int maxY = Math.max(0, s[1] - floatingParams.height);
+                                int maxY = Math.max(dp(40), s[1] - floatingParams.height - dp(40));
                                 floatingParams.x = Math.max(0, Math.min(maxX, startX + dx));
-                                floatingParams.y = Math.max(dp(40), Math.min(maxY - dp(40), startY + dy));
+                                floatingParams.y = Math.max(dp(40), Math.min(maxY, startY + dy));
                                 try {
                                     windowManager.updateViewLayout(v, floatingParams);
                                 } catch (Throwable ignored) {
@@ -837,29 +910,31 @@ public final class AlexAccessibilityService extends AccessibilityService {
                         case MotionEvent.ACTION_UP:
                             handler.removeCallbacks(longPressRunnable);
                             if (longPressTriggered) {
+                                scheduleIdleFade();
                                 return true;
                             }
                             if (moved) {
+                                // Свободное расположение без принудительного прилипания к краям.
                                 int[] s = getScreenSize();
-                                int maxX = Math.max(dp(8), s[0] - floatingParams.width - dp(8));
-                                floatingParams.x = (floatingParams.x + floatingParams.width / 2 < s[0] / 2)
-                                        ? dp(8)
-                                        : maxX;
-                                try {
-                                    windowManager.updateViewLayout(v, floatingParams);
-                                } catch (Throwable ignored) {
-                                }
+                                int maxX = Math.max(1, s[0] - floatingParams.width);
+                                int maxYRange = Math.max(1, s[1] - floatingParams.height - dp(80));
+                                float nextXPct = Math.max(0f, Math.min(100f, (floatingParams.x * 100f) / maxX));
+                                float nextYPct = Math.max(0f, Math.min(100f, ((floatingParams.y - dp(40)) * 100f) / maxYRange));
                                 getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
                                         .edit()
                                         .putInt(KEY_BTN_X, floatingParams.x)
                                         .putInt(KEY_BTN_Y, floatingParams.y)
+                                        .putFloat(KEY_BTN_X_PCT, nextXPct)
+                                        .putFloat(KEY_BTN_Y_PCT, nextYPct)
                                         .apply();
+                                scheduleIdleFade();
                             } else {
                                 toggleOverlayListening();
                             }
                             return true;
                         case MotionEvent.ACTION_CANCEL:
                             handler.removeCallbacks(longPressRunnable);
+                            scheduleIdleFade();
                             return true;
                         default:
                             return false;
@@ -870,11 +945,57 @@ public final class AlexAccessibilityService extends AccessibilityService {
             windowManager.addView(btn, lp);
             floatingButton = btn;
             floatingParams = lp;
+            scheduleIdleFade();
         } catch (Throwable t) {
             Log.w(TAG, "Не удалось показать плавающую кнопку микрофона", t);
             floatingButton = null;
             floatingParams = null;
         }
+    }
+
+    private void applyFloatingConfig() {
+        if (floatingButton == null || floatingParams == null || windowManager == null) return;
+        SharedPreferences prefs = getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+        int[] screen = getScreenSize();
+        int maxX = Math.max(0, screen[0] - floatingParams.width);
+        int maxY = Math.max(dp(40), screen[1] - floatingParams.height - dp(40));
+        float xPct = Math.max(0f, Math.min(100f, prefs.getFloat(KEY_BTN_X_PCT, DEFAULT_BTN_X_PCT)));
+        float yPct = Math.max(0f, Math.min(100f, prefs.getFloat(KEY_BTN_Y_PCT, DEFAULT_BTN_Y_PCT)));
+        floatingParams.x = Math.max(0, Math.min(maxX, Math.round(maxX * (xPct / 100f))));
+        floatingParams.y = Math.max(dp(40), Math.min(maxY, dp(40) + Math.round(Math.max(0, maxY - dp(40)) * (yPct / 100f))));
+        try {
+            windowManager.updateViewLayout(floatingButton, floatingParams);
+        } catch (Throwable ignored) {
+        }
+        wakeButtonAlpha();
+    }
+
+    private void wakeButtonAlpha() {
+        handler.removeCallbacks(idleFadeRunnable);
+        if (floatingButton != null) {
+            floatingButton.animate().alpha(1f).setDuration(140L).start();
+        }
+        scheduleIdleFade();
+    }
+
+    private void scheduleIdleFade() {
+        handler.removeCallbacks(idleFadeRunnable);
+        if (floatingButton == null || isListening || overlayHandOffPending) return;
+        SharedPreferences prefs = getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+        int delaySec = Math.max(0, Math.min(120, prefs.getInt(KEY_BTN_IDLE_DELAY, DEFAULT_BTN_IDLE_DELAY)));
+        if (delaySec <= 0) {
+            applyIdleFadeNow();
+            return;
+        }
+        handler.postDelayed(idleFadeRunnable, delaySec * 1000L);
+    }
+
+    private void applyIdleFadeNow() {
+        if (floatingButton == null || isListening || overlayHandOffPending) return;
+        SharedPreferences prefs = getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+        int opacity = Math.max(0, Math.min(100, prefs.getInt(KEY_BTN_IDLE_OPACITY, DEFAULT_BTN_IDLE_OPACITY)));
+        float targetAlpha = opacity / 100f;
+        floatingButton.animate().alpha(targetAlpha).setDuration(260L).start();
     }
 
     private void removeOverlayViews() {
@@ -901,6 +1022,12 @@ public final class AlexAccessibilityService extends AccessibilityService {
         if (floatingButton == null) return;
         boolean active = isListening || overlayHandOffPending;
         floatingButton.setBackground(makeCircleDrawable(active ? "#DC2626" : "#0E7BFF"));
+        if (active) {
+            handler.removeCallbacks(idleFadeRunnable);
+            floatingButton.animate().alpha(1f).setDuration(120L).start();
+        } else {
+            scheduleIdleFade();
+        }
     }
 
     private void showStatusPill(String text, long durationMs) {
@@ -1136,8 +1263,10 @@ public final class AlexAccessibilityService extends AccessibilityService {
         String displayHeard = raw.trim();
 
         // 0. Пользовательские фразы из раздела «Команды и обучение» имеют высший приоритет.
-        String customAction = AlexWakeWordService.matchCustomCommandAction(this, clean);
-        if (customAction != null && executeCustomAction(customAction, displayHeard, logOrigin)) {
+        JSONObject customEntry = AlexWakeWordService.matchCustomCommandEntry(this, clean);
+        String customAction = customEntry != null ? customEntry.optString("action", "").trim() : null;
+        if (customAction != null && !customAction.isEmpty()
+                && executeCustomAction(customAction, customEntry, displayHeard, logOrigin)) {
             return;
         }
 
@@ -1294,7 +1423,7 @@ public final class AlexAccessibilityService extends AccessibilityService {
         AlexWakeWordService.appendWakeLog(this, displayHeard, msg, logOrigin);
     }
 
-    private boolean executeCustomAction(String action, String displayHeard, String logOrigin) {
+    private boolean executeCustomAction(String action, JSONObject customEntry, String displayHeard, String logOrigin) {
         switch (action) {
             case "tiktok_open": {
                 stopAutoSwipe(false);
@@ -1385,6 +1514,59 @@ public final class AlexAccessibilityService extends AccessibilityService {
                 showStatusPill("Пауза / пуск", 1400);
                 AlexWakeWordService.appendWakeLog(this, displayHeard, "Пауза / пуск", logOrigin);
                 return true;
+            case "alex_open_chat":
+            case "alex_read_last_message": {
+                stopAutoSwipe(false);
+                resumeMediaIfPausedByAlex(this, false);
+                Intent open = new Intent(this, MainActivity.class);
+                open.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+                open.putExtra(AlexWakeWordService.EXTRA_WAKE_COMMAND, displayHeard);
+                startActivity(open);
+                String msg = "alex_open_chat".equals(action) ? "Открываю свой чат" : "Читаю сообщение из чата";
+                showStatusPill(msg, 1600);
+                AlexWakeWordService.appendWakeLog(this, displayHeard, msg, logOrigin);
+                return true;
+            }
+            case "custom_open_app": {
+                stopAutoSwipe(false);
+                resumeMediaIfPausedByAlex(this, false);
+                String pkg = customEntry != null ? customEntry.optString("packageName", "").trim() : "";
+                String appName = customEntry != null ? customEntry.optString("appName", "").trim() : "";
+                boolean opened = false;
+                String label = !appName.isEmpty() ? appName : pkg;
+                if (!pkg.isEmpty()) {
+                    try {
+                        Intent launch = getPackageManager().getLaunchIntentForPackage(pkg);
+                        if (launch != null) {
+                            launch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                            startActivity(launch);
+                            opened = true;
+                        }
+                    } catch (Throwable ignored) {
+                    }
+                }
+                if (!opened && !appName.isEmpty()) {
+                    String launched = launchAppByVoiceQuery(appName);
+                    if (launched != null) {
+                        opened = true;
+                        label = launched;
+                    }
+                }
+                String msg = opened ? ("Открываю " + label) : ("Не нашёл " + (label.isEmpty() ? "приложение" : label));
+                showStatusPill(msg, 1800);
+                AlexWakeWordService.appendWakeLog(this, displayHeard, msg, logOrigin);
+                return true;
+            }
+            case "custom_click_text": {
+                String target = customEntry != null ? customEntry.optString("clickTarget", "").trim() : "";
+                if (target.isEmpty()) return false;
+                resumeMediaIfPausedByAlex(this, true);
+                boolean clicked = performClickByText(target);
+                String msg = clicked ? ("Нажал «" + target + "»") : ("Не нашёл кнопку «" + target + "»");
+                showStatusPill(msg, 1800);
+                AlexWakeWordService.appendWakeLog(this, displayHeard, msg, logOrigin);
+                return true;
+            }
             default:
                 return false;
         }

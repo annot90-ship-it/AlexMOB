@@ -1,14 +1,18 @@
 import { useCallback, useEffect, useRef, useState, type ChangeEvent, type FormEvent, type PointerEvent as ReactPointerEvent } from 'react';
 import {
+  BookOpen,
   Check,
   CheckCheck,
   ChevronLeft,
+  Download,
+  FileText,
   Home,
   Mic,
   MoreVertical,
   Paperclip,
   Phone,
   Play,
+  PlugZap,
   Search,
   Send,
   Square,
@@ -40,10 +44,19 @@ interface ChatViewProps {
     rawText: string,
     politeness: PolitenessLevel,
     attachment?: MediaAttachment,
-    explicitKind?: ChatMessage['kind']
+    explicitKind?: ChatMessage['kind'],
+    rawBlob?: Blob
   ) => void;
   onStartCall: (toDeviceId: string, type: CallType) => void;
   onSpeakAsDevice: (deviceId: string, text: string) => void;
+  onConnectManualIp?: (ip: string, port: number) => void;
+  onShareLibrary?: (peerId: string) => Promise<void>;
+  onAcceptLibraryShare?: (messageId: string) => Promise<void>;
+  onPickAndSendNativeFile?: (peerId: string) => void;
+  onOpenReceivedFile?: (localPath: string, mimeType: string) => void;
+  localAddress?: { ip: string; port: number } | null;
+  isNativeWifi?: boolean;
+  isNativeFileStream?: boolean;
   scanStatusText: string | null;
 }
 
@@ -82,6 +95,14 @@ export function ChatView({
   onSendMessage,
   onStartCall,
   onSpeakAsDevice,
+  onConnectManualIp,
+  onShareLibrary,
+  onAcceptLibraryShare,
+  onPickAndSendNativeFile,
+  onOpenReceivedFile,
+  localAddress = null,
+  isNativeWifi = false,
+  isNativeFileStream = false,
   scanStatusText,
 }: ChatViewProps) {
   const [selectedPeerId, setSelectedPeerId] = useState<string>(peers[0]?.id ?? '');
@@ -89,6 +110,11 @@ export function ChatView({
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [menuOpen, setMenuOpen] = useState(false);
+  const [manualOpen, setManualOpen] = useState(false);
+  const [manualIp, setManualIp] = useState('');
+  const [manualPort, setManualPort] = useState('47381');
+  const [sharingLib, setSharingLib] = useState(false);
+  const [acceptingLibId, setAcceptingLibId] = useState<string | null>(null);
   const [draft, setDraft] = useState('');
   const [isRecordingVoice, setIsRecordingVoice] = useState(false);
   const [voiceSeconds, setVoiceSeconds] = useState(0);
@@ -211,19 +237,24 @@ export function ChatView({
   const handleFileChange = (e: ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file || !selectedPeer) return;
+    // Ограничений на размер файла нет: на Android APK файлы передаются потоком 64 КБ напрямую с диска.
     const url = URL.createObjectURL(file);
     createdObjectUrlsRef.current.add(url);
     const kind: ChatMessage['kind'] = file.type.startsWith('image/')
       ? 'image'
       : file.type.startsWith('video/')
         ? 'video'
-        : 'audio';
+        : file.type.startsWith('audio/')
+          ? 'audio'
+          : 'file';
     const label =
       kind === 'image'
         ? `Фото: ${file.name}`
         : kind === 'video'
           ? `Видео: ${file.name}`
-          : `Аудио: ${file.name}`;
+          : kind === 'audio'
+            ? `Аудио: ${file.name}`
+            : `Файл: ${file.name}`;
 
     onSendMessage(
       selectedPeer.id,
@@ -231,11 +262,12 @@ export function ChatView({
       politenessDefault,
       {
         name: file.name,
-        mimeType: file.type,
+        mimeType: file.type || 'application/octet-stream',
         url,
         sizeBytes: file.size,
       },
-      kind
+      kind,
+      file
     );
     e.target.value = '';
   };
@@ -367,7 +399,8 @@ export function ChatView({
             sizeBytes: blob.size,
             durationSec: elapsedSec,
           },
-          'voice_note'
+          'voice_note',
+          blob
         );
       };
 
@@ -527,8 +560,8 @@ export function ChatView({
           </div>
         )}
 
-        {/* Одна понятная кнопка подключения / поиска в Wi-Fi */}
-        <div className="p-4">
+        {/* Кнопка поиска в Wi-Fi + ручное подключение по IP (важно для точки доступа Xiaomi) */}
+        <div className="space-y-2 p-4">
           <button
             type="button"
             onClick={onScanWifi}
@@ -537,8 +570,66 @@ export function ChatView({
             <Wifi className="h-5 w-5" />
             Найти устройства в Wi-Fi
           </button>
+
+          {localAddress && (
+            <p className="rounded-xl bg-[#F5F9FF] px-3 py-1.5 text-center font-mono text-[11px] font-medium text-[#31527A] tabular-nums">
+              Ваш адрес в сети: {localAddress.ip}:{localAddress.port}
+            </p>
+          )}
+
+          {onConnectManualIp && (
+            <div>
+              <button
+                type="button"
+                onClick={() => setManualOpen((v) => !v)}
+                className="flex min-h-[38px] w-full items-center justify-center gap-1.5 rounded-xl border border-[#C9E0FF] bg-[#F5F9FF] px-3 text-xs font-semibold text-[#31527A] hover:bg-[#EAF3FF]"
+              >
+                <PlugZap className="h-3.5 w-3.5 text-[#0E7BFF]" />
+                {manualOpen ? 'Скрыть подключение по IP' : 'Подключиться вручную по IP'}
+              </button>
+              {manualOpen && (
+                <div className="mt-2 space-y-2 rounded-2xl border border-[#DCEBFF] bg-[#F8FBFF] p-3">
+                  <div className="flex gap-2">
+                    <input
+                      type="text"
+                      value={manualIp}
+                      onChange={(e) => setManualIp(e.target.value)}
+                      placeholder="192.168.43.1"
+                      aria-label="IP-адрес второго телефона"
+                      className="min-w-0 flex-1 rounded-xl border border-[#C9E0FF] bg-white px-2.5 py-2 font-mono text-xs text-[#0B2242] focus:border-[#0E7BFF] focus:outline-none"
+                    />
+                    <input
+                      type="number"
+                      value={manualPort}
+                      onChange={(e) => setManualPort(e.target.value)}
+                      placeholder="47381"
+                      aria-label="Порт второго телефона"
+                      className="w-20 rounded-xl border border-[#C9E0FF] bg-white px-2 py-2 font-mono text-xs text-[#0B2242] focus:border-[#0E7BFF] focus:outline-none"
+                    />
+                  </div>
+                  <button
+                    type="button"
+                    disabled={!manualIp.trim()}
+                    onClick={() => {
+                      const portNum = Number(manualPort) || 47381;
+                      onConnectManualIp(manualIp.trim(), portNum);
+                    }}
+                    className="min-h-[38px] w-full rounded-xl bg-[#0E7BFF] px-3 text-xs font-semibold text-white hover:bg-[#0066E6] disabled:opacity-45"
+                  >
+                    Подключиться
+                  </button>
+                  {!isNativeWifi && (
+                    <p className="text-[11px] text-[#6B85A6]">
+                      Прямое соединение по IP работает в установленном Android APK на двух телефонах.
+                    </p>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
+
           {scanStatusText && (
-            <p className="mt-2.5 text-xs leading-relaxed text-[#4A6B94]">
+            <p className="text-xs leading-relaxed text-[#4A6B94]">
               {scanStatusText}
             </p>
           )}
@@ -687,6 +778,25 @@ export function ChatView({
                 >
                   <Video className="h-5 w-5" />
                 </button>
+                {onShareLibrary && (
+                  <button
+                    type="button"
+                    disabled={!selectedPeer.allowed || sharingLib}
+                    onClick={async () => {
+                      setSharingLib(true);
+                      try {
+                        await onShareLibrary(selectedPeer.id);
+                      } finally {
+                        setSharingLib(false);
+                      }
+                    }}
+                    aria-label="Поделиться библиотекой в чате"
+                    title="Поделиться общей библиотекой знаний"
+                    className="flex h-11 w-11 items-center justify-center rounded-full text-[#0E7BFF] transition-colors hover:bg-[#EAF3FF] disabled:opacity-40"
+                  >
+                    <BookOpen className="h-5 w-5" />
+                  </button>
+                )}
                 <div className="relative">
                   <button
                     type="button"
@@ -697,7 +807,29 @@ export function ChatView({
                     <MoreVertical className="h-5 w-5" />
                   </button>
                   {menuOpen && (
-                    <div className="absolute top-12 right-0 z-20 w-48 rounded-2xl border border-[#DCEBFF] bg-white p-2 shadow-xl">
+                    <div className="absolute top-12 right-0 z-20 w-56 rounded-2xl border border-[#DCEBFF] bg-white p-2 shadow-xl">
+                      {onShareLibrary && (
+                        <>
+                          <button
+                            type="button"
+                            disabled={!selectedPeer.allowed || sharingLib}
+                            onClick={async () => {
+                              setMenuOpen(false);
+                              setSharingLib(true);
+                              try {
+                                await onShareLibrary(selectedPeer.id);
+                              } finally {
+                                setSharingLib(false);
+                              }
+                            }}
+                            className="mb-1 flex min-h-[40px] w-full items-center gap-2 rounded-xl bg-[#EEF5FF] px-2.5 text-xs font-semibold text-[#0E7BFF] hover:bg-[#DCEBFF] disabled:opacity-45"
+                          >
+                            <BookOpen className="h-4 w-4 shrink-0" />
+                            Поделиться библиотекой
+                          </button>
+                          <div className="my-1 border-t border-[#EAF2FF]" />
+                        </>
+                      )}
                       <p className="px-2.5 py-1.5 text-xs font-semibold text-[#4A6B94]">
                         Стиль пересылки
                       </p>
@@ -748,7 +880,50 @@ export function ChatView({
                               : 'rounded-2xl rounded-bl-sm bg-white text-[#0B2242]'
                         }`}
                       >
-                        {msg.kind === 'voice_note' ? (
+                        {msg.kind === 'library_share' && msg.libraryShare ? (
+                          <div className="min-w-[210px] space-y-2">
+                            <div className="flex items-start gap-2.5">
+                              <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-white/80 text-[#0E7BFF]">
+                                <BookOpen className="h-5 w-5" />
+                              </span>
+                              <div className="min-w-0">
+                                <p className="text-sm font-bold leading-tight text-[#0B2242]">
+                                  Общая библиотека знаний
+                                </p>
+                                <p className="mt-0.5 text-xs text-[#4A6B94]">
+                                  Записей: {msg.libraryShare.entryCount} · от {msg.libraryShare.senderName}
+                                </p>
+                              </div>
+                            </div>
+                            {msg.libraryShare.accepted ? (
+                              <p className="inline-flex items-center gap-1 text-xs font-semibold text-[#059669]">
+                                <Check className="h-3.5 w-3.5" />
+                                {msg.libraryShare.acceptedSummary || 'Принято в библиотеку'}
+                              </p>
+                            ) : (
+                              !isMine &&
+                              onAcceptLibraryShare && (
+                                <button
+                                  type="button"
+                                  disabled={acceptingLibId === msg.id}
+                                  onClick={async () => {
+                                    setAcceptingLibId(msg.id);
+                                    try {
+                                      await onAcceptLibraryShare(msg.id);
+                                    } finally {
+                                      setAcceptingLibId(null);
+                                    }
+                                  }}
+                                  className="min-h-[38px] w-full rounded-xl bg-[#0E7BFF] px-3 text-xs font-semibold text-white hover:bg-[#0066E6] disabled:opacity-50"
+                                >
+                                  {acceptingLibId === msg.id
+                                    ? 'Добавляю…'
+                                    : 'Принять в библиотеку'}
+                                </button>
+                              )
+                            )}
+                          </div>
+                        ) : msg.kind === 'voice_note' ? (
                           <div className="flex min-w-[190px] items-center gap-3">
                             <button
                               type="button"
@@ -778,6 +953,73 @@ export function ChatView({
                               )}
                             </div>
                           </div>
+                        ) : msg.kind === 'file' && msg.attachment ? (
+                          <div className="min-w-[200px] space-y-1.5">
+                            <div className="flex items-center gap-2.5">
+                              <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-white/80 text-[#0E7BFF]">
+                                <FileText className="h-5 w-5" />
+                              </span>
+                              <div className="min-w-0 flex-1">
+                                <p className="truncate text-sm font-semibold text-[#0B2242]">
+                                  {msg.attachment.name}
+                                </p>
+                                <p className="text-xs text-[#4A6B94]">
+                                  {msg.attachment.sizeBytes > 0
+                                    ? formatBytes(msg.attachment.sizeBytes)
+                                    : 'Файл'}
+                                  {msg.attachment.transferState === 'sending' &&
+                                    ` · отправка ${msg.attachment.transferProgress ?? 0}%`}
+                                  {msg.attachment.transferState === 'receiving' &&
+                                    ` · приём ${msg.attachment.transferProgress ?? 0}%`}
+                                  {msg.attachment.transferState === 'error' && ' · ошибка'}
+                                </p>
+                              </div>
+                              {msg.attachment.localPath && onOpenReceivedFile ? (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    onOpenReceivedFile(
+                                      msg.attachment!.localPath!,
+                                      msg.attachment!.mimeType
+                                    )
+                                  }
+                                  aria-label={`Открыть ${msg.attachment.name}`}
+                                  title="Открыть файл"
+                                  className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-white/80 text-[#0E7BFF] hover:bg-white"
+                                >
+                                  <Download className="h-4 w-4" />
+                                </button>
+                              ) : (
+                                msg.attachment.url && (
+                                  <a
+                                    href={msg.attachment.url}
+                                    download={msg.attachment.name}
+                                    aria-label={`Скачать ${msg.attachment.name}`}
+                                    className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-white/80 text-[#0E7BFF] hover:bg-white"
+                                  >
+                                    <Download className="h-4 w-4" />
+                                  </a>
+                                )
+                              )}
+                            </div>
+                            {(msg.attachment.transferState === 'sending' ||
+                              msg.attachment.transferState === 'receiving') && (
+                              <div className="h-1.5 w-full overflow-hidden rounded-full bg-white/70">
+                                <div
+                                  className="h-full rounded-full bg-[#0E7BFF] transition-all"
+                                  style={{
+                                    width: `${Math.max(4, Math.min(100, msg.attachment.transferProgress ?? 0))}%`,
+                                  }}
+                                />
+                              </div>
+                            )}
+                            {msg.attachment.transferState === 'error' &&
+                              msg.attachment.transferError && (
+                                <p className="text-[11px] font-medium text-[#DC2626]">
+                                  {msg.attachment.transferError}
+                                </p>
+                              )}
+                          </div>
                         ) : (
                           <>
                             {msg.attachment?.url && msg.kind === 'image' && (
@@ -804,12 +1046,45 @@ export function ChatView({
                             )}
                             <p className="leading-snug">{msg.spokenText}</p>
                             {msg.attachment && (
-                              <p className="mt-1 text-xs text-[#4A6B94]">
-                                {msg.attachment.name}
-                                {msg.attachment.sizeBytes > 0
-                                  ? ` · ${formatBytes(msg.attachment.sizeBytes)}`
-                                  : ''}
-                              </p>
+                              <div className="mt-1 space-y-1">
+                                <div className="flex items-center justify-between gap-2 text-xs text-[#4A6B94]">
+                                  <span className="truncate">
+                                    {msg.attachment.name}
+                                    {msg.attachment.sizeBytes > 0
+                                      ? ` · ${formatBytes(msg.attachment.sizeBytes)}`
+                                      : ''}
+                                    {msg.attachment.transferState === 'sending' &&
+                                      ` · отправка ${msg.attachment.transferProgress ?? 0}%`}
+                                    {msg.attachment.transferState === 'receiving' &&
+                                      ` · приём ${msg.attachment.transferProgress ?? 0}%`}
+                                  </span>
+                                  {msg.attachment.localPath && onOpenReceivedFile && (
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        onOpenReceivedFile(
+                                          msg.attachment!.localPath!,
+                                          msg.attachment!.mimeType
+                                        )
+                                      }
+                                      className="shrink-0 font-semibold text-[#0E7BFF] hover:underline"
+                                    >
+                                      Открыть
+                                    </button>
+                                  )}
+                                </div>
+                                {(msg.attachment.transferState === 'sending' ||
+                                  msg.attachment.transferState === 'receiving') && (
+                                  <div className="h-1.5 w-full overflow-hidden rounded-full bg-white/70">
+                                    <div
+                                      className="h-full rounded-full bg-[#0E7BFF] transition-all"
+                                      style={{
+                                        width: `${Math.max(4, Math.min(100, msg.attachment.transferProgress ?? 0))}%`,
+                                      }}
+                                    />
+                                  </div>
+                                )}
+                              </div>
                             )}
                           </>
                         )}
@@ -846,8 +1121,20 @@ export function ChatView({
               <button
                 type="button"
                 disabled={!selectedPeer.allowed}
-                onClick={() => fileInputRef.current?.click()}
-                aria-label="Прикрепить фото, видео или музыку"
+                onClick={() => {
+                  if (
+                    isNativeFileStream &&
+                    selectedPeer.ip &&
+                    selectedPeer.port &&
+                    onPickAndSendNativeFile
+                  ) {
+                    onPickAndSendNativeFile(selectedPeer.id);
+                    return;
+                  }
+                  fileInputRef.current?.click();
+                }}
+                aria-label="Прикрепить любой файл без ограничения размера"
+                title="Прикрепить любой файл (фото, видео, документы — без лимита)"
                 className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-[#4A6B94] hover:bg-[#EAF3FF] hover:text-[#0E7BFF] disabled:opacity-40"
               >
                 <Paperclip className="h-5 w-5" />
@@ -905,7 +1192,7 @@ export function ChatView({
               <input
                 ref={fileInputRef}
                 type="file"
-                accept="image/*,video/*,audio/*"
+                accept="*/*"
                 onChange={handleFileChange}
                 className="hidden"
               />

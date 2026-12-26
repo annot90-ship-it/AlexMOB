@@ -180,6 +180,7 @@ jobs:
           cp android-native/AlexNativeAccessibilityBridge.java "$JAVA_DIR/AlexNativeAccessibilityBridge.java"
           cp android-native/AlexWakeWordService.java "$JAVA_DIR/AlexWakeWordService.java"
           cp android-native/AlexNativeWakeBridge.java "$JAVA_DIR/AlexNativeWakeBridge.java"
+          cp android-native/AlexNativeWifiBridge.java "$JAVA_DIR/AlexNativeWifiBridge.java"
           cp android-native/MainActivity.java "$JAVA_DIR/MainActivity.java"
 
           python3 - << 'PY'
@@ -312,11 +313,19 @@ jobs:
             if ! grep -q "shared-libraries" "$FP_XML"; then
               sed -i 's|</paths>|    <cache-path name="shared_libraries" path="shared-libraries/" />\n</paths>|' "$FP_XML"
             fi
+            if ! grep -q "received-files" "$FP_XML"; then
+              sed -i 's|</paths>|    <files-path name="received_files" path="received-files/" />\n</paths>|' "$FP_XML"
+            fi
+            if ! grep -q "Download/AlexMOB" "$FP_XML"; then
+              sed -i 's|</paths>|    <external-files-path name="received_downloads" path="Download/AlexMOB/" />\n</paths>|' "$FP_XML"
+            fi
           else
             cat << 'EOF' > "$FP_XML"
           <?xml version="1.0" encoding="utf-8"?>
           <paths xmlns:android="http://schemas.android.com/apk/res/android">
               <cache-path name="shared_libraries" path="shared-libraries/" />
+              <files-path name="received_files" path="received-files/" />
+              <external-files-path name="received_downloads" path="Download/AlexMOB/" />
               <external-path name="my_images" path="." />
               <cache-path name="my_cache_images" path="." />
           </paths>

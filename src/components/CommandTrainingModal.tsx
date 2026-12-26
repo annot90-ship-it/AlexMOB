@@ -4,6 +4,7 @@ import {
   Check,
   ChevronRight,
   Folder,
+  FolderPlus,
   Mic,
   Plus,
   Search,
@@ -12,18 +13,35 @@ import {
   X,
 } from 'lucide-react';
 import {
-  COMMAND_DEFINITIONS,
-  COMMAND_FOLDERS,
   findMatchingCommandPreview,
+  getAllCommandDefinitions,
+  getAllFolders,
   type CommandDefinition,
   type CommandFolderId,
+  type CustomCommandDefinition,
+  type CustomCommandFolder,
   type CustomCommandPhrase,
 } from '../utils/commandTraining';
 
 interface CommandTrainingModalProps {
+  mode?: 'manage' | 'pick';
+  targetPhrase?: string;
   customPhrases: CustomCommandPhrase[];
+  customFolders?: CustomCommandFolder[];
+  customDefs?: CustomCommandDefinition[];
   onAddPhrase: (commandId: string, phrase: string) => void;
   onRemovePhrase: (phraseId: string) => void;
+  onCreateFolder?: (title: string, appName: string, packageName?: string) => void;
+  onDeleteFolder?: (folderId: string) => void;
+  onCreateCommandDef?: (params: {
+    folderId: string;
+    title: string;
+    actionType: 'open_app' | 'click_text' | 'alex_open_chat' | 'alex_read_last_message';
+    appName?: string;
+    clickTarget?: string;
+  }) => void;
+  onDeleteCommandDef?: (defId: string) => void;
+  onPickCommand?: (command: CommandDefinition) => void;
   onStartDictation?: (
     onResult: (text: string) => void,
     onPartial?: (text: string) => void
@@ -34,9 +52,18 @@ interface CommandTrainingModalProps {
 }
 
 export function CommandTrainingModal({
+  mode = 'manage',
+  targetPhrase = '',
   customPhrases,
+  customFolders = [],
+  customDefs = [],
   onAddPhrase,
   onRemovePhrase,
+  onCreateFolder,
+  onDeleteFolder,
+  onCreateCommandDef,
+  onDeleteCommandDef,
+  onPickCommand,
   onStartDictation,
   onStopDictation,
   isDictating = false,
@@ -48,6 +75,23 @@ export function CommandTrainingModal({
   const [newPhrase, setNewPhrase] = useState('');
   const [dictateTarget, setDictateTarget] = useState<'search' | 'add' | null>(null);
   const [justAddedHint, setJustAddedHint] = useState<string | null>(null);
+
+  // Состояние создания своей папки с привязкой к приложению
+  const [showAddFolder, setShowAddFolder] = useState(false);
+  const [folderTitle, setFolderTitle] = useState('');
+  const [folderAppName, setFolderAppName] = useState('');
+  const [folderPkgName, setFolderPkgName] = useState('');
+
+  // Состояние создания своей команды внутри папки
+  const [showAddCmd, setShowAddCmd] = useState(false);
+  const [cmdTitle, setCmdTitle] = useState('');
+  const [cmdActionType, setCmdActionType] = useState<
+    'open_app' | 'click_text' | 'alex_open_chat' | 'alex_read_last_message'
+  >('click_text');
+  const [cmdTarget, setCmdTarget] = useState('');
+
+  const allFolders = useMemo(() => getAllFolders(customFolders), [customFolders]);
+  const allDefs = useMemo(() => getAllCommandDefinitions(customDefs), [customDefs]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -82,15 +126,15 @@ export function CommandTrainingModal({
   const selectedCommand: CommandDefinition | null = useMemo(
     () =>
       selectedCommandId
-        ? COMMAND_DEFINITIONS.find((d) => d.id === selectedCommandId) ?? null
+        ? allDefs.find((d) => d.id === selectedCommandId) ?? null
         : null,
-    [selectedCommandId]
+    [selectedCommandId, allDefs]
   );
 
   const visibleCommands = useMemo(() => {
     const q = searchQuery.trim().toLowerCase().replace(/ё/g, 'е');
     if (q) {
-      return COMMAND_DEFINITIONS.filter((def) => {
+      return allDefs.filter((def) => {
         const own = customByCommand.get(def.id) ?? [];
         const hay = [
           def.title,
@@ -105,15 +149,15 @@ export function CommandTrainingModal({
       });
     }
     if (!selectedFolder) return [];
-    return COMMAND_DEFINITIONS.filter((d) => d.folderId === selectedFolder);
-  }, [searchQuery, selectedFolder, customByCommand]);
+    return allDefs.filter((d) => d.folderId === selectedFolder);
+  }, [searchQuery, selectedFolder, customByCommand, allDefs]);
 
   const matchPreview = useMemo(
     () =>
       searchQuery.trim()
-        ? findMatchingCommandPreview(searchQuery, customPhrases)
+        ? findMatchingCommandPreview(searchQuery, customPhrases, customDefs)
         : null,
-    [searchQuery, customPhrases]
+    [searchQuery, customPhrases, customDefs]
   );
 
   const handleToggleDictation = (target: 'search' | 'add') => {
@@ -156,9 +200,42 @@ export function CommandTrainingModal({
     window.setTimeout(() => setJustAddedHint(null), 2600);
   };
 
+  const handleCreateFolderSubmit = () => {
+    if (!onCreateFolder) return;
+    const cleanTitle = folderTitle.trim();
+    const cleanApp = folderAppName.trim() || cleanTitle;
+    if (!cleanTitle) return;
+    onCreateFolder(cleanTitle, cleanApp, folderPkgName.trim() || undefined);
+    setFolderTitle('');
+    setFolderAppName('');
+    setFolderPkgName('');
+    setShowAddFolder(false);
+  };
+
+  const handleCreateCmdSubmit = () => {
+    if (!onCreateCommandDef || !selectedFolder) return;
+    const cleanTitle = cmdTitle.trim();
+    if (!cleanTitle) return;
+    onCreateCommandDef({
+      folderId: selectedFolder,
+      title: cleanTitle,
+      actionType: cmdActionType,
+      appName:
+        cmdActionType === 'open_app'
+          ? cmdTarget.trim() || activeFolderObj?.appName || cleanTitle
+          : undefined,
+      clickTarget:
+        cmdActionType === 'click_text' ? cmdTarget.trim() || cleanTitle : undefined,
+    });
+    setCmdTitle('');
+    setCmdTarget('');
+    setShowAddCmd(false);
+  };
+
   const goBack = () => {
     setJustAddedHint(null);
     setNewPhrase('');
+    setShowAddCmd(false);
     if (selectedCommand) {
       setSelectedCommandId(null);
     } else if (selectedFolder) {
@@ -167,15 +244,17 @@ export function CommandTrainingModal({
   };
 
   const activeFolderObj = selectedFolder
-    ? COMMAND_FOLDERS.find((f) => f.id === selectedFolder)
+    ? allFolders.find((f) => f.id === selectedFolder)
     : null;
+
+  const isPickMode = mode === 'pick';
 
   return (
     <div
       className="fixed inset-0 z-50 flex items-center justify-center bg-[#0B2242]/45 p-3 backdrop-blur-xs sm:p-5"
       role="dialog"
       aria-modal="true"
-      aria-label="Команды и обучение"
+      aria-label={isPickMode ? 'Выбрать команду для исправления' : 'Команды и обучение'}
       onClick={onClose}
     >
       <div
@@ -201,14 +280,18 @@ export function CommandTrainingModal({
                   ? selectedCommand.title
                   : activeFolderObj
                     ? activeFolderObj.title
-                    : 'Команды и обучение'}
+                    : isPickMode
+                      ? 'Выберите нужную команду'
+                      : 'Команды и обучение'}
               </h2>
               <p className="truncate text-xs text-[#6B85A6]">
-                {selectedCommand
-                  ? 'Готовые фразы и свои варианты с микрофоном'
-                  : activeFolderObj
-                    ? activeFolderObj.subtitle
-                    : `Папки команд · своих фраз: ${customPhrases.length}`}
+                {isPickMode && targetPhrase
+                  ? `Привязка фразы: «${targetPhrase}»`
+                  : selectedCommand
+                    ? 'Готовые фразы и свои варианты с микрофоном'
+                    : activeFolderObj
+                      ? activeFolderObj.subtitle
+                      : `Папок: ${allFolders.length} · своих фраз: ${customPhrases.length}`}
               </p>
             </div>
           </div>
@@ -231,10 +314,12 @@ export function CommandTrainingModal({
                 type="text"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                placeholder="Проверить или найти фразу…"
+                placeholder={
+                  isPickMode ? 'Найти команду по названию…' : 'Проверить или найти фразу…'
+                }
                 className="min-w-0 flex-1 bg-transparent py-1 text-sm text-[#0B2242] placeholder:text-[#8CA3BF] focus:outline-none"
               />
-              {onStartDictation && (
+              {!isPickMode && onStartDictation && (
                 <button
                   type="button"
                   onClick={() => handleToggleDictation('search')}
@@ -267,7 +352,7 @@ export function CommandTrainingModal({
                 </button>
               )}
             </div>
-            {matchPreview && (
+            {!isPickMode && matchPreview && (
               <p className="mt-2 px-1 text-xs font-medium text-[#059669]">
                 Точное совпадение ({matchPreview.kind === 'custom' ? 'ваша фраза' : 'встроенная'}):{' '}
                 <button
@@ -290,34 +375,113 @@ export function CommandTrainingModal({
           {/* Уровень 1: Папки */}
           {!selectedCommand && !selectedFolder && !searchQuery.trim() && (
             <div className="space-y-2.5">
-              {COMMAND_FOLDERS.map((folder) => {
-                const defs = COMMAND_DEFINITIONS.filter((d) => d.folderId === folder.id);
+              {allFolders.map((folder) => {
+                const defs = allDefs.filter((d) => d.folderId === folder.id);
                 const customCount = defs.reduce(
                   (sum, d) => sum + (customByCommand.get(d.id)?.length ?? 0),
                   0
                 );
                 return (
-                  <button
+                  <div
                     key={folder.id}
-                    type="button"
-                    onClick={() => setSelectedFolder(folder.id)}
-                    className="flex w-full items-center gap-3 rounded-2xl border border-[#DCEBFF] bg-[#F8FBFF] px-4 py-3.5 text-left transition-colors hover:border-[#B6D5FF] hover:bg-[#EEF5FF]"
+                    className="flex items-center gap-2 rounded-2xl border border-[#DCEBFF] bg-[#F8FBFF] px-3 py-2.5 transition-colors hover:border-[#B6D5FF] hover:bg-[#EEF5FF]"
                   >
-                    <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-[#E2F0FF] text-[#0E7BFF]">
-                      <Folder className="h-5 w-5" />
-                    </span>
-                    <div className="min-w-0 flex-1">
-                      <p className="text-sm font-bold text-[#0B2242]">{folder.title}</p>
-                      <p className="mt-0.5 text-xs text-[#5B779B]">{folder.subtitle}</p>
-                      <p className="mt-1 text-[11px] font-medium text-[#6B85A6]">
-                        Команд: {defs.length}
-                        {customCount > 0 ? ` · своих фраз: ${customCount}` : ''}
-                      </p>
-                    </div>
-                    <ChevronRight className="h-4.5 w-4.5 shrink-0 text-[#6B85A6]" />
-                  </button>
+                    <button
+                      type="button"
+                      onClick={() => setSelectedFolder(folder.id)}
+                      className="flex min-w-0 flex-1 items-center gap-3 px-1 py-1 text-left"
+                    >
+                      <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl bg-[#E2F0FF] text-[#0E7BFF]">
+                        <Folder className="h-5 w-5" />
+                      </span>
+                      <div className="min-w-0 flex-1">
+                        <p className="truncate text-sm font-bold text-[#0B2242]">
+                          {folder.title}
+                        </p>
+                        <p className="mt-0.5 truncate text-xs text-[#5B779B]">
+                          {folder.subtitle}
+                        </p>
+                        <p className="mt-1 text-[11px] font-medium text-[#6B85A6]">
+                          Команд: {defs.length}
+                          {customCount > 0 ? ` · своих фраз: ${customCount}` : ''}
+                        </p>
+                      </div>
+                      <ChevronRight className="h-4.5 w-4.5 shrink-0 text-[#6B85A6]" />
+                    </button>
+                    {!isPickMode && folder.isCustom && onDeleteFolder && (
+                      <button
+                        type="button"
+                        onClick={() => onDeleteFolder(folder.id)}
+                        aria-label={`Удалить папку «${folder.title}»`}
+                        className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl text-[#6B85A6] hover:bg-white hover:text-[#DC2626]"
+                      >
+                        <Trash2 className="h-4 w-4" />
+                      </button>
+                    )}
+                  </div>
                 );
               })}
+
+              {/* Создание собственной папки с привязкой к приложению */}
+              {!isPickMode && onCreateFolder && (
+                <div className="pt-2">
+                  {!showAddFolder ? (
+                    <button
+                      type="button"
+                      onClick={() => setShowAddFolder(true)}
+                      className="flex min-h-[46px] w-full items-center justify-center gap-2 rounded-2xl border border-dashed border-[#9EC4F7] bg-[#F5F9FF] px-4 text-sm font-semibold text-[#0E7BFF] transition-colors hover:bg-[#EAF3FF]"
+                    >
+                      <FolderPlus className="h-4.5 w-4.5" />
+                      Добавить свою папку и приложение
+                    </button>
+                  ) : (
+                    <div className="space-y-2.5 rounded-2xl border border-[#C9E0FF] bg-[#F5F9FF] p-3.5">
+                      <p className="text-xs font-bold text-[#0B2242]">
+                        Новая папка команд для приложения
+                      </p>
+                      <input
+                        type="text"
+                        value={folderTitle}
+                        onChange={(e) => setFolderTitle(e.target.value)}
+                        placeholder="Название папки (например: Telegram или Музыка)"
+                        className="w-full rounded-xl border border-[#DCEBFF] bg-white px-3 py-2 text-sm text-[#0B2242] placeholder:text-[#8CA3BF] focus:border-[#0E7BFF] focus:outline-none"
+                      />
+                      <input
+                        type="text"
+                        value={folderAppName}
+                        onChange={(e) => setFolderAppName(e.target.value)}
+                        placeholder="Какое приложение привязать (например: Telegram)"
+                        className="w-full rounded-xl border border-[#DCEBFF] bg-white px-3 py-2 text-sm text-[#0B2242] placeholder:text-[#8CA3BF] focus:border-[#0E7BFF] focus:outline-none"
+                      />
+                      <input
+                        type="text"
+                        value={folderPkgName}
+                        onChange={(e) => setFolderPkgName(e.target.value)}
+                        placeholder="Имя пакета Android (необязательно, напр. org.telegram.messenger)"
+                        className="w-full rounded-xl border border-[#DCEBFF] bg-white px-3 py-2 text-xs font-mono text-[#0B2242] placeholder:font-sans placeholder:text-[#8CA3BF] focus:border-[#0E7BFF] focus:outline-none"
+                      />
+                      <div className="flex gap-2">
+                        <button
+                          type="button"
+                          onClick={handleCreateFolderSubmit}
+                          disabled={!folderTitle.trim()}
+                          className="inline-flex min-h-[38px] flex-1 items-center justify-center gap-1.5 rounded-xl bg-[#0E7BFF] px-3 text-xs font-semibold text-white hover:bg-[#0066E6] disabled:opacity-45"
+                        >
+                          <Plus className="h-3.5 w-3.5" />
+                          Создать папку
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setShowAddFolder(false)}
+                          className="min-h-[38px] rounded-xl border border-[#DCEBFF] bg-white px-3 text-xs font-semibold text-[#4A6B94]"
+                        >
+                          Отмена
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
             </div>
           )}
 
@@ -326,39 +490,142 @@ export function CommandTrainingModal({
             <div className="space-y-2.5">
               {visibleCommands.length === 0 ? (
                 <p className="py-8 text-center text-sm text-[#6B85A6]">
-                  По фразе «{searchQuery.trim()}» команд не найдено. Откройте нужную папку и добавьте эту фразу как свой вариант.
+                  По фразе «{searchQuery.trim()}» команд не найдено.
                 </p>
               ) : (
                 visibleCommands.map((def) => {
                   const own = customByCommand.get(def.id) ?? [];
+                  const isExecutable = Boolean(def.executableAction);
                   return (
-                    <button
+                    <div
                       key={def.id}
-                      type="button"
-                      onClick={() => {
-                        setSelectedFolder(def.folderId);
-                        setSelectedCommandId(def.id);
-                      }}
-                      className="flex w-full items-center gap-3 rounded-2xl border border-[#DCEBFF] bg-white px-4 py-3 text-left transition-colors hover:border-[#B6D5FF] hover:bg-[#F5F9FF]"
+                      className="flex items-center gap-2 rounded-2xl border border-[#DCEBFF] bg-white px-3 py-2.5 transition-colors hover:border-[#B6D5FF] hover:bg-[#F5F9FF]"
                     >
-                      <div className="min-w-0 flex-1">
-                        <p className="text-sm font-bold text-[#0B2242]">{def.title}</p>
-                        <p className="mt-0.5 text-xs text-[#5B779B]">{def.description}</p>
-                        <p className="mt-1 text-[11px] font-medium text-[#6B85A6]">
-                          Готовых фраз: {def.builtInPhrases.length}
-                          {own.length > 0 ? ` · ваших: ${own.length}` : ''}
-                        </p>
-                      </div>
-                      <ChevronRight className="h-4.5 w-4.5 shrink-0 text-[#6B85A6]" />
-                    </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (isPickMode) {
+                            onAddPhrase(def.id, targetPhrase);
+                            onPickCommand?.(def);
+                            onClose();
+                            return;
+                          }
+                          setSelectedFolder(def.folderId);
+                          setSelectedCommandId(def.id);
+                        }}
+                        className="flex min-w-0 flex-1 items-center gap-3 px-1 py-0.5 text-left"
+                      >
+                        <div className="min-w-0 flex-1">
+                          <p className="text-sm font-bold text-[#0B2242]">{def.title}</p>
+                          <p className="mt-0.5 text-xs text-[#5B779B]">{def.description}</p>
+                          <p className="mt-1 text-[11px] font-medium text-[#6B85A6]">
+                            {isPickMode
+                              ? isExecutable
+                                ? 'Нажмите, чтобы привязать фразу к этому действию'
+                                : 'Свободная команда (сохранится как пример)'
+                              : `Готовых фраз: ${def.builtInPhrases.length}${
+                                  own.length > 0 ? ` · ваших: ${own.length}` : ''
+                                }`}
+                          </p>
+                        </div>
+                        <ChevronRight className="h-4.5 w-4.5 shrink-0 text-[#6B85A6]" />
+                      </button>
+                      {!isPickMode && def.isCustom && onDeleteCommandDef && (
+                        <button
+                          type="button"
+                          onClick={() => onDeleteCommandDef(def.id)}
+                          aria-label={`Удалить команду «${def.title}»`}
+                          className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl text-[#6B85A6] hover:bg-[#F3F8FF] hover:text-[#DC2626]"
+                        >
+                          <Trash2 className="h-4 w-4" />
+                        </button>
+                      )}
+                    </div>
                   );
                 })
+              )}
+
+              {/* Добавление своей команды внутри выбранной папки */}
+              {!isPickMode && selectedFolder && onCreateCommandDef && (
+                <div className="pt-2">
+                  {!showAddCmd ? (
+                    <button
+                      type="button"
+                      onClick={() => setShowAddCmd(true)}
+                      className="flex min-h-[42px] w-full items-center justify-center gap-1.5 rounded-2xl border border-dashed border-[#9EC4F7] bg-[#F5F9FF] px-4 text-xs font-semibold text-[#0E7BFF] hover:bg-[#EAF3FF]"
+                    >
+                      <Plus className="h-4 w-4" />
+                      Добавить свою команду в эту папку
+                    </button>
+                  ) : (
+                    <div className="space-y-2 rounded-2xl border border-[#C9E0FF] bg-[#F5F9FF] p-3.5">
+                      <p className="text-xs font-bold text-[#0B2242]">
+                        Новая команда в папке «{activeFolderObj?.title}»
+                      </p>
+                      <input
+                        type="text"
+                        value={cmdTitle}
+                        onChange={(e) => setCmdTitle(e.target.value)}
+                        placeholder="Название (например: Нажать «Поиск»)"
+                        className="w-full rounded-xl border border-[#DCEBFF] bg-white px-3 py-2 text-sm text-[#0B2242] focus:border-[#0E7BFF] focus:outline-none"
+                      />
+                      <select
+                        value={cmdActionType}
+                        onChange={(e) =>
+                          setCmdActionType(
+                            e.target.value as
+                              | 'open_app'
+                              | 'click_text'
+                              | 'alex_open_chat'
+                              | 'alex_read_last_message'
+                          )
+                        }
+                        className="w-full rounded-xl border border-[#DCEBFF] bg-white px-3 py-2 text-xs text-[#0B2242] focus:border-[#0E7BFF] focus:outline-none"
+                      >
+                        <option value="click_text">Нажать кнопку по тексту на экране</option>
+                        <option value="open_app">Открыть приложение</option>
+                        <option value="alex_open_chat">Открыть свой чат по Wi-Fi</option>
+                        <option value="alex_read_last_message">Прочитать входящее из чата</option>
+                      </select>
+                      {(cmdActionType === 'click_text' || cmdActionType === 'open_app') && (
+                        <input
+                          type="text"
+                          value={cmdTarget}
+                          onChange={(e) => setCmdTarget(e.target.value)}
+                          placeholder={
+                            cmdActionType === 'open_app'
+                              ? `Название приложения (по умолчанию: ${activeFolderObj?.appName ?? 'из папки'})`
+                              : 'Точный текст кнопки на экране (например: Поиск)'
+                          }
+                          className="w-full rounded-xl border border-[#DCEBFF] bg-white px-3 py-2 text-xs text-[#0B2242] focus:border-[#0E7BFF] focus:outline-none"
+                        />
+                      )}
+                      <div className="flex gap-2">
+                        <button
+                          type="button"
+                          onClick={handleCreateCmdSubmit}
+                          disabled={!cmdTitle.trim()}
+                          className="min-h-[38px] flex-1 rounded-xl bg-[#0E7BFF] px-3 text-xs font-semibold text-white hover:bg-[#0066E6] disabled:opacity-45"
+                        >
+                          Сохранить команду
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setShowAddCmd(false)}
+                          className="min-h-[38px] rounded-xl border border-[#DCEBFF] bg-white px-3 text-xs font-semibold text-[#4A6B94]"
+                        >
+                          Отмена
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                </div>
               )}
             </div>
           )}
 
-          {/* Уровень 3: Внутри конкретной команды */}
-          {selectedCommand && (
+          {/* Уровень 3: Внутри конкретной команды (режим manage) */}
+          {!isPickMode && selectedCommand && (
             <div className="space-y-4">
               <div className="rounded-2xl border border-[#DCEBFF] bg-[#F5F9FF] px-4 py-3">
                 <p className="text-sm leading-relaxed text-[#0B2242]">
@@ -371,7 +638,6 @@ export function CommandTrainingModal({
                 )}
               </div>
 
-              {/* Поле добавления своей фразы с клавиатурой и микрофоном */}
               <div className="space-y-2 rounded-2xl border border-[#C9E0FF] bg-white p-3.5">
                 <label className="block text-xs font-bold text-[#0B2242]">
                   Добавить свой вариант (текстом или голосом)
@@ -435,7 +701,6 @@ export function CommandTrainingModal({
                 )}
               </div>
 
-              {/* Ваши добавленные фразы */}
               <div>
                 <h3 className="mb-2 text-xs font-bold text-[#31527A]">
                   Ваши варианты ({(customByCommand.get(selectedCommand.id) ?? []).length})
@@ -468,7 +733,6 @@ export function CommandTrainingModal({
                 )}
               </div>
 
-              {/* Встроенные фразы */}
               <div>
                 <h3 className="mb-2 text-xs font-bold text-[#31527A]">
                   Встроенные варианты ({selectedCommand.builtInPhrases.length})

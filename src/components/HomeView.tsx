@@ -26,7 +26,14 @@ import type {
   KnowledgeScope,
   TimerItem,
 } from '../types';
-import { EXECUTABLE_COMMANDS } from '../utils/commandTraining';
+import type {
+  CommandDefinition,
+  CustomCommandDefinition,
+  CustomCommandFolder,
+  CustomCommandPhrase,
+} from '../utils/commandTraining';
+import { sortRecentCommandsDesc } from '../utils/wifiProtocol';
+import { CommandTrainingModal } from './CommandTrainingModal';
 import { RobotMascot } from './RobotMascot';
 
 export interface RecentCommandItem {
@@ -48,8 +55,12 @@ interface HomeViewProps {
   lastAssistantEntry?: ConversationEntry;
   lastUserQuery?: string;
   recentCommands?: RecentCommandItem[];
+  customCommandPhrases?: CustomCommandPhrase[];
+  customFolders?: CustomCommandFolder[];
+  customDefs?: CustomCommandDefinition[];
   onClearRecentCommands?: () => void;
   onTrainPhraseToCommand?: (commandId: string, phrase: string) => void;
+  onRemoveCustomCommandPhrase?: (phraseId: string) => void;
   timers: TimerItem[];
   onChangeActivationMode: (mode: ActivationMode) => void;
   onStartVoice: () => void;
@@ -78,8 +89,12 @@ export function HomeView({
   lastAssistantEntry,
   lastUserQuery,
   recentCommands = [],
+  customCommandPhrases = [],
+  customFolders = [],
+  customDefs = [],
   onClearRecentCommands,
   onTrainPhraseToCommand,
+  onRemoveCustomCommandPhrase,
   timers,
   onChangeActivationMode,
   onStartVoice,
@@ -98,12 +113,8 @@ export function HomeView({
   const [teachAnswer, setTeachAnswer] = useState('');
   const [teachSavedHint, setTeachSavedHint] = useState<string | null>(null);
   const [historyOpen, setHistoryOpen] = useState(false);
-  const [editingHistoryId, setEditingHistoryId] = useState<string | null>(null);
+  const [pickingHistoryItem, setPickingHistoryItem] = useState<RecentCommandItem | null>(null);
   const [historyTrainedHint, setHistoryTrainedHint] = useState<Record<string, string>>({});
-  const [historySelectedCmd, setHistorySelectedCmd] = useState<string>(
-    EXECUTABLE_COMMANDS[0]?.id ?? 'tiktok_next'
-  );
-  const [historyFilter, setHistoryFilter] = useState('');
   const dictationBaseRef = useRef('');
   const commandInputRef = useRef<HTMLTextAreaElement | null>(null);
 
@@ -494,7 +505,7 @@ export function HomeView({
           </div>
         )}
 
-        {/* История последних команд и ответов (до 100 записей, включая фон + быстрое исправление ошибок) */}
+        {/* История последних команд и ответов (до 100 записей, новые всегда сверху, без фильтра) */}
         {recentCommands.length > 0 && (
           <div className="mt-3 w-full rounded-2xl border border-[#DCEBFF] bg-white">
             <div className="flex items-center justify-between gap-2 px-3.5 py-2.5">
@@ -517,9 +528,8 @@ export function HomeView({
                 <button
                   type="button"
                   onClick={() => {
-                    setEditingHistoryId(null);
+                    setPickingHistoryItem(null);
                     setHistoryTrainedHint({});
-                    setHistoryFilter('');
                     onClearRecentCommands();
                   }}
                   aria-label="Очистить историю команд"
@@ -531,27 +541,10 @@ export function HomeView({
             </div>
 
             {historyOpen && (
-              <div className="border-t border-[#EAF2FF] px-3.5 pb-2 pt-2">
-                {recentCommands.length > 5 && (
-                  <input
-                    type="text"
-                    value={historyFilter}
-                    onChange={(e) => setHistoryFilter(e.target.value)}
-                    placeholder="Найти в истории…"
-                    className="mb-2 w-full rounded-xl border border-[#DCEBFF] bg-[#F8FBFF] px-3 py-1.5 text-xs text-[#0B2242] placeholder:text-[#8CA3BF] focus:border-[#0E7BFF] focus:outline-none"
-                  />
-                )}
+              <div className="border-t border-[#EAF2FF] px-3.5 pb-2 pt-1">
                 <ul className="max-h-96 divide-y divide-[#EAF2FF] overflow-y-auto">
-                  {recentCommands
+                  {sortRecentCommandsDesc(recentCommands)
                     .slice(0, 100)
-                    .filter((item) => {
-                      const q = historyFilter.trim().toLowerCase();
-                      if (!q) return true;
-                      return (
-                        item.heard.toLowerCase().includes(q) ||
-                        item.reply.toLowerCase().includes(q)
-                      );
-                    })
                     .map((item) => {
                       const timeStr = new Date(item.timestamp).toLocaleTimeString('ru-RU', {
                         hour: '2-digit',
@@ -563,7 +556,6 @@ export function HomeView({
                           : item.origin === 'overlay'
                             ? 'кнопка'
                             : 'в окне';
-                      const isEditing = editingHistoryId === item.id;
                       const trainedMsg = historyTrainedHint[item.id];
                       return (
                         <li key={item.id} className="space-y-1.5 py-2.5">
@@ -575,9 +567,7 @@ export function HomeView({
                               {onTrainPhraseToCommand && item.heard && (
                                 <button
                                   type="button"
-                                  onClick={() =>
-                                    setEditingHistoryId(isEditing ? null : item.id)
-                                  }
+                                  onClick={() => setPickingHistoryItem(item)}
                                   className="inline-flex h-7 items-center gap-1 rounded-lg bg-[#F3F8FF] px-2 text-[11px] font-medium text-[#31527A] hover:bg-[#E2F0FF] hover:text-[#0E7BFF]"
                                 >
                                   <Wrench className="h-3 w-3" />
@@ -614,48 +604,6 @@ export function HomeView({
                               {trainedMsg}
                             </p>
                           )}
-                          {isEditing && onTrainPhraseToCommand && item.heard && (
-                            <div className="mt-1.5 space-y-2 rounded-xl border border-[#C9E0FF] bg-[#F5F9FF] p-2.5">
-                              <p className="text-[11px] font-semibold text-[#31527A]">
-                                Привязать «{item.heard}» к команде:
-                              </p>
-                              <div className="flex flex-wrap items-center gap-1.5">
-                                <select
-                                  value={historySelectedCmd}
-                                  onChange={(e) => setHistorySelectedCmd(e.target.value)}
-                                  className="min-w-0 flex-1 rounded-lg border border-[#C9E0FF] bg-white px-2 py-1.5 text-xs text-[#0B2242] focus:border-[#0E7BFF] focus:outline-none"
-                                >
-                                  {EXECUTABLE_COMMANDS.map((cmd) => (
-                                    <option key={cmd.id} value={cmd.id}>
-                                      {cmd.folderId === 'tiktok'
-                                        ? 'TikTok: '
-                                        : cmd.folderId === 'youtube'
-                                          ? 'YouTube: '
-                                          : 'Система: '}
-                                      {cmd.title}
-                                    </option>
-                                  ))}
-                                </select>
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    onTrainPhraseToCommand(historySelectedCmd, item.heard);
-                                    const chosen = EXECUTABLE_COMMANDS.find(
-                                      (c) => c.id === historySelectedCmd
-                                    );
-                                    setHistoryTrainedHint((prev) => ({
-                                      ...prev,
-                                      [item.id]: `Привязано к «${chosen?.title ?? 'команде'}»`,
-                                    }));
-                                    setEditingHistoryId(null);
-                                  }}
-                                  className="rounded-lg bg-[#0E7BFF] px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-[#0066E6]"
-                                >
-                                  Сохранить
-                                </button>
-                              </div>
-                            </div>
-                          )}
                         </li>
                       );
                     })}
@@ -665,6 +613,26 @@ export function HomeView({
           </div>
         )}
       </div>
+
+      {/* То же самое меню с папками, как в «Команды и обучение», для кнопки «Исправить» */}
+      {pickingHistoryItem && onTrainPhraseToCommand && (
+        <CommandTrainingModal
+          mode="pick"
+          targetPhrase={pickingHistoryItem.heard}
+          customPhrases={customCommandPhrases}
+          customFolders={customFolders}
+          customDefs={customDefs}
+          onAddPhrase={onTrainPhraseToCommand}
+          onRemovePhrase={(id) => onRemoveCustomCommandPhrase?.(id)}
+          onPickCommand={(cmd: CommandDefinition) => {
+            setHistoryTrainedHint((prev) => ({
+              ...prev,
+              [pickingHistoryItem.id]: `Привязано к «${cmd.title}»`,
+            }));
+          }}
+          onClose={() => setPickingHistoryItem(null)}
+        />
+      )}
     </div>
   );
 }

@@ -141,7 +141,6 @@ public final class AlexNativeWakeBridge {
         pendingStartAfterPermission = false;
         AlexNativeLlmBridge.unloadActiveModel();
         if (activity != null) {
-            AlexAccessibilityService.setFloatingMicEnabled(activity, false);
             AlexWakeWordService.saveConfig(
                     activity,
                     false,
