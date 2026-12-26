@@ -53,6 +53,7 @@ import {
   findOfflineGuide,
   findTargetDevice,
   formatPoliteMessage,
+  isExplicitGuideRequest,
   isUnmatchedPhoneControlCommand,
   matchSmallTalkReply,
   parseGlobalNavCommand,
@@ -65,6 +66,14 @@ import {
   parsePageSwipeCommand,
   parseSequentialCommands,
 } from './utils/commandTools';
+import {
+  addCustomCommandPhrase,
+  loadCustomCommands,
+  matchCustomCommand,
+  removeCustomCommandPhrase,
+  syncCustomCommandsToNative,
+  type CustomCommandPhrase,
+} from './utils/commandTraining';
 import {
   cancelNativeSpeech,
   createRussianRecognizer,
@@ -102,6 +111,23 @@ export function App() {
   const [wakeLog, setWakeLog] = useState<NativeWakeLogItem[]>(() =>
     getRecentNativeWakeLog()
   );
+  const [customCommandPhrases, setCustomCommandPhrases] = useState<CustomCommandPhrase[]>(
+    () => loadCustomCommands()
+  );
+
+  const handleAddCustomCommandPhrase = useCallback((commandId: string, phrase: string) => {
+    const next = addCustomCommandPhrase(commandId, phrase);
+    setCustomCommandPhrases(next);
+  }, []);
+
+  const handleRemoveCustomCommandPhrase = useCallback((phraseId: string) => {
+    const next = removeCustomCommandPhrase(phraseId);
+    setCustomCommandPhrases(next);
+  }, []);
+
+  useEffect(() => {
+    syncCustomCommandsToNative(customCommandPhrases);
+  }, [customCommandPhrases]);
 
   const refreshWakeLog = useCallback(() => {
     setWakeLog(getRecentNativeWakeLog());
@@ -338,7 +364,7 @@ export function App() {
         id: `hist-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
         timestamp: Date.now(),
       };
-      conversationHistoryRef.current = [nextEntry, ...conversationHistoryRef.current].slice(0, 50);
+      conversationHistoryRef.current = [nextEntry, ...conversationHistoryRef.current].slice(0, 200);
       setState((prev) => ({ ...prev, history: conversationHistoryRef.current }));
     },
     []
@@ -1069,6 +1095,65 @@ export function App() {
         return;
       }
 
+      // Обученные пользователем команды из раздела «Настройки → Команды и обучение»
+      const customCmd = matchCustomCommand(cleaned, customCommandPhrases);
+      if (customCmd) {
+        switch (customCmd.executableAction) {
+          case 'tiktok_open':
+          case 'youtube_open': {
+            const targetKey = customCmd.executableAction === 'tiktok_open' ? 'tiktok' : 'youtube';
+            const fallbackLabel = targetKey === 'tiktok' ? 'TikTok' : 'YouTube';
+            if (!isNativeAppsReady()) {
+              reply(`Открытие ${fallbackLabel} работает в установленной Android-версии.`, 'tool');
+              return;
+            }
+            const targetApp = findInstalledAppByQuery(targetKey, listInstalledAndroidApps());
+            if (targetApp && launchAndroidApp(targetApp.packageName)) {
+              reply(`Открываю ${targetApp.label}.`, 'tool');
+            } else {
+              reply(`Не нашёл ${fallbackLabel} на телефоне.`, 'tool');
+            }
+            return;
+          }
+          case 'tiktok_close':
+          case 'youtube_close':
+          case 'sys_home':
+            performAccessibilityGlobalAction('home');
+            reply('Закрываю / Домой.', 'tool');
+            return;
+          case 'sys_back':
+            performAccessibilityGlobalAction('back');
+            reply('Назад.', 'tool');
+            return;
+          case 'sys_recents':
+            performAccessibilityGlobalAction('recents');
+            reply('Недавние приложения.', 'tool');
+            return;
+          case 'tiktok_next':
+          case 'youtube_next':
+            performAccessibilitySwipe('up', 1);
+            reply('Пролистнул дальше.', 'tool');
+            return;
+          case 'tiktok_prev':
+          case 'youtube_prev':
+            performAccessibilitySwipe('down', 1);
+            reply('Пролистнул назад.', 'tool');
+            return;
+          case 'tiktok_pause':
+          case 'youtube_pause':
+            reply('Команда паузы/пуска работает поверх видео в Android-версии.', 'tool');
+            return;
+          case 'sys_unload_model':
+            unloadLocalModel();
+            reply('Останавливаю локальную модель Qwen и освобождаю память.', 'tool');
+            return;
+          case 'sys_standby':
+            enterNativeStandby();
+            reply('Перехожу в ждущий режим.', 'tool');
+            return;
+        }
+      }
+
       // Калькулятор
       if (
         lower.includes('сколько будет') ||
@@ -1224,14 +1309,21 @@ export function App() {
         return;
       }
 
-      // Офлайн-подсказки
-      const guide = findOfflineGuide(cleaned, OFFLINE_GUIDES);
-      if (guide) {
-        const guideAnswer = engine.invokeTool('helper', cleaned);
-        if (guideAnswer) {
-          reply(guideAnswer, 'tool');
-          return;
+      // Офлайн-подсказки — строго по явному запросу справки или инструкции
+      if (isExplicitGuideRequest(cleaned)) {
+        const guide = findOfflineGuide(cleaned, OFFLINE_GUIDES);
+        if (guide) {
+          const guideAnswer = engine.invokeTool('helper', cleaned);
+          if (guideAnswer) {
+            reply(guideAnswer, 'tool');
+            return;
+          }
         }
+        reply(
+          'В справочнике нет точного ответа на этот запрос. Попробуйте открыть значок «i» в правом верхнем углу или уточнить тему (например: «дай справку по плавающей кнопке»).',
+          'tool'
+        );
+        return;
       }
 
       // Живые разговорные ответы на приветствия, благодарности и простые проверки (мгновенно, без ожидания базы/LLM)
@@ -1321,6 +1413,7 @@ export function App() {
       activeDevice,
       activeCall,
       appendHistory,
+      customCommandPhrases,
       engine,
       handleAcceptCall,
       handleDeclineCall,
@@ -1614,7 +1707,7 @@ export function App() {
 
     return [...appItems, ...filteredWake]
       .sort((a, b) => b.timestamp - a.timestamp)
-      .slice(0, 10);
+      .slice(0, 100);
   }, [state.history, wakeLog]);
 
   const handleClearRecentCommands = useCallback(() => {
@@ -1691,6 +1784,7 @@ export function App() {
             lastUserQuery={lastUserQuery}
             recentCommands={recentCommands}
             onClearRecentCommands={handleClearRecentCommands}
+            onTrainPhraseToCommand={handleAddCustomCommandPhrase}
             timers={state.timers}
             onChangeActivationMode={(mode) =>
               handleUpdateSettings({ activationMode: mode })
@@ -1752,6 +1846,12 @@ export function App() {
               speakRussian(text, device.voice, mode)
             }
             onResetAllData={handleResetAllData}
+            customCommandPhrases={customCommandPhrases}
+            onAddCustomCommandPhrase={handleAddCustomCommandPhrase}
+            onRemoveCustomCommandPhrase={handleRemoveCustomCommandPhrase}
+            onStartDictation={handleStartDictation}
+            onStopDictation={handleStopDictation}
+            isDictatingInput={isDictatingInput}
           />
         )}
       </main>

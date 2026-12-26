@@ -6,6 +6,8 @@ interface NativeWakeBridge {
   getWakeWord?: () => string;
   getRecentWakeLog?: () => string;
   clearRecentWakeLog?: () => void;
+  saveCustomCommands?: (json: string) => void;
+  getCustomCommands?: () => string;
   configure?: (enabled: boolean, wakeWord: string, chargingOnly: boolean, voiceId: string, voiceVolume: number, wakeSensitivity: number) => boolean;
   enterStandby?: () => void;
 }
@@ -94,7 +96,7 @@ export function getRecentNativeWakeLog(): NativeWakeLogItem[] {
         timestamp: typeof item.timestamp === 'number' ? item.timestamp : Date.now(),
         origin: item.origin === 'overlay' ? ('overlay' as const) : ('wake' as const),
       }))
-      .slice(0, 10);
+      .slice(0, 100);
   } catch {
     return [];
   }
@@ -105,6 +107,14 @@ export function clearRecentNativeWakeLog(): void {
     getNativeWakeBridge()?.clearRecentWakeLog?.();
   } catch {
     // На веб-версии нативного журнала нет.
+  }
+}
+
+export function saveCustomNativeCommands(json: string): void {
+  try {
+    getNativeWakeBridge()?.saveCustomCommands?.(json);
+  } catch {
+    // На веб-версии нативной синхронизации нет.
   }
 }
 

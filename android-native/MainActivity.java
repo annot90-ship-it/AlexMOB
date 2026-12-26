@@ -25,6 +25,7 @@ public class MainActivity extends BridgeActivity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         activityAlive = true;
+        AlexAccessibilityService.requestOverlaySync();
         if (AlexWakeWordService.isEnabled(this) && !AlexWakeWordService.isRunning()) {
             AlexWakeWordService.startServiceCompat(this);
         }
@@ -119,6 +120,7 @@ public class MainActivity extends BridgeActivity {
     @Override
     public void onDestroy() {
         activityAlive = false;
+        AlexAccessibilityService.requestOverlaySync();
         if (speechBridge != null) {
             speechBridge.release();
             speechBridge = null;

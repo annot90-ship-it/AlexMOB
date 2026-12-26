@@ -47,6 +47,20 @@ export function buildSafeSearchUrl(question: string, trustedDomains: string[]): 
   return `https://www.google.com/search?q=${encodeURIComponent(query)}&hl=ru`;
 }
 
+export function isExplicitGuideRequest(query: string): boolean {
+  const q = query
+    .toLowerCase()
+    .replace(/ё/g, 'е')
+    .replace(/[!?.…,;:«»"()]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!q) return false;
+  return (
+    /(?:^|\s)(?:дай|открой|покажи|найди|подскажи)?\s*(?:мне\s+)?(?:справк[а-я]*|справочник[а-я]*|инструкци[а-я]*|подсказк[а-я]*|гайд[а-я]*)(?:\s|$)/.test(q) ||
+    /^(?:как|где)\s+(?:включить|настроить|выключить|подключить|передать|загрузить|обновить|использовать|пользоваться|работать с|добавить)\s+/.test(q)
+  );
+}
+
 export function findOfflineGuide(
   query: string,
   guides: OfflineGuide[]
@@ -56,6 +70,10 @@ export function findOfflineGuide(
     .replace(/ё/g, 'е')
     .replace(/[!?.…,;:«»"()]+/g, ' ')
     .replace(/\s+/g, ' ')
+    .replace(
+      /^(?:алекс\s+|пожалуйста\s+)*(?:дай|открой|покажи|найди|подскажи|расскажи)?\s*(?:мне\s+)?(?:справк[а-я]*|справочник[а-я]*|инструкци[а-я]*|подсказк[а-я]*|гайд[а-я]*)\s*(?:по|про|о|об|на тему)?\s*/i,
+      ''
+    )
     .trim();
   if (!q) return null;
 

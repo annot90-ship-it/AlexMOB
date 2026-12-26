@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import {
+  BookOpen,
   Check,
   Mic,
   Play,
@@ -40,6 +41,8 @@ import {
   isNativeWakeRunning,
 } from '../utils/wake';
 import { ALEX_APP_VERSION } from '../utils/wifiProtocol';
+import type { CustomCommandPhrase } from '../utils/commandTraining';
+import { CommandTrainingModal } from './CommandTrainingModal';
 import { KnowledgeLibrarySection } from './KnowledgeLibrarySection';
 import { RobotMascot } from './RobotMascot';
 import sampleThreeImg from '../assets/images/telegram_chat_three_screens_1798133341067.jpg';
@@ -53,6 +56,15 @@ interface SettingsViewProps {
   onTestVoice: (device: DeviceProfile, mode: NightSpeakMode, text: string) => void;
   onResetAllData: () => void;
   onKnowledgeChanged?: (entries: KnowledgeEntry[]) => void;
+  customCommandPhrases?: CustomCommandPhrase[];
+  onAddCustomCommandPhrase?: (commandId: string, phrase: string) => void;
+  onRemoveCustomCommandPhrase?: (phraseId: string) => void;
+  onStartDictation?: (
+    onResult: (text: string) => void,
+    onPartial?: (text: string) => void
+  ) => void;
+  onStopDictation?: () => void;
+  isDictatingInput?: boolean;
 }
 
 const REFERENCE_SAMPLES = [
@@ -81,8 +93,15 @@ export function SettingsView({
   onTestVoice,
   onResetAllData,
   onKnowledgeChanged,
+  customCommandPhrases = [],
+  onAddCustomCommandPhrase,
+  onRemoveCustomCommandPhrase,
+  onStartDictation,
+  onStopDictation,
+  isDictatingInput = false,
 }: SettingsViewProps) {
   const [showSamples, setShowSamples] = useState(false);
+  const [showCommandTraining, setShowCommandTraining] = useState(false);
   const [llmProgress, setLlmProgress] = useState<number | null>(null);
   const [llmStatus, setLlmStatus] = useState('Проверка локальной модели…');
   const [accessibilityEnabled, setAccessibilityEnabled] = useState(false);
@@ -1061,6 +1080,28 @@ export function SettingsView({
         </p>
       </section>
 
+      {/* Отдельный раздел: Команды и обучение (проводник папок + микрофон на каждой команде) */}
+      <section className="rounded-[2rem] border border-[#DCEBFF] bg-white p-6 shadow-[0_8px_28px_rgba(14,96,204,0.05)]">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="min-w-0 flex-1">
+            <h2 className="text-base font-bold text-[#0B2242]">
+              Команды и обучение
+            </h2>
+            <p className="mt-1 text-xs leading-relaxed text-[#5B779B]">
+              Удобный проводник по папкам TikTok, YouTube, система и справка. Можно посмотреть все фразы и добавить свои — клавиатурой или микрофоном.
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => setShowCommandTraining(true)}
+            className="inline-flex min-h-[44px] shrink-0 items-center gap-2 rounded-2xl bg-[#0E7BFF] px-4 text-sm font-semibold text-white shadow-xs transition-colors hover:bg-[#0066E6]"
+          >
+            <BookOpen className="h-4 w-4" />
+            Открыть{customCommandPhrases.length > 0 ? ` (${customCommandPhrases.length})` : ''}
+          </button>
+        </div>
+      </section>
+
       {/* Отдельный раздел: Библиотека знаний, обучение и кнопка «Передать библиотеку» */}
       <KnowledgeLibrarySection onEntriesChanged={onKnowledgeChanged} />
 
@@ -1113,6 +1154,18 @@ export function SettingsView({
       <p className="pb-2 text-center text-xs font-medium text-[#6B85A6]">
         Алекс · версия {ALEX_APP_VERSION}
       </p>
+
+      {showCommandTraining && (
+        <CommandTrainingModal
+          customPhrases={customCommandPhrases}
+          onAddPhrase={(commandId, phrase) => onAddCustomCommandPhrase?.(commandId, phrase)}
+          onRemovePhrase={(phraseId) => onRemoveCustomCommandPhrase?.(phraseId)}
+          onStartDictation={onStartDictation}
+          onStopDictation={onStopDictation}
+          isDictating={isDictatingInput}
+          onClose={() => setShowCommandTraining(false)}
+        />
+      )}
 
       {/* Модальное окно выбора установленного VPN-приложения */}
       {showVpnPicker && (

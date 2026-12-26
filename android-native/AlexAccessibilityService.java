@@ -161,6 +161,13 @@ public final class AlexAccessibilityService extends AccessibilityService {
         service.handler.post(() -> service.showStatusPill(text, durationMs));
     }
 
+    public static void requestOverlaySync() {
+        AlexAccessibilityService service = instance;
+        if (service != null) {
+            service.handler.post(service::syncOverlayVisibility);
+        }
+    }
+
     public static boolean isFloatingMicEnabled(Context context) {
         SharedPreferences prefs = context.getApplicationContext()
                 .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
@@ -298,6 +305,14 @@ public final class AlexAccessibilityService extends AccessibilityService {
     public static boolean isSwipeWakeCommand(String raw) {
         if (raw == null || raw.trim().isEmpty()) return false;
         String clean = normalizeWakeCommand(raw);
+        AlexAccessibilityService service = instance;
+        if (service != null) {
+            String customAction = AlexWakeWordService.matchCustomCommandAction(service, clean);
+            if ("tiktok_next".equals(customAction) || "tiktok_prev".equals(customAction)
+                    || "youtube_next".equals(customAction) || "youtube_prev".equals(customAction)) {
+                return true;
+            }
+        }
         return isSwipePrevPhrase(clean) || isSwipeNextPhrase(clean) || COUNT_SWIPE_PATTERN.matcher(clean).find();
     }
 
@@ -308,6 +323,17 @@ public final class AlexAccessibilityService extends AccessibilityService {
                 .replaceAll("[!?.…,;:«»\\\"()]+", " ")
                 .replaceAll("\\s+", " ")
                 .trim();
+        AlexAccessibilityService service = instance;
+        if (service != null) {
+            String customAction = AlexWakeWordService.matchCustomCommandAction(service, clean);
+            if ("tiktok_open".equals(customAction) || "youtube_open".equals(customAction)
+                    || "tiktok_close".equals(customAction) || "youtube_close".equals(customAction)
+                    || "tiktok_pause".equals(customAction) || "youtube_pause".equals(customAction)
+                    || "sys_home".equals(customAction) || "sys_back".equals(customAction)
+                    || "sys_recents".equals(customAction)) {
+                return true;
+            }
+        }
         return isHomePhrase(clean) || isBackPhrase(clean) || isRecentsPhrase(clean)
                 || clean.startsWith("открой ") || clean.startsWith("открыть ") || clean.startsWith("открыл ")
                 || clean.startsWith("запусти ") || clean.startsWith("запустить ") || clean.startsWith("запустил ")
@@ -375,9 +401,29 @@ public final class AlexAccessibilityService extends AccessibilityService {
                 || command.startsWith("зайди в ") || command.startsWith("войди в ");
     }
 
+    private static boolean isExecutableCustomAction(String action) {
+        return "tiktok_open".equals(action)
+                || "tiktok_close".equals(action)
+                || "tiktok_next".equals(action)
+                || "tiktok_prev".equals(action)
+                || "tiktok_pause".equals(action)
+                || "youtube_open".equals(action)
+                || "youtube_close".equals(action)
+                || "youtube_next".equals(action)
+                || "youtube_prev".equals(action)
+                || "youtube_pause".equals(action)
+                || "sys_home".equals(action)
+                || "sys_back".equals(action)
+                || "sys_recents".equals(action);
+    }
+
     public static boolean canExecuteCommandFromWake(String raw) {
-        if (instance == null || raw == null || raw.trim().isEmpty()) return false;
+        AlexAccessibilityService service = instance;
+        if (service == null || raw == null || raw.trim().isEmpty()) return false;
         String command = normalizeWakeCommand(raw);
+        if (isExecutableCustomAction(AlexWakeWordService.matchCustomCommandAction(service, command))) {
+            return true;
+        }
         return isDirectWakeAction(command);
     }
 
@@ -385,7 +431,10 @@ public final class AlexAccessibilityService extends AccessibilityService {
         AlexAccessibilityService service = instance;
         if (service == null || raw == null || raw.trim().isEmpty()) return false;
         final String command = normalizeWakeCommand(raw);
-        if (!isDirectWakeAction(command)) {
+        boolean hasCustom = isExecutableCustomAction(
+                AlexWakeWordService.matchCustomCommandAction(service, command)
+        );
+        if (!hasCustom && !isDirectWakeAction(command)) {
             return false;
         }
         service.handler.post(() -> service.handleOverlayVoiceCommand(command, "wake"));
@@ -423,7 +472,8 @@ public final class AlexAccessibilityService extends AccessibilityService {
     private void syncOverlayVisibility() {
         boolean enabled = isFloatingMicEnabled(this);
         boolean insideAlex = getPackageName().equals(currentPackage);
-        if (!enabled || insideAlex) {
+        boolean alexActive = MainActivity.isActivityAlive() || AlexWakeWordService.isRunning();
+        if (!enabled || insideAlex || !alexActive) {
             stopOverlayListening();
             removeOverlayViews();
             return;
@@ -718,8 +768,9 @@ public final class AlexAccessibilityService extends AccessibilityService {
             intent.putExtra(RecognizerIntent.EXTRA_LANGUAGE_PREFERENCE, "ru-RU");
             intent.putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 1);
             intent.putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true);
-            intent.putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 3000L);
-            intent.putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 2200L);
+            intent.putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 6000L);
+            intent.putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 4800L);
+            intent.putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, 2500L);
 
             isListening = true;
             updateFloatingButtonColor();
@@ -766,6 +817,12 @@ public final class AlexAccessibilityService extends AccessibilityService {
 
         String logOrigin = "wake".equals(origin) ? "wake" : "overlay";
         String displayHeard = raw.trim();
+
+        // 0. Пользовательские фразы из раздела «Команды и обучение» имеют высший приоритет.
+        String customAction = AlexWakeWordService.matchCustomCommandAction(this, clean);
+        if (customAction != null && executeCustomAction(customAction, displayHeard, logOrigin)) {
+            return;
+        }
 
         // 1. Системная навигация
         if (isHomePhrase(clean)) {
@@ -878,6 +935,83 @@ public final class AlexAccessibilityService extends AccessibilityService {
         String msg = "Скажите: «пролистни», «назад», «нажми …» или «домой»";
         showStatusPill(msg, 2600);
         AlexWakeWordService.appendWakeLog(this, displayHeard, msg, logOrigin);
+    }
+
+    private boolean executeCustomAction(String action, String displayHeard, String logOrigin) {
+        switch (action) {
+            case "tiktok_open": {
+                resumeMediaIfPausedByAlex(this, false);
+                String launched = launchAppByVoiceQuery("tiktok");
+                String msg = launched != null ? ("Открываю " + launched) : "Не нашёл TikTok";
+                showStatusPill(msg, 1800);
+                AlexWakeWordService.appendWakeLog(this, displayHeard, msg, logOrigin);
+                return true;
+            }
+            case "youtube_open": {
+                resumeMediaIfPausedByAlex(this, false);
+                String launched = launchAppByVoiceQuery("youtube");
+                String msg = launched != null ? ("Открываю " + launched) : "Не нашёл YouTube";
+                showStatusPill(msg, 1800);
+                AlexWakeWordService.appendWakeLog(this, displayHeard, msg, logOrigin);
+                return true;
+            }
+            case "tiktok_close":
+            case "youtube_close":
+            case "sys_home":
+                resumeMediaIfPausedByAlex(this, false);
+                performGlobalAction(GLOBAL_ACTION_HOME);
+                showStatusPill("Закрываю / Домой", 1400);
+                AlexWakeWordService.appendWakeLog(this, displayHeard, "Закрываю / Домой", logOrigin);
+                return true;
+            case "sys_back":
+                resumeMediaIfPausedByAlex(this, false);
+                performGlobalAction(GLOBAL_ACTION_BACK);
+                showStatusPill("Назад", 1400);
+                AlexWakeWordService.appendWakeLog(this, displayHeard, "Назад", logOrigin);
+                return true;
+            case "sys_recents":
+                resumeMediaIfPausedByAlex(this, false);
+                performGlobalAction(GLOBAL_ACTION_RECENTS);
+                showStatusPill("Недавние приложения", 1400);
+                AlexWakeWordService.appendWakeLog(this, displayHeard, "Недавние приложения", logOrigin);
+                return true;
+            case "tiktok_next":
+            case "youtube_next": {
+                resumeMediaIfPausedByAlex(this, !isTikTokPausedByAlex());
+                boolean ok = dispatchSwipe("up", 1);
+                String msg = ok ? "Пролистнул дальше" : "Не удалось пролистнуть";
+                showStatusPill(ok ? "Дальше" : msg, 1300);
+                AlexWakeWordService.appendWakeLog(this, displayHeard, msg, logOrigin);
+                return true;
+            }
+            case "tiktok_prev":
+            case "youtube_prev": {
+                resumeMediaIfPausedByAlex(this, !isTikTokPausedByAlex());
+                boolean ok = dispatchSwipe("down", 1);
+                String msg = ok ? "Пролистнул назад" : "Не удалось пролистнуть";
+                showStatusPill(ok ? "Назад" : msg, 1300);
+                AlexWakeWordService.appendWakeLog(this, displayHeard, msg, logOrigin);
+                return true;
+            }
+            case "tiktok_pause":
+                resumeMediaIfPausedByAlex(this, false);
+                if (isTikTokPackage(currentPackage)) {
+                    dispatchCenterTap();
+                } else {
+                    sendMediaKey(this, KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE);
+                }
+                showStatusPill("Пауза / пуск", 1400);
+                AlexWakeWordService.appendWakeLog(this, displayHeard, "Пауза / пуск", logOrigin);
+                return true;
+            case "youtube_pause":
+                resumeMediaIfPausedByAlex(this, false);
+                sendMediaKey(this, KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE);
+                showStatusPill("Пауза / пуск", 1400);
+                AlexWakeWordService.appendWakeLog(this, displayHeard, "Пауза / пуск", logOrigin);
+                return true;
+            default:
+                return false;
+        }
     }
 
     private void openAlexApp() {

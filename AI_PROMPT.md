@@ -880,3 +880,29 @@ Workflow `.github/workflows/build-golden-dialogue-library.yml` скачивае�
   - `AlexWakeWordService` хранит до 10 записей (`recent_wake_log` в `alex_wake_prefs`) для фоновых команд и команд с плавающей кнопки; `AlexNativeWakeBridge` отдаёт `getRecentWakeLog()` / `clearRecentWakeLog()`.
   - `HomeView.tsx` показывает компактный раскрывающийся блок «История команд (N из 10)» с пометкой источника (`в окне` / `в фоне` / `кнопка`), временем, озвучкой ответа и очисткой; `App.tsx` обновляет журнал при возврате в приложение (`visibilitychange`).
 - **Инварианты:** версия остаётся `0.16.0`; `applicationId`, подпись и `versionCode` не менялись. Аппаратный тест на Redmi Note 8T обязателен после сборки APK в GitHub Actions.
+
+
+## Проводник «Команды и обучение», история до 100 и справка по запросу (0.16.0) — 2026-12-26
+- **«Настройки → Команды и обучение» (`src/utils/commandTraining.ts`, `src/components/CommandTrainingModal.tsx`, `src/components/SettingsView.tsx`):**
+  - Структура папок: **TikTok**, **YouTube**, **Система и другие приложения**, **Справка и базовые функции**.
+  - В каждой команде: описание, готовые встроенные фразы, пользовательские варианты (с удалением), поле ввода и кнопка микрофона (нативный `SpeechRecognizer`) для записи реального вывода распознавания речи; вверху — поиск и живая проверка фразы.
+- **Синхронизация с фоном Android:** `saveCustomCommands()` / `getCustomCommands()` в `AlexNativeWakeBridge`, хранение в `alex_wake_prefs` (`custom_commands`), приоритетный разбор в `AlexWakeWordService` и `AlexAccessibilityService` (`executeCustomAction`).
+- **История до 100 и редактирование ошибок:** `MAX_WAKE_LOG_ITEMS = 100`, `history` до 200 реплик (100 пар), фильтр поиска по истории и кнопка «Исправить» на каждой записи для быстрой привязки ошибочно услышанной фразы к нужной команде.
+- **Справка только по явному запросу:** `isExplicitGuideRequest()` перед вызовом `findOfflineGuide()` в `src/App.tsx`; вводные слова запроса справки очищаются перед поиском.
+- **Инварианты:** версия остаётся `0.16.0`; `applicationId`, подпись и `versionCode` не менялись. Аппаратный тест на Redmi Note 8T обязателен после сборки APK в GitHub Actions.
+
+
+## Тайминги микрофона и подтверждение «Принял» (0.16.0) — 2026-12-26
+- **`AlexWakeWordService.java`:** старт микрофона после «Я слушаю» ускорен (`520 → 260 мс`, `POST_TTS_COOLDOWN_MS`: `250 → 80 мс`, `FOLLOW_UP_RESTART_MS`: `220 → 90 мс`); в `onReadyForSpeech()` при ожидании команды показывается плашка *«Говорите — слушаю…»*; паузы тишины увеличены до `6.5 / 5.0 / 2.5 сек`; для длинных команд, передаваемых в главное окно, звучит и показывается короткое **«Принял»** (без замедления быстрых свайпов и навигации).
+- **`AlexAccessibilityService.java` + `AlexNativeSpeechBridge.java`:** паузы тишины увеличены с `3.0 / 2.2 сек` до `6.0 / 4.8 сек` (`MINIMUM_LENGTH = 2.5 сек`).
+- **Инварианты:** версия остаётся `0.16.0`; `applicationId`, подпись и `versionCode` не менялись. Аппаратный тест на Redmi Note 8T обязателен после сборки APK в GitHub Actions.
+
+
+## Жизненный цикл плавающей кнопки (0.16.0) — 2026-12-26
+- **`AlexAccessibilityService.java` + `MainActivity.java` + `AlexWakeWordService.java`:**
+  - `syncOverlayVisibility()` обязан показывать синюю кнопку микрофона только когда `MainActivity.isActivityAlive() || AlexWakeWordService.isRunning()`.
+  - `requestOverlaySync()` вызывается на старте и завершении `MainActivity` и `AlexWakeWordService`, чтобы кнопка не всплывала поверх других приложений после полного закрытия Алекса.
+- **Инварианты:** версия остаётся `0.16.0`; `applicationId`, подпись и `versionCode` не менялись.
+
+
+

@@ -16,6 +16,7 @@ import {
   Trash2,
   Volume2,
   VolumeX,
+  Wrench,
   X,
 } from 'lucide-react';
 import type {
@@ -25,6 +26,7 @@ import type {
   KnowledgeScope,
   TimerItem,
 } from '../types';
+import { EXECUTABLE_COMMANDS } from '../utils/commandTraining';
 import { RobotMascot } from './RobotMascot';
 
 export interface RecentCommandItem {
@@ -47,6 +49,7 @@ interface HomeViewProps {
   lastUserQuery?: string;
   recentCommands?: RecentCommandItem[];
   onClearRecentCommands?: () => void;
+  onTrainPhraseToCommand?: (commandId: string, phrase: string) => void;
   timers: TimerItem[];
   onChangeActivationMode: (mode: ActivationMode) => void;
   onStartVoice: () => void;
@@ -76,6 +79,7 @@ export function HomeView({
   lastUserQuery,
   recentCommands = [],
   onClearRecentCommands,
+  onTrainPhraseToCommand,
   timers,
   onChangeActivationMode,
   onStartVoice,
@@ -94,6 +98,12 @@ export function HomeView({
   const [teachAnswer, setTeachAnswer] = useState('');
   const [teachSavedHint, setTeachSavedHint] = useState<string | null>(null);
   const [historyOpen, setHistoryOpen] = useState(false);
+  const [editingHistoryId, setEditingHistoryId] = useState<string | null>(null);
+  const [historyTrainedHint, setHistoryTrainedHint] = useState<Record<string, string>>({});
+  const [historySelectedCmd, setHistorySelectedCmd] = useState<string>(
+    EXECUTABLE_COMMANDS[0]?.id ?? 'tiktok_next'
+  );
+  const [historyFilter, setHistoryFilter] = useState('');
   const dictationBaseRef = useRef('');
   const commandInputRef = useRef<HTMLTextAreaElement | null>(null);
 
@@ -484,7 +494,7 @@ export function HomeView({
           </div>
         )}
 
-        {/* История последних команд и ответов (включая то, что услышано в фоне) */}
+        {/* История последних команд и ответов (до 100 записей, включая фон + быстрое исправление ошибок) */}
         {recentCommands.length > 0 && (
           <div className="mt-3 w-full rounded-2xl border border-[#DCEBFF] bg-white">
             <div className="flex items-center justify-between gap-2 px-3.5 py-2.5">
@@ -495,7 +505,7 @@ export function HomeView({
               >
                 <History className="h-4 w-4 shrink-0 text-[#0E7BFF]" />
                 <span className="truncate">
-                  История команд ({Math.min(recentCommands.length, 10)} из 10)
+                  История команд ({Math.min(recentCommands.length, 100)} из 100)
                 </span>
                 {historyOpen ? (
                   <ChevronUp className="ml-auto h-4 w-4 shrink-0 text-[#6B85A6]" />
@@ -506,7 +516,12 @@ export function HomeView({
               {historyOpen && onClearRecentCommands && (
                 <button
                   type="button"
-                  onClick={onClearRecentCommands}
+                  onClick={() => {
+                    setEditingHistoryId(null);
+                    setHistoryTrainedHint({});
+                    setHistoryFilter('');
+                    onClearRecentCommands();
+                  }}
                   aria-label="Очистить историю команд"
                   className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl text-[#6B85A6] hover:bg-[#F3F8FF] hover:text-[#DC2626]"
                 >
@@ -516,51 +531,136 @@ export function HomeView({
             </div>
 
             {historyOpen && (
-              <ul className="max-h-72 divide-y divide-[#EAF2FF] overflow-y-auto border-t border-[#EAF2FF] px-3.5 pb-2">
-                {recentCommands.slice(0, 10).map((item) => {
-                  const timeStr = new Date(item.timestamp).toLocaleTimeString('ru-RU', {
-                    hour: '2-digit',
-                    minute: '2-digit',
-                  });
-                  const originLabel =
-                    item.origin === 'wake'
-                      ? 'в фоне'
-                      : item.origin === 'overlay'
-                        ? 'кнопка'
-                        : 'в окне';
-                  return (
-                    <li key={item.id} className="space-y-1 py-2.5">
-                      <div className="flex items-center justify-between gap-2 text-[11px] text-[#6B85A6]">
-                        <span>
-                          {timeStr} · {originLabel}
-                        </span>
-                        {item.reply && (
-                          <button
-                            type="button"
-                            onClick={() => onSpeakText(item.reply)}
-                            aria-label="Озвучить этот ответ"
-                            className="flex h-7 w-7 items-center justify-center rounded-lg text-[#0E7BFF] hover:bg-[#EAF3FF]"
-                          >
-                            <Volume2 className="h-3.5 w-3.5" />
-                          </button>
-                        )}
-                      </div>
-                      {item.heard && (
-                        <p className="text-xs font-medium text-[#0B2242]">
-                          <span className="text-[#4A6B94]">Вы: </span>
-                          {item.heard}
-                        </p>
-                      )}
-                      {item.reply && (
-                        <p className="text-xs leading-relaxed text-[#31527A]">
-                          <span className="font-medium text-[#0E7BFF]">Алекс: </span>
-                          {item.reply}
-                        </p>
-                      )}
-                    </li>
-                  );
-                })}
-              </ul>
+              <div className="border-t border-[#EAF2FF] px-3.5 pb-2 pt-2">
+                {recentCommands.length > 5 && (
+                  <input
+                    type="text"
+                    value={historyFilter}
+                    onChange={(e) => setHistoryFilter(e.target.value)}
+                    placeholder="Найти в истории…"
+                    className="mb-2 w-full rounded-xl border border-[#DCEBFF] bg-[#F8FBFF] px-3 py-1.5 text-xs text-[#0B2242] placeholder:text-[#8CA3BF] focus:border-[#0E7BFF] focus:outline-none"
+                  />
+                )}
+                <ul className="max-h-96 divide-y divide-[#EAF2FF] overflow-y-auto">
+                  {recentCommands
+                    .slice(0, 100)
+                    .filter((item) => {
+                      const q = historyFilter.trim().toLowerCase();
+                      if (!q) return true;
+                      return (
+                        item.heard.toLowerCase().includes(q) ||
+                        item.reply.toLowerCase().includes(q)
+                      );
+                    })
+                    .map((item) => {
+                      const timeStr = new Date(item.timestamp).toLocaleTimeString('ru-RU', {
+                        hour: '2-digit',
+                        minute: '2-digit',
+                      });
+                      const originLabel =
+                        item.origin === 'wake'
+                          ? 'в фоне'
+                          : item.origin === 'overlay'
+                            ? 'кнопка'
+                            : 'в окне';
+                      const isEditing = editingHistoryId === item.id;
+                      const trainedMsg = historyTrainedHint[item.id];
+                      return (
+                        <li key={item.id} className="space-y-1.5 py-2.5">
+                          <div className="flex items-center justify-between gap-2 text-[11px] text-[#6B85A6]">
+                            <span>
+                              {timeStr} · {originLabel}
+                            </span>
+                            <div className="flex items-center gap-1">
+                              {onTrainPhraseToCommand && item.heard && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setEditingHistoryId(isEditing ? null : item.id)
+                                  }
+                                  className="inline-flex h-7 items-center gap-1 rounded-lg bg-[#F3F8FF] px-2 text-[11px] font-medium text-[#31527A] hover:bg-[#E2F0FF] hover:text-[#0E7BFF]"
+                                >
+                                  <Wrench className="h-3 w-3" />
+                                  Исправить
+                                </button>
+                              )}
+                              {item.reply && (
+                                <button
+                                  type="button"
+                                  onClick={() => onSpeakText(item.reply)}
+                                  aria-label="Озвучить этот ответ"
+                                  className="flex h-7 w-7 items-center justify-center rounded-lg text-[#0E7BFF] hover:bg-[#EAF3FF]"
+                                >
+                                  <Volume2 className="h-3.5 w-3.5" />
+                                </button>
+                              )}
+                            </div>
+                          </div>
+                          {item.heard && (
+                            <p className="text-xs font-medium text-[#0B2242]">
+                              <span className="text-[#4A6B94]">Вы: </span>
+                              {item.heard}
+                            </p>
+                          )}
+                          {item.reply && (
+                            <p className="text-xs leading-relaxed text-[#31527A]">
+                              <span className="font-medium text-[#0E7BFF]">Алекс: </span>
+                              {item.reply}
+                            </p>
+                          )}
+                          {trainedMsg && (
+                            <p className="flex items-center gap-1 text-[11px] font-medium text-[#059669]">
+                              <Check className="h-3 w-3" />
+                              {trainedMsg}
+                            </p>
+                          )}
+                          {isEditing && onTrainPhraseToCommand && item.heard && (
+                            <div className="mt-1.5 space-y-2 rounded-xl border border-[#C9E0FF] bg-[#F5F9FF] p-2.5">
+                              <p className="text-[11px] font-semibold text-[#31527A]">
+                                Привязать «{item.heard}» к команде:
+                              </p>
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                <select
+                                  value={historySelectedCmd}
+                                  onChange={(e) => setHistorySelectedCmd(e.target.value)}
+                                  className="min-w-0 flex-1 rounded-lg border border-[#C9E0FF] bg-white px-2 py-1.5 text-xs text-[#0B2242] focus:border-[#0E7BFF] focus:outline-none"
+                                >
+                                  {EXECUTABLE_COMMANDS.map((cmd) => (
+                                    <option key={cmd.id} value={cmd.id}>
+                                      {cmd.folderId === 'tiktok'
+                                        ? 'TikTok: '
+                                        : cmd.folderId === 'youtube'
+                                          ? 'YouTube: '
+                                          : 'Система: '}
+                                      {cmd.title}
+                                    </option>
+                                  ))}
+                                </select>
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    onTrainPhraseToCommand(historySelectedCmd, item.heard);
+                                    const chosen = EXECUTABLE_COMMANDS.find(
+                                      (c) => c.id === historySelectedCmd
+                                    );
+                                    setHistoryTrainedHint((prev) => ({
+                                      ...prev,
+                                      [item.id]: `Привязано к «${chosen?.title ?? 'команде'}»`,
+                                    }));
+                                    setEditingHistoryId(null);
+                                  }}
+                                  className="rounded-lg bg-[#0E7BFF] px-2.5 py-1.5 text-xs font-semibold text-white hover:bg-[#0066E6]"
+                                >
+                                  Сохранить
+                                </button>
+                              </div>
+                            </div>
+                          )}
+                        </li>
+                      );
+                    })}
+                </ul>
+              </div>
             )}
           </div>
         )}

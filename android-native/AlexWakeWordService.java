@@ -66,7 +66,8 @@ public final class AlexWakeWordService extends Service {
     private static final String KEY_WAKE_VOLUME = "wake_voice_volume";
     private static final String KEY_WAKE_SENSITIVITY = "wake_sensitivity";
     private static final String KEY_RECENT_WAKE_LOG = "recent_wake_log";
-    private static final int MAX_WAKE_LOG_ITEMS = 10;
+    private static final String KEY_CUSTOM_COMMANDS = "custom_commands";
+    private static final int MAX_WAKE_LOG_ITEMS = 100;
 
     private static final String CHANNEL_ID = "alex_wake_channel";
     private static final int NOTIFICATION_ID = 4208;
@@ -75,9 +76,9 @@ public final class AlexWakeWordService extends Service {
     private static final long RESTART_ERROR_MS = 2600L;
     private static final long YIELD_CHECK_MS = 1200L;
     private static final long FOLLOW_UP_WINDOW_MS = 30_000L;
-    private static final long FOLLOW_UP_RESTART_MS = 220L;
+    private static final long FOLLOW_UP_RESTART_MS = 90L;
     private static final long TTS_SAFETY_MS = 15000L;
-    private static final long POST_TTS_COOLDOWN_MS = 250L;
+    private static final long POST_TTS_COOLDOWN_MS = 80L;
     private static final long APP_LAUNCH_REDUCED_LOAD_MS = 15_000L;
     private static final long APP_LAUNCH_RESTART_DELAY_MS = 1_800L;
 
@@ -253,11 +254,64 @@ public final class AlexWakeWordService extends Service {
         }
     }
 
+    public static synchronized void saveCustomCommandsJson(Context context, String json) {
+        if (context == null) return;
+        String safe = (json != null && !json.trim().isEmpty()) ? json.trim() : "[]";
+        try {
+            // Проверяем, что строка — валидный JSON-массив, прежде чем сохранять.
+            new JSONArray(safe);
+            prefs(context).edit().putString(KEY_CUSTOM_COMMANDS, safe).apply();
+        } catch (Throwable ignored) {
+        }
+    }
+
+    public static synchronized String getCustomCommandsJson(Context context) {
+        if (context == null) return "[]";
+        try {
+            String raw = prefs(context).getString(KEY_CUSTOM_COMMANDS, "[]");
+            return raw != null && !raw.isEmpty() ? raw : "[]";
+        } catch (Throwable ignored) {
+            return "[]";
+        }
+    }
+
+    public static String matchCustomCommandAction(Context context, String rawText) {
+        if (context == null || rawText == null || rawText.trim().isEmpty()) return null;
+        String full = rawText.toLowerCase(Locale.ROOT)
+                .replace('ё', 'е')
+                .replaceAll("[!?.…,;:«»\"()]+", " ")
+                .replaceAll("\\s+", " ")
+                .trim();
+        if (full.isEmpty()) return null;
+        String stripped = full.replaceFirst("^(?:алекс|алексей|эй|привет|ну|давай|а ну|пожалуйста|слушай)\\s+", "").trim();
+        try {
+            JSONArray arr = new JSONArray(getCustomCommandsJson(context));
+            for (int i = 0; i < arr.length(); i++) {
+                JSONObject obj = arr.optJSONObject(i);
+                if (obj == null) continue;
+                String phrase = obj.optString("phrase", "")
+                        .toLowerCase(Locale.ROOT)
+                        .replace('ё', 'е')
+                        .replaceAll("[!?.…,;:«»\"()]+", " ")
+                        .replaceAll("\\s+", " ")
+                        .trim();
+                String action = obj.optString("action", "").trim();
+                if (phrase.isEmpty() || action.isEmpty()) continue;
+                if (full.equals(phrase) || stripped.equals(phrase)) {
+                    return action;
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        return null;
+    }
+
     @Override
     public void onCreate() {
         super.onCreate();
         running = true;
         activeInstance = this;
+        AlexAccessibilityService.requestOverlaySync();
         audioManager = (AudioManager) getSystemService(Context.AUDIO_SERVICE);
         AlexNativeTtsBridge.preloadWakeVoice(this, getWakeVoice(this));
         createNotificationChannel();
@@ -293,6 +347,7 @@ public final class AlexWakeWordService extends Service {
     public void onDestroy() {
         running = false;
         if (activeInstance == this) activeInstance = null;
+        AlexAccessibilityService.requestOverlaySync();
         awaitingTts = false;
         followUpUntilMs = 0L;
         releaseAudioFocus();
@@ -307,6 +362,7 @@ public final class AlexWakeWordService extends Service {
 
     private void stopSelfCleanly() {
         running = false;
+        AlexAccessibilityService.requestOverlaySync();
         releaseAudioFocus();
         mainHandler.removeCallbacksAndMessages(null);
         destroyRecognizer();
@@ -674,6 +730,9 @@ public final class AlexWakeWordService extends Service {
                 @Override
                 public void onReadyForSpeech(Bundle params) {
                     isListening = true;
+                    if (isInFollowUp()) {
+                        AlexAccessibilityService.showOverlayHint("Говорите — слушаю…", 2000L);
+                    }
                 }
 
                 @Override
@@ -752,7 +811,9 @@ public final class AlexWakeWordService extends Service {
                                 if (possible.isEmpty()) continue;
                                 if (fallbackFirst.isEmpty()) fallbackFirst = possible;
                                 String norm = normalizeWakeText(possible);
-                                if (isUnloadModelCommand(norm)
+                                String customAct = matchCustomCommandAction(AlexWakeWordService.this, possible);
+                                if (customAct != null
+                                        || isUnloadModelCommand(norm)
                                         || isStandbyCommand(norm)
                                         || AlexAccessibilityService.canExecuteCommandFromWake(possible)) {
                                     bestMatch = possible;
@@ -805,10 +866,10 @@ public final class AlexWakeWordService extends Service {
             intent.putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true);
             intent.putExtra(RecognizerIntent.EXTRA_MAX_RESULTS, 3);
             intent.putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true);
-            // Комфортная пауза, чтобы микрофон не обрывался, пока пользователь думает.
-            intent.putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 5200L);
-            intent.putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 4000L);
-            intent.putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, 1500L);
+            // Увеличенная пауза, чтобы пользователь успевал подумать и договорить длинную фразу.
+            intent.putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_COMPLETE_SILENCE_LENGTH_MILLIS, 6500L);
+            intent.putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_POSSIBLY_COMPLETE_SILENCE_LENGTH_MILLIS, 5000L);
+            intent.putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, 2500L);
 
             isListening = true;
             recognizer.startListening(intent);
@@ -945,7 +1006,7 @@ public final class AlexWakeWordService extends Service {
         requestTransientDuckFocus();
         playWakeChime(true);
         AlexAccessibilityService.pauseActiveMediaIfPlaying(this);
-        // Сначала сигнал и автопауза, затем подтверждение выбранным голосом; микрофон включается сразу после фразы.
+        // Сначала короткий сигнал и автопауза, затем подтверждение и почти мгновенный старт микрофона.
         mainHandler.postDelayed(() -> speakAckAndThen("Я слушаю", () -> {
             if (!running || !isEnabled(this)) {
                 AlexAccessibilityService.resumeMediaIfPausedByAlex(this, true);
@@ -954,7 +1015,7 @@ public final class AlexWakeWordService extends Service {
             followUpUntilMs = System.currentTimeMillis() + FOLLOW_UP_WINDOW_MS;
             mainHandler.postDelayed(followUpExpiryResumeRunnable, FOLLOW_UP_WINDOW_MS + 1200L);
             ensureListeningLoop();
-        }), 520L);
+        }), 260L);
     }
 
     private void handleWakeActivation(String command) {
@@ -962,15 +1023,17 @@ public final class AlexWakeWordService extends Service {
         releaseAudioFocus();
         String safeCmd = command != null ? command.trim() : "";
 
+        String customAction = !safeCmd.isEmpty() ? matchCustomCommandAction(this, safeCmd) : null;
+
         // 1. Прямые команды управления питанием / памятью работают мгновенно даже при блокировке.
-        if (isUnloadModelCommand(safeCmd)) {
+        if (isUnloadModelCommand(safeCmd) || "sys_unload_model".equals(customAction)) {
             appendWakeLog(this, safeCmd, "Останавливаю модель и освобождаю память", "wake");
             AlexAccessibilityService.resumeMediaIfPausedByAlex(this, true);
             AlexNativeLlmBridge.unloadActiveModel();
             openMainActivity(false, "останови модель");
             return;
         }
-        if (isStandbyCommand(safeCmd)) {
+        if (isStandbyCommand(safeCmd) || "sys_standby".equals(customAction)) {
             appendWakeLog(this, safeCmd, "Перехожу в ждущий режим", "wake");
             AlexAccessibilityService.resumeMediaIfPausedByAlex(this, false);
             AlexNativeLlmBridge.unloadActiveModel();
@@ -1010,11 +1073,15 @@ public final class AlexWakeWordService extends Service {
         }
 
         // 4. Внутри самого Алекса или при голом вызове передаём команду на главный экран.
+        //    Для непустой длинной команды говорим короткое «Принял», чтобы было ясно, что речь пошла в обработку.
+        AlexAccessibilityService.resumeMediaIfPausedByAlex(this, false);
         if (!safeCmd.isEmpty()) {
             appendWakeLog(this, safeCmd, "Открыто в главном окне Алекса", "wake");
+            AlexAccessibilityService.showOverlayHint("Принял", 1500L);
+            speakAckAndThen("Принял", () -> openMainActivity(false, safeCmd));
+            return;
         }
-        AlexAccessibilityService.resumeMediaIfPausedByAlex(this, false);
-        openMainActivity(safeCmd.isEmpty(), safeCmd);
+        openMainActivity(true, safeCmd);
     }
 
     private boolean isScreenLocked() {
