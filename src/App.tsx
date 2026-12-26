@@ -1364,6 +1364,10 @@ export function App() {
       setScanStatusText('Не удалось включить поиск Wi-Fi. Проверьте разрешения.');
       return;
     }
+    if (scanTimerRef.current !== null) {
+      window.clearTimeout(scanTimerRef.current);
+      scanTimerRef.current = null;
+    }
     setIsWifiDiscoveryEnabled(true);
     setIsWifiScanning(true);
     setScanStatusText('Поиск помощников включён. Выключите переключатель, чтобы остановить поиск.');
@@ -1414,7 +1418,20 @@ export function App() {
             p.id === peerId ? { ...p, pairStatus: 'pending_out' } : p
           ),
         }));
-        setScanStatusText(`Запрос на подключение отправлен помощнику ${target.assistantName}.`);
+        setScanStatusText(`Запрос отправляется помощнику ${target.assistantName}…`);
+        window.setTimeout(() => {
+          if (pendingPairRequestsRef.current.get(peerId) !== requestId) return;
+          pendingPairRequestsRef.current.delete(peerId);
+          setState((prev) => ({
+            ...prev,
+            peers: prev.peers.map((p) =>
+              p.id === peerId && p.pairStatus === 'pending_out'
+                ? { ...p, pairStatus: undefined }
+                : p
+            ),
+          }));
+          setScanStatusText(`Нет подтверждения от ${target.assistantName}. Проверьте, что второй телефон открыт и принимает запросы по Wi-Fi.`);
+        }, 20000);
       } else {
         pendingPairRequestsRef.current.delete(peerId);
         setScanStatusText(`Не удалось отправить запрос помощнику ${target.assistantName}. Проверьте связь и повторите поиск.`);
