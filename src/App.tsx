@@ -47,6 +47,7 @@ import {
   connectNativeWifiDirectPeer,
   disconnectNativeWifiDirect,
   discoverNativeWifiPeers,
+  stopNativeWifiDiscovery,
   getNativeWifiLocalAddress,
   isNativeFileStreamAvailable,
   isNativeWifiAvailable,
@@ -189,6 +190,7 @@ export function App() {
     null
   );
   const [isWifiScanning, setIsWifiScanning] = useState(false);
+  const [isWifiDiscoveryEnabled, setIsWifiDiscoveryEnabled] = useState(false);
   const [p2pPeers, setP2pPeers] = useState<WifiP2pPeerInfo[]>([]);
   const [p2pConnected, setP2pConnected] = useState(false);
   const [incomingPairRequest, setIncomingPairRequest] = useState<{
@@ -627,7 +629,7 @@ export function App() {
 
   // Запуск локального Wi-Fi-сервера в Android APK и подписка на входящие пакеты
   useEffect(() => {
-    if (!isNativeWifiAvailable() || !state.settings.wifiListening) {
+    if (!isNativeWifiAvailable()) {
       stopNativeWifiServer();
       setLocalWifiAddress(null);
       return;
@@ -1302,7 +1304,6 @@ export function App() {
     };
   }, [
     activeDevice,
-    state.settings.wifiListening,
     state.settings.micEnabled,
     state.settings.speakerEnabled,
     upsertDiscoveredPeer,
@@ -1310,10 +1311,6 @@ export function App() {
   ]);
 
   const handleScanWifi = useCallback(() => {
-    if (!state.settings.wifiListening) {
-      setScanStatusText('Сначала включите «Приём сообщений по Wi-Fi» в настройках.');
-      return;
-    }
     if (!isNativeWifiAvailable()) {
       setScanStatusText(
         'В браузере Wi-Fi Direct и поиск телефонов рядом ограничены. Полный поиск без роутера работает в Android APK.'
@@ -1329,6 +1326,7 @@ export function App() {
     }
     scanTimerRef.current = window.setTimeout(() => {
       setIsWifiScanning(false);
+      stopNativeWifiDiscovery();
       scanTimerRef.current = null;
     }, 12000);
     const p2pStarted = startNativeWifiDirectDiscovery();
@@ -1338,7 +1336,37 @@ export function App() {
         ? 'Ищу помощника рядом (напрямую по Wi-Fi Direct и в домашней сети)… Включите тот же поиск на втором телефоне.'
         : 'Не удалось запустить поиск в Wi-Fi. Проверьте разрешения и включённый Wi-Fi.'
     );
-  }, [state.settings.wifiListening, activeDevice]);
+  }, [activeDevice]);
+
+  const handleToggleWifiDiscovery = useCallback(() => {
+    if (isWifiDiscoveryEnabled) {
+      stopNativeWifiDiscovery();
+      setIsWifiDiscoveryEnabled(false);
+      setIsWifiScanning(false);
+      if (scanTimerRef.current !== null) {
+        window.clearTimeout(scanTimerRef.current);
+        scanTimerRef.current = null;
+      }
+      return;
+    }
+    if (!isNativeWifiAvailable()) {
+      setScanStatusText('Поиск помощников рядом доступен в установленном Android APK.');
+      return;
+    }
+    startNativeWifiServer(activeDevice);
+    const started = discoverNativeWifiPeers();
+    if (!started) {
+      setScanStatusText('Не удалось включить поиск Wi-Fi. Проверьте разрешения.');
+      return;
+    }
+    if (scanTimerRef.current !== null) {
+      window.clearTimeout(scanTimerRef.current);
+      scanTimerRef.current = null;
+    }
+    setIsWifiDiscoveryEnabled(true);
+    setIsWifiScanning(true);
+    setScanStatusText('Поиск помощников включён. Выключите переключатель, чтобы остановить поиск.');
+  }, [isWifiDiscoveryEnabled, activeDevice]);
 
   const handleConnectDirectPeer = useCallback((deviceAddress: string) => {
     const ok = connectNativeWifiDirectPeer(deviceAddress);
@@ -3576,6 +3604,8 @@ export function App() {
             isNativeWifi={isNativeWifiAvailable()}
             isNativeFileStream={isNativeFileStreamAvailable()}
             isScanning={isWifiScanning}
+            isWifiDiscoveryEnabled={isWifiDiscoveryEnabled}
+            onToggleWifiDiscovery={handleToggleWifiDiscovery}
             p2pPeers={p2pPeers}
             p2pConnected={p2pConnected}
             onConnectDirectPeer={handleConnectDirectPeer}

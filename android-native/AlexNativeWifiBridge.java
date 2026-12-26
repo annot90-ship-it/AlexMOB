@@ -262,8 +262,6 @@ public final class AlexNativeWifiBridge {
         if (serverRunning.get() && serverSocket != null && !serverSocket.isClosed()) {
             updateOwnDeviceJsonWithPort();
             registerNsdService();
-            startUdpDiscoveryListener();
-            sendUdpBeaconBurst();
             return true;
         }
         executor.execute(() -> {
@@ -296,8 +294,6 @@ public final class AlexNativeWifiBridge {
                 String vpnNote = isVpnActive() ? " (включён VPN — может мешать связи!)" : "";
                 dispatchEvent("status", "Локальный Wi-Fi сервер запущен: " + (ip.isEmpty() ? "ожидание сети" : ip) + ":" + serverPort + vpnNote, "");
                 registerNsdService();
-                startUdpDiscoveryListener();
-                sendUdpBeaconBurst();
 
                 while (serverRunning.get() && serverSocket != null && !serverSocket.isClosed()) {
                     try {
@@ -314,6 +310,22 @@ public final class AlexNativeWifiBridge {
             }
         });
         return true;
+    }
+
+    @JavascriptInterface
+    public void stopDiscovery() {
+        stopDiscoveryOnly();
+        stopUdpListener();
+        if (p2pManager != null && p2pChannel != null && hasWifiDirectPermission()) {
+            try {
+                p2pManager.stopPeerDiscovery(p2pChannel, new WifiP2pManager.ActionListener() {
+                    @Override public void onSuccess() { }
+                    @Override public void onFailure(int reason) { }
+                });
+            } catch (Throwable ignored) {
+            }
+        }
+        dispatchEvent("status", "Поиск помощников выключен. Приём входящих запросов остаётся доступен.", "");
     }
 
     @JavascriptInterface
@@ -512,7 +524,14 @@ public final class AlexNativeWifiBridge {
                 writer.flush();
 
                 BufferedReader reader = new BufferedReader(new InputStreamReader(socket.getInputStream(), StandardCharsets.UTF_8));
-                reader.readLine();
+                String ackLine = reader.readLine();
+                if (ackLine == null || ackLine.trim().isEmpty()) {
+                    throw new IllegalStateException("Второй телефон не подтвердил приём пакета");
+                }
+                JSONObject ack = new JSONObject(ackLine);
+                if (!ack.optBoolean("ok", false)) {
+                    throw new IllegalStateException(ack.optString("error", "Второй телефон отклонил пакет"));
+                }
             } catch (Throwable t) {
                 dispatchEvent("error", "Ошибка отправки по Wi-Fi (" + cleanIp + "): " + describeNetworkError(t, vpn), cleanIp);
             } finally {
