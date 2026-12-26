@@ -62,6 +62,20 @@ public final class AlexNativeWakeBridge {
     }
 
     @JavascriptInterface
+    public String getRecentWakeLog() {
+        Activity activity = activityRef.get();
+        return activity != null ? AlexWakeWordService.getRecentWakeLogJson(activity) : "[]";
+    }
+
+    @JavascriptInterface
+    public void clearRecentWakeLog() {
+        Activity activity = activityRef.get();
+        if (activity != null) {
+            AlexWakeWordService.clearRecentWakeLog(activity);
+        }
+    }
+
+    @JavascriptInterface
     public boolean configure(boolean enabled, String wakeWord, boolean chargingOnly, String voiceId, float voiceVolume) {
         Activity activity = activityRef.get();
         if (activity == null) return false;

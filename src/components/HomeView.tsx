@@ -2,6 +2,9 @@ import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 
 import {
   BookmarkCheck,
   Check,
+  ChevronDown,
+  ChevronUp,
+  History,
   Info,
   Loader2,
   Lock,
@@ -10,6 +13,7 @@ import {
   PencilLine,
   Send,
   Share2,
+  Trash2,
   Volume2,
   VolumeX,
   X,
@@ -23,6 +27,14 @@ import type {
 } from '../types';
 import { RobotMascot } from './RobotMascot';
 
+export interface RecentCommandItem {
+  id: string;
+  heard: string;
+  reply: string;
+  timestamp: number;
+  origin: 'app' | 'wake' | 'overlay';
+}
+
 interface HomeViewProps {
   activeDevice: DeviceProfile;
   activationMode: ActivationMode;
@@ -33,6 +45,8 @@ interface HomeViewProps {
   speechNotice?: string | null;
   lastAssistantEntry?: ConversationEntry;
   lastUserQuery?: string;
+  recentCommands?: RecentCommandItem[];
+  onClearRecentCommands?: () => void;
   timers: TimerItem[];
   onChangeActivationMode: (mode: ActivationMode) => void;
   onStartVoice: () => void;
@@ -60,6 +74,8 @@ export function HomeView({
   speechNotice,
   lastAssistantEntry,
   lastUserQuery,
+  recentCommands = [],
+  onClearRecentCommands,
   timers,
   onChangeActivationMode,
   onStartVoice,
@@ -77,6 +93,7 @@ export function HomeView({
   const [teachMode, setTeachMode] = useState<'none' | 'confirm' | 'edit'>('none');
   const [teachAnswer, setTeachAnswer] = useState('');
   const [teachSavedHint, setTeachSavedHint] = useState<string | null>(null);
+  const [historyOpen, setHistoryOpen] = useState(false);
   const dictationBaseRef = useRef('');
   const commandInputRef = useRef<HTMLTextAreaElement | null>(null);
 
@@ -463,6 +480,87 @@ export function HomeView({
                   </div>
                 )}
               </div>
+            )}
+          </div>
+        )}
+
+        {/* История последних команд и ответов (включая то, что услышано в фоне) */}
+        {recentCommands.length > 0 && (
+          <div className="mt-3 w-full rounded-2xl border border-[#DCEBFF] bg-white">
+            <div className="flex items-center justify-between gap-2 px-3.5 py-2.5">
+              <button
+                type="button"
+                onClick={() => setHistoryOpen((prev) => !prev)}
+                className="flex min-w-0 flex-1 items-center gap-2 text-left text-xs font-semibold text-[#31527A]"
+              >
+                <History className="h-4 w-4 shrink-0 text-[#0E7BFF]" />
+                <span className="truncate">
+                  История команд ({Math.min(recentCommands.length, 10)} из 10)
+                </span>
+                {historyOpen ? (
+                  <ChevronUp className="ml-auto h-4 w-4 shrink-0 text-[#6B85A6]" />
+                ) : (
+                  <ChevronDown className="ml-auto h-4 w-4 shrink-0 text-[#6B85A6]" />
+                )}
+              </button>
+              {historyOpen && onClearRecentCommands && (
+                <button
+                  type="button"
+                  onClick={onClearRecentCommands}
+                  aria-label="Очистить историю команд"
+                  className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl text-[#6B85A6] hover:bg-[#F3F8FF] hover:text-[#DC2626]"
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                </button>
+              )}
+            </div>
+
+            {historyOpen && (
+              <ul className="max-h-72 divide-y divide-[#EAF2FF] overflow-y-auto border-t border-[#EAF2FF] px-3.5 pb-2">
+                {recentCommands.slice(0, 10).map((item) => {
+                  const timeStr = new Date(item.timestamp).toLocaleTimeString('ru-RU', {
+                    hour: '2-digit',
+                    minute: '2-digit',
+                  });
+                  const originLabel =
+                    item.origin === 'wake'
+                      ? 'в фоне'
+                      : item.origin === 'overlay'
+                        ? 'кнопка'
+                        : 'в окне';
+                  return (
+                    <li key={item.id} className="space-y-1 py-2.5">
+                      <div className="flex items-center justify-between gap-2 text-[11px] text-[#6B85A6]">
+                        <span>
+                          {timeStr} · {originLabel}
+                        </span>
+                        {item.reply && (
+                          <button
+                            type="button"
+                            onClick={() => onSpeakText(item.reply)}
+                            aria-label="Озвучить этот ответ"
+                            className="flex h-7 w-7 items-center justify-center rounded-lg text-[#0E7BFF] hover:bg-[#EAF3FF]"
+                          >
+                            <Volume2 className="h-3.5 w-3.5" />
+                          </button>
+                        )}
+                      </div>
+                      {item.heard && (
+                        <p className="text-xs font-medium text-[#0B2242]">
+                          <span className="text-[#4A6B94]">Вы: </span>
+                          {item.heard}
+                        </p>
+                      )}
+                      {item.reply && (
+                        <p className="text-xs leading-relaxed text-[#31527A]">
+                          <span className="font-medium text-[#0E7BFF]">Алекс: </span>
+                          {item.reply}
+                        </p>
+                      )}
+                    </li>
+                  );
+                })}
+              </ul>
             )}
           </div>
         )}

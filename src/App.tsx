@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Home, MessageCircle, Settings } from 'lucide-react';
 import { CallOverlay } from './components/CallOverlay';
 import { ChatView } from './components/ChatView';
-import { HomeView } from './components/HomeView';
+import { HomeView, type RecentCommandItem } from './components/HomeView';
 import { InfoModal } from './components/InfoModal';
 import { SettingsView } from './components/SettingsView';
 import {
@@ -37,11 +37,14 @@ import {
 } from './utils/accessibility';
 import { generateLocalReply, unloadLocalModel } from './utils/nativeLlm';
 import {
+  clearRecentNativeWakeLog,
   configureNativeWake,
   enterNativeStandby,
+  getRecentNativeWakeLog,
   isNativeWakeAvailable,
   isNativeWakeChargingOnly,
   subscribeWakeEvents,
+  type NativeWakeLogItem,
 } from './utils/wake';
 import {
   createAssistantRuntime,
@@ -96,6 +99,26 @@ export function App() {
   const [scanStatusText, setScanStatusText] = useState<string | null>(null);
   const [isThinking, setIsThinking] = useState(false);
   const [lastUserQuery, setLastUserQuery] = useState<string>('');
+  const [wakeLog, setWakeLog] = useState<NativeWakeLogItem[]>(() =>
+    getRecentNativeWakeLog()
+  );
+
+  const refreshWakeLog = useCallback(() => {
+    setWakeLog(getRecentNativeWakeLog());
+  }, []);
+
+  useEffect(() => {
+    refreshWakeLog();
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') {
+        refreshWakeLog();
+      }
+    };
+    document.addEventListener('visibilitychange', onVisible);
+    return () => {
+      document.removeEventListener('visibilitychange', onVisible);
+    };
+  }, [refreshWakeLog]);
 
   useEffect(() => {
     initializeKnowledgeStore()
@@ -296,6 +319,7 @@ export function App() {
   // Подписка на события пробуждения из фоновой службы AlexWakeWordService
   useEffect(() => {
     return subscribeWakeEvents((type, command) => {
+      refreshWakeLog();
       if (type === 'command' && command.trim()) {
         handleCommandRef.current(command);
         return;
@@ -305,7 +329,7 @@ export function App() {
         startVoiceRef.current();
       }
     });
-  }, []);
+  }, [refreshWakeLog]);
 
   const appendHistory = useCallback(
     (entry: Omit<ConversationEntry, 'id' | 'timestamp'>) => {
@@ -1532,6 +1556,75 @@ export function App() {
 
   const lastAssistantEntry = state.history.find((h) => h.role === 'assistant');
 
+  const recentCommands = useMemo<RecentCommandItem[]>(() => {
+    const appItems: RecentCommandItem[] = [];
+    const chronological = [...state.history].reverse();
+    let pendingUser: ConversationEntry | null = null;
+
+    for (const entry of chronological) {
+      if (entry.role === 'user') {
+        if (pendingUser) {
+          appItems.push({
+            id: pendingUser.id,
+            heard: pendingUser.text,
+            reply: '',
+            timestamp: pendingUser.timestamp,
+            origin: 'app',
+          });
+        }
+        pendingUser = entry;
+      } else {
+        appItems.push({
+          id: entry.id,
+          heard: pendingUser?.text ?? '',
+          reply: entry.text,
+          timestamp: entry.timestamp,
+          origin: 'app',
+        });
+        pendingUser = null;
+      }
+    }
+    if (pendingUser) {
+      appItems.push({
+        id: pendingUser.id,
+        heard: pendingUser.text,
+        reply: '',
+        timestamp: pendingUser.timestamp,
+        origin: 'app',
+      });
+    }
+
+    const filteredWake: RecentCommandItem[] = wakeLog
+      .filter((w) => {
+        if (w.reply !== 'Открыто в главном окне Алекса') return true;
+        const wHeard = w.heard.trim().toLowerCase();
+        return !appItems.some(
+          (a) =>
+            a.heard.trim().toLowerCase() === wHeard &&
+            Math.abs(a.timestamp - w.timestamp) < 15_000
+        );
+      })
+      .map((w) => ({
+        id: w.id,
+        heard: w.heard,
+        reply: w.reply,
+        timestamp: w.timestamp,
+        origin: w.origin,
+      }));
+
+    return [...appItems, ...filteredWake]
+      .sort((a, b) => b.timestamp - a.timestamp)
+      .slice(0, 10);
+  }, [state.history, wakeLog]);
+
+  const handleClearRecentCommands = useCallback(() => {
+    conversationHistoryRef.current = [];
+    clearRecentNativeWakeLog();
+    setWakeLog([]);
+    setLastUserQuery('');
+    setState((prev) => ({ ...prev, history: [] }));
+  }, []);
+
   const calleePeer = activeCall
     ? state.peers.find((d) => d.id === activeCall.toDeviceId) ?? activeDevice
     : null;
@@ -1596,6 +1689,8 @@ export function App() {
             speechNotice={speechNotice}
             lastAssistantEntry={lastAssistantEntry}
             lastUserQuery={lastUserQuery}
+            recentCommands={recentCommands}
+            onClearRecentCommands={handleClearRecentCommands}
             timers={state.timers}
             onChangeActivationMode={(mode) =>
               handleUpdateSettings({ activationMode: mode })

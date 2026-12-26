@@ -1,6 +1,7 @@
 package com.alexmob.assistant;
 
 import android.Manifest;
+import android.app.KeyguardManager;
 import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
@@ -33,6 +34,9 @@ import android.speech.tts.UtteranceProgressListener;
 import androidx.core.app.NotificationCompat;
 import androidx.core.content.ContextCompat;
 
+import org.json.JSONArray;
+import org.json.JSONObject;
+
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.Locale;
@@ -61,6 +65,8 @@ public final class AlexWakeWordService extends Service {
     private static final String KEY_VOICE = "wake_voice";
     private static final String KEY_WAKE_VOLUME = "wake_voice_volume";
     private static final String KEY_WAKE_SENSITIVITY = "wake_sensitivity";
+    private static final String KEY_RECENT_WAKE_LOG = "recent_wake_log";
+    private static final int MAX_WAKE_LOG_ITEMS = 10;
 
     private static final String CHANNEL_ID = "alex_wake_channel";
     private static final int NOTIFICATION_ID = 4208;
@@ -200,6 +206,51 @@ public final class AlexWakeWordService extends Service {
     private static SharedPreferences prefs(Context context) {
         return context.getApplicationContext()
                 .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+    }
+
+    public static synchronized void appendWakeLog(Context context, String heard, String reply, String origin) {
+        if (context == null) return;
+        String safeHeard = heard != null ? heard.trim() : "";
+        String safeReply = reply != null ? reply.trim() : "";
+        if (safeHeard.isEmpty() && safeReply.isEmpty()) return;
+        try {
+            JSONArray next = new JSONArray();
+            JSONObject entry = new JSONObject();
+            long now = System.currentTimeMillis();
+            entry.put("id", "wake-" + now + "-" + (int) (Math.random() * 10000));
+            entry.put("heard", safeHeard);
+            entry.put("reply", safeReply);
+            entry.put("timestamp", now);
+            entry.put("origin", "overlay".equals(origin) ? "overlay" : "wake");
+            next.put(entry);
+
+            String existingRaw = prefs(context).getString(KEY_RECENT_WAKE_LOG, "[]");
+            JSONArray existing = new JSONArray(existingRaw != null ? existingRaw : "[]");
+            for (int i = 0; i < existing.length() && next.length() < MAX_WAKE_LOG_ITEMS; i++) {
+                JSONObject item = existing.optJSONObject(i);
+                if (item != null) next.put(item);
+            }
+            prefs(context).edit().putString(KEY_RECENT_WAKE_LOG, next.toString()).apply();
+        } catch (Throwable ignored) {
+        }
+    }
+
+    public static synchronized String getRecentWakeLogJson(Context context) {
+        if (context == null) return "[]";
+        try {
+            String raw = prefs(context).getString(KEY_RECENT_WAKE_LOG, "[]");
+            return raw != null && !raw.isEmpty() ? raw : "[]";
+        } catch (Throwable ignored) {
+            return "[]";
+        }
+    }
+
+    public static synchronized void clearRecentWakeLog(Context context) {
+        if (context == null) return;
+        try {
+            prefs(context).edit().putString(KEY_RECENT_WAKE_LOG, "[]").apply();
+        } catch (Throwable ignored) {
+        }
     }
 
     @Override
@@ -692,12 +743,23 @@ public final class AlexWakeWordService extends Service {
                         if (isInFollowUp()) {
                             wakeHandledThisCycle = true;
                             followUpUntilMs = 0L;
-                            String commandToRun = "";
+                            String bestMatch = null;
+                            String fallbackFirst = "";
                             for (String candidate : matches) {
+                                if (candidate == null) continue;
                                 String stripped = extractCommandIfWakeWord(candidate, getWakeWord(AlexWakeWordService.this));
-                                String possible = stripped != null ? stripped : candidate.trim();
-                                if (possible.length() > commandToRun.length()) commandToRun = possible;
+                                String possible = (stripped != null ? stripped : candidate).trim();
+                                if (possible.isEmpty()) continue;
+                                if (fallbackFirst.isEmpty()) fallbackFirst = possible;
+                                String norm = normalizeWakeText(possible);
+                                if (isUnloadModelCommand(norm)
+                                        || isStandbyCommand(norm)
+                                        || AlexAccessibilityService.canExecuteCommandFromWake(possible)) {
+                                    bestMatch = possible;
+                                    break;
+                                }
                             }
+                            String commandToRun = bestMatch != null ? bestMatch : fallbackFirst;
                             if (commandToRun.isEmpty()) {
                                 handleBareWakeWithAck();
                             } else {
@@ -902,12 +964,14 @@ public final class AlexWakeWordService extends Service {
 
         // 1. Прямые команды управления питанием / памятью работают мгновенно даже при блокировке.
         if (isUnloadModelCommand(safeCmd)) {
+            appendWakeLog(this, safeCmd, "Останавливаю модель и освобождаю память", "wake");
             AlexAccessibilityService.resumeMediaIfPausedByAlex(this, true);
             AlexNativeLlmBridge.unloadActiveModel();
             openMainActivity(false, "останови модель");
             return;
         }
         if (isStandbyCommand(safeCmd)) {
+            appendWakeLog(this, safeCmd, "Перехожу в ждущий режим", "wake");
             AlexAccessibilityService.resumeMediaIfPausedByAlex(this, false);
             AlexNativeLlmBridge.unloadActiveModel();
             AlexAccessibilityService.setFloatingMicEnabled(this, false);
@@ -916,7 +980,7 @@ public final class AlexWakeWordService extends Service {
             return;
         }
 
-        // 2. Короткие команды управления экраном (пролистни, нажми, домой, выйди)
+        // 2. Короткие команды управления экраном (пролистни, нажми, домой, выйди, открой)
         //    выполняются сразу поверх открытого приложения (например, TikTok).
         if (!safeCmd.isEmpty() && AlexAccessibilityService.executeCommandFromWake(safeCmd)) {
             boolean isSwipe = AlexAccessibilityService.isSwipeWakeCommand(safeCmd);
@@ -929,9 +993,37 @@ public final class AlexWakeWordService extends Service {
             return;
         }
 
-        // 3. Остальные команды или просто вызов «Алекс» пробуждают и открывают MainActivity.
+        // 3. Если пользователь сейчас в другом приложении (например, TikTok) или экран заблокирован,
+        //    НЕ выкидываем его на главный экран Алекса — отвечаем прямо в фоне короткой фразой и подсказкой.
+        if (!safeCmd.isEmpty() && (AlexAccessibilityService.isInAnotherApp() || isScreenLocked())) {
+            String shortCmd = safeCmd.length() > 60 ? safeCmd.substring(0, 60) + "…" : safeCmd;
+            String reply = "Не понял команду: " + shortCmd + ". Скажите короче: дальше, назад или домой.";
+            appendWakeLog(this, safeCmd, reply, "wake");
+            AlexAccessibilityService.showOverlayHint("Не понял: «" + shortCmd + "»", 3200L);
+            speakAckAndThen(reply, () -> {
+                AlexAccessibilityService.resumeMediaIfPausedByAlex(this, true);
+                if (running && isEnabled(this)) {
+                    scheduleRestart(400L);
+                }
+            });
+            return;
+        }
+
+        // 4. Внутри самого Алекса или при голом вызове передаём команду на главный экран.
+        if (!safeCmd.isEmpty()) {
+            appendWakeLog(this, safeCmd, "Открыто в главном окне Алекса", "wake");
+        }
         AlexAccessibilityService.resumeMediaIfPausedByAlex(this, false);
         openMainActivity(safeCmd.isEmpty(), safeCmd);
+    }
+
+    private boolean isScreenLocked() {
+        try {
+            KeyguardManager km = (KeyguardManager) getSystemService(Context.KEYGUARD_SERVICE);
+            return km != null && km.isKeyguardLocked();
+        } catch (Throwable ignored) {
+            return false;
+        }
     }
 
     public static void onAssistantSpeechChanged(boolean speaking) {

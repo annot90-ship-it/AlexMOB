@@ -4,6 +4,8 @@ interface NativeWakeBridge {
   isRunning?: () => boolean;
   isChargingOnly?: () => boolean;
   getWakeWord?: () => string;
+  getRecentWakeLog?: () => string;
+  clearRecentWakeLog?: () => void;
   configure?: (enabled: boolean, wakeWord: string, chargingOnly: boolean, voiceId: string, voiceVolume: number, wakeSensitivity: number) => boolean;
   enterStandby?: () => void;
 }
@@ -64,6 +66,45 @@ export function enterNativeStandby(): void {
     getNativeWakeBridge()?.enterStandby?.();
   } catch {
     // На веб-версии нативного режима ожидания нет.
+  }
+}
+
+export interface NativeWakeLogItem {
+  id: string;
+  heard: string;
+  reply: string;
+  timestamp: number;
+  origin: 'wake' | 'overlay';
+}
+
+export function getRecentNativeWakeLog(): NativeWakeLogItem[] {
+  const bridge = getNativeWakeBridge();
+  if (!bridge || typeof bridge.getRecentWakeLog !== 'function') return [];
+  try {
+    const raw = bridge.getRecentWakeLog();
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed
+      .filter((item): item is Record<string, unknown> => Boolean(item) && typeof item === 'object')
+      .map((item, idx) => ({
+        id: typeof item.id === 'string' && item.id ? item.id : `wake-${idx}`,
+        heard: typeof item.heard === 'string' ? item.heard : '',
+        reply: typeof item.reply === 'string' ? item.reply : '',
+        timestamp: typeof item.timestamp === 'number' ? item.timestamp : Date.now(),
+        origin: item.origin === 'overlay' ? ('overlay' as const) : ('wake' as const),
+      }))
+      .slice(0, 10);
+  } catch {
+    return [];
+  }
+}
+
+export function clearRecentNativeWakeLog(): void {
+  try {
+    getNativeWakeBridge()?.clearRecentWakeLog?.();
+  } catch {
+    // На веб-версии нативного журнала нет.
   }
 }
 
