@@ -871,29 +871,44 @@ public final class AlexWakeWordService extends Service {
         return previous[right.length()];
     }
 
+    private final Runnable followUpExpiryResumeRunnable = () -> {
+        if (!isInFollowUp()) {
+            AlexAccessibilityService.resumeMediaIfPausedByAlex(this, true);
+        }
+    };
+
     private void handleBareWakeWithAck() {
         mainHandler.removeCallbacks(restartRunnable);
+        mainHandler.removeCallbacks(followUpExpiryResumeRunnable);
         requestTransientDuckFocus();
         playWakeChime(true);
-        // Сначала сигнал, затем подтверждение выбранным голосом; микрофон включается сразу после фразы.
+        AlexAccessibilityService.pauseActiveMediaIfPlaying(this);
+        // Сначала сигнал и автопауза, затем подтверждение выбранным голосом; микрофон включается сразу после фразы.
         mainHandler.postDelayed(() -> speakAckAndThen("Я слушаю", () -> {
-            if (!running || !isEnabled(this)) return;
+            if (!running || !isEnabled(this)) {
+                AlexAccessibilityService.resumeMediaIfPausedByAlex(this, true);
+                return;
+            }
             followUpUntilMs = System.currentTimeMillis() + FOLLOW_UP_WINDOW_MS;
+            mainHandler.postDelayed(followUpExpiryResumeRunnable, FOLLOW_UP_WINDOW_MS + 1200L);
             ensureListeningLoop();
         }), 520L);
     }
 
     private void handleWakeActivation(String command) {
+        mainHandler.removeCallbacks(followUpExpiryResumeRunnable);
         releaseAudioFocus();
         String safeCmd = command != null ? command.trim() : "";
 
         // 1. Прямые команды управления питанием / памятью работают мгновенно даже при блокировке.
         if (isUnloadModelCommand(safeCmd)) {
+            AlexAccessibilityService.resumeMediaIfPausedByAlex(this, true);
             AlexNativeLlmBridge.unloadActiveModel();
             openMainActivity(false, "останови модель");
             return;
         }
         if (isStandbyCommand(safeCmd)) {
+            AlexAccessibilityService.resumeMediaIfPausedByAlex(this, false);
             AlexNativeLlmBridge.unloadActiveModel();
             AlexAccessibilityService.setFloatingMicEnabled(this, false);
             saveConfig(this, false, getWakeWord(this), isChargingOnly(this));
@@ -904,10 +919,18 @@ public final class AlexWakeWordService extends Service {
         // 2. Короткие команды управления экраном (пролистни, нажми, домой, выйди)
         //    выполняются сразу поверх открытого приложения (например, TikTok).
         if (!safeCmd.isEmpty() && AlexAccessibilityService.executeCommandFromWake(safeCmd)) {
+            boolean isSwipe = AlexAccessibilityService.isSwipeWakeCommand(safeCmd);
+            boolean leaves = AlexAccessibilityService.isLeavingAppCommand(safeCmd);
+            if (isSwipe && AlexAccessibilityService.isTikTokPausedByAlex()) {
+                AlexAccessibilityService.resumeMediaIfPausedByAlex(this, false);
+            } else {
+                AlexAccessibilityService.resumeMediaIfPausedByAlex(this, !leaves);
+            }
             return;
         }
 
         // 3. Остальные команды или просто вызов «Алекс» пробуждают и открывают MainActivity.
+        AlexAccessibilityService.resumeMediaIfPausedByAlex(this, false);
         openMainActivity(safeCmd.isEmpty(), safeCmd);
     }
 

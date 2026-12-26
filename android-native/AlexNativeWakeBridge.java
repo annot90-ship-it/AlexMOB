@@ -98,6 +98,7 @@ public final class AlexNativeWakeBridge {
             );
         }
 
+        AlexAccessibilityService.setFloatingMicEnabled(activity, true);
         if (AlexWakeWordService.isRunning()) {
             AlexWakeWordService.refreshServiceCompat(activity);
         } else {

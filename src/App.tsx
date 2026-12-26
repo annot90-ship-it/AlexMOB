@@ -50,6 +50,7 @@ import {
   findOfflineGuide,
   findTargetDevice,
   formatPoliteMessage,
+  isUnmatchedPhoneControlCommand,
   matchSmallTalkReply,
   parseGlobalNavCommand,
   parseLearnCommand,
@@ -1217,6 +1218,14 @@ export function App() {
       );
       if (smallTalk) {
         reply(smallTalk, 'local');
+        return;
+      }
+
+      if (isUnmatchedPhoneControlCommand(cleaned)) {
+        reply(
+          'Не совсем понял команду управления. Попробуйте короче, например: «открой TikTok», «пролистни страницу» или «домой».',
+          'tool'
+        );
         return;
       }
 

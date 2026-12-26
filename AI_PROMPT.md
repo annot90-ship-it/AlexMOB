@@ -847,3 +847,28 @@ Workflow `.github/workflows/build-golden-dialogue-library.yml` скачивае�
 - Финальный номер версии повышен с `0.15.0` до `0.16.0` только в `package.json` и `src/utils/wifiProtocol.ts` (константа `ALEX_APP_VERSION`).
 - Изменены только четыре файла: `package.json`, `src/utils/wifiProtocol.ts`, `AI_PROMPT.md`, `HISTORY.md`. Логика приложения, Android applicationId, подпись, versionCode и конфигурация сборки не менялись.
 - Следующий шаг: дождаться GitHub Actions для релизного коммита. Передавать APK только после успешного Android Release job. Затем пользователь устанавливает APK поверх текущей версии на Redmi Note 8T и проводит аппаратные тесты Qwen, выгрузки модели и wake word. CI не подтверждает фактическую работу на телефоне.
+
+
+## Правки после ревизии и теста на телефоне (0.16.0) — 2026-12-26
+- **Не закрывать окно Алекса при запуске других приложений:** в `android-native/AlexNativeAppsBridge.java` и `android-native/AlexAccessibilityService.java` удалён вызов `task.finishAndRemoveTask()` (в том числе `finishAlexTasksFromBackStack()`). При переходе в TikTok, YouTube и другие приложения Алекс остаётся в фоне и в списке недавних; выгрузка Qwen для тяжёлых программ (`unloadActiveModel()`) и cooldown для коротких видео (`enterAppLaunchCooldown()`) сохраняются.
+- **Точность `findOfflineGuide()` и `parseOpenAppCommand()` (`src/utils/commandTools.ts`):**
+  - Запрещено срабатывание справки по короткой однословной подстроке заголовка (например, `«TikTok»` больше не открывает `guide-floating-mic`).
+  - Разбор команд запуска допускает разговорные префиксы (`ну`, `давай`, `ещё раз`, `повторно`, `снова`, `опять`, `можешь`, `алекс` и др.) без перехвата вопросов («как открыть тикток»).
+- **Защита загрузки/импорта Qwen (`android-native/AlexNativeLlmBridge.java`):** введены `MAX_MODEL_BYTES = 1 ГБ` и проверка свободного места (`getUsableSpace()`, запас 64 МБ) перед стартом и в процессе записи.
+- **Репозиторий и CI:** `README.md` актуализирован под `0.16.0`; в `.github/workflows/build.yml` исправлено название шага подключения всех нативных мостов и убрана мёртвая ветка `app-debug.apk`.
+- **Инварианты:** версия остаётся `0.16.0`; `applicationId`, подпись и `versionCode` не изменялись. После выгрузки дождаться успешного Android Release job и проверить на Redmi Note 8T: (1) открытие TikTok и YouTube без самозакрытия Алекса; (2) повторный запуск без ложной справки о плавающей кнопке; (3) корректную ошибку при нехватке места на скачивании модели Qwen.
+
+
+## Исправление перелистывания, составных команд и защита от галлюцинаций Qwen (0.16.0) — 2026-12-26
+- **`AlexAccessibilityService.java`:** убрать обязательное среднее слово перед `тикток`/`ютуб`/`телеграм` в `executeCommandFromWake()` и поддержать искажения `SpeechRecognizer` (`про лесни`, `про лесний`, `про лестни`, `пролистнул`, `пролистнуть`, `полистай`, `перелесни`) в `isSwipeNextPhrase()`/`isSwipePrevPhrase()` и передаче составных фраз.
+- **`src/utils/commandTools.ts` + `src/App.tsx`:** расширить `parsePageSwipeCommand()`, `parseOpenAppCommand()` и `parseSequentialCommands()` на разговорные и прошедшие формы (`открыть/открыл`, `пролистнуть/пролистнул`, `пролесни`, `про лесний`); добавить `isUnmatchedPhoneControlCommand()` и не отправлять нераспознанные команды управления телефоном в маленькую модель Qwen 0.5B.
+- **Инварианты:** версия остаётся `0.16.0`; `applicationId`, подпись и `versionCode` не менялись. Аппаратный тест на Redmi Note 8T обязателен после сборки APK в GitHub Actions.
+
+
+## Автопауза медиа и плавающая кнопка (0.16.0) — 2026-12-26
+- **`AlexAccessibilityService.java` + `AlexWakeWordService.java`:** при вызове по имени (сразу после сигнала) и нажатии плавающей кнопки проверять `AudioManager.isMusicActive()`; при активном звуке ставить паузу (TikTok — тап по центру через `dispatchCenterTap()`, YouTube/фоновая музыка — `KEYCODE_MEDIA_PAUSE`). Возвращать воспроизведение только если его приостанавливал сам Алекс, не закрыто/не переключено приложение и для свайпа в TikTok не делать повторный тап; добавить страховочный таймер возврата при молчании после «Я слушаю».
+- **Плавающая кнопка:** повтор `syncOverlayVisibility()` через 500 мс на MIUI, логирование ошибок оверлея (`Log.w`) и восстановление `floatingMic = true` при включении фонового отклика в `AlexNativeWakeBridge.configure(true, ...)`.
+- **Инварианты:** версия остаётся `0.16.0`; `applicationId`, подпись и `versionCode` не менялись. На Redmi Note 8T отдельно проверить TikTok, YouTube (в том числе уже стоящий на паузе), фоновую музыку и показ плавающей кнопки поверх сторонних приложений.
+
+
+

@@ -23,8 +23,10 @@ import android.speech.RecognitionListener;
 import android.speech.RecognizerIntent;
 import android.speech.SpeechRecognizer;
 import android.util.DisplayMetrics;
+import android.util.Log;
 import android.util.TypedValue;
 import android.view.Gravity;
+import android.view.KeyEvent;
 import android.view.MotionEvent;
 import android.view.View;
 import android.view.WindowManager;
@@ -78,7 +80,13 @@ public final class AlexAccessibilityService extends AccessibilityService {
         UI_SYNONYMS.put("главная", new String[]{"home", "главная", "рекомендации"});
     }
 
+    private static final String TAG = "AlexAccessibility";
+    private static final int PAUSE_NONE = 0;
+    private static final int PAUSE_MEDIA_KEY = 1;
+    private static final int PAUSE_TIKTOK_TAP = 2;
+
     private static volatile AlexAccessibilityService instance;
+    private static volatile int activePauseMethod = PAUSE_NONE;
 
     private final Handler handler = new Handler(Looper.getMainLooper());
     private WindowManager windowManager;
@@ -102,6 +110,8 @@ public final class AlexAccessibilityService extends AccessibilityService {
         instance = this;
         windowManager = (WindowManager) getSystemService(WINDOW_SERVICE);
         handler.post(this::syncOverlayVisibility);
+        // На MIUI WindowManager может быть ещё не готов в первую миллисекунду после привязки службы.
+        handler.postDelayed(this::syncOverlayVisibility, 500L);
     }
 
     @Override
@@ -186,6 +196,93 @@ public final class AlexAccessibilityService extends AccessibilityService {
         return service != null && service.isListening;
     }
 
+    private static boolean isTikTokPackage(String pkg) {
+        if (pkg == null || pkg.isEmpty()) return false;
+        String lower = pkg.toLowerCase(Locale.ROOT);
+        return lower.contains("tiktok") || lower.contains("musically") || lower.contains("trill");
+    }
+
+    private static void sendMediaKey(Context context, int keyCode) {
+        if (context == null) return;
+        AudioManager am = (AudioManager) context.getApplicationContext().getSystemService(Context.AUDIO_SERVICE);
+        if (am == null) return;
+        long now = System.currentTimeMillis();
+        am.dispatchMediaKeyEvent(new KeyEvent(now, now, KeyEvent.ACTION_DOWN, keyCode, 0));
+        am.dispatchMediaKeyEvent(new KeyEvent(now, now, KeyEvent.ACTION_UP, keyCode, 0));
+    }
+
+    public static boolean pauseActiveMediaIfPlaying(Context context) {
+        if (context == null || activePauseMethod != PAUSE_NONE) return false;
+        try {
+            AudioManager am = (AudioManager) context.getApplicationContext().getSystemService(Context.AUDIO_SERVICE);
+            if (am == null || !am.isMusicActive()) return false;
+            AlexAccessibilityService service = instance;
+            if (service != null && isTikTokPackage(service.currentPackage)) {
+                boolean tapped = service.dispatchCenterTap();
+                if (tapped) {
+                    activePauseMethod = PAUSE_TIKTOK_TAP;
+                    return true;
+                }
+            }
+            sendMediaKey(context, KeyEvent.KEYCODE_MEDIA_PAUSE);
+            activePauseMethod = PAUSE_MEDIA_KEY;
+            return true;
+        } catch (Throwable t) {
+            Log.w(TAG, "Не удалось поставить медиа на паузу", t);
+            return false;
+        }
+    }
+
+    public static void resumeMediaIfPausedByAlex(Context context, boolean allowResume) {
+        int method = activePauseMethod;
+        activePauseMethod = PAUSE_NONE;
+        if (method == PAUSE_NONE || !allowResume || context == null) return;
+        try {
+            if (method == PAUSE_TIKTOK_TAP) {
+                AlexAccessibilityService service = instance;
+                if (service != null && isTikTokPackage(service.currentPackage)) {
+                    service.handler.post(service::dispatchCenterTap);
+                }
+            } else if (method == PAUSE_MEDIA_KEY) {
+                sendMediaKey(context, KeyEvent.KEYCODE_MEDIA_PLAY);
+            }
+        } catch (Throwable t) {
+            Log.w(TAG, "Не удалось возобновить медиа", t);
+        }
+    }
+
+    public static boolean isTikTokPausedByAlex() {
+        return activePauseMethod == PAUSE_TIKTOK_TAP;
+    }
+
+    public static boolean isSwipeWakeCommand(String raw) {
+        if (raw == null || raw.trim().isEmpty()) return false;
+        String clean = raw.toLowerCase(Locale.ROOT)
+                .replace('ё', 'е')
+                .replaceAll("[!?.…,;:«»\\\"()]+", " ")
+                .replaceAll("\\s+", " ")
+                .trim();
+        String swipePrefix = "(?:про\\s*лист(?:ни|ай|ать|нуть|нул)|про\\s*лес(?:ни|ний|тай|тать|нуть|нул)|про\\s*лест(?:ни|ний|ать|нуть|нул)|пере\\s*лист(?:ни|ай|ать|нуть|нул)|пере\\s*лес(?:ни|ай)|прокрут(?:и|ить|ил)|подтян(?:и|уть|ул)|листай|полиста(?:й|ть|л))";
+        if (clean.matches("^" + swipePrefix + "\\s+(?:.*\\s+)?(тикток|тик ток|тик-ток|tiktok|ютуб|ютюб|youtube|телеграм|telegram)$")) {
+            clean = clean.replaceFirst("\\s+(тикток|тик ток|тик-ток|tiktok|ютуб|ютюб|youtube|телеграм|telegram)$", "");
+        }
+        return isSwipePrevPhrase(clean) || isSwipeNextPhrase(clean) || COUNT_SWIPE_PATTERN.matcher(clean).find();
+    }
+
+    public static boolean isLeavingAppCommand(String raw) {
+        if (raw == null || raw.trim().isEmpty()) return false;
+        String clean = raw.toLowerCase(Locale.ROOT)
+                .replace('ё', 'е')
+                .replaceAll("[!?.…,;:«»\\\"()]+", " ")
+                .replaceAll("\\s+", " ")
+                .trim();
+        return isHomePhrase(clean) || isBackPhrase(clean) || isRecentsPhrase(clean)
+                || clean.startsWith("открой ") || clean.startsWith("открыть ") || clean.startsWith("открыл ")
+                || clean.startsWith("запусти ") || clean.startsWith("запустить ") || clean.startsWith("запустил ")
+                || clean.startsWith("включи ") || clean.startsWith("включить ") || clean.startsWith("включил ")
+                || clean.startsWith("зайди в ") || clean.startsWith("войди в ");
+    }
+
     private static boolean isHomePhrase(String clean) {
         if (clean.equals("домой") || clean.equals("на главную") || clean.equals("рабочий стол")
                 || clean.equals("главный экран") || clean.equals("сверни")
@@ -210,12 +307,18 @@ public final class AlexAccessibilityService extends AccessibilityService {
     }
 
     private static boolean isSwipePrevPhrase(String clean) {
-        return clean.matches("^(?:(?:давай|а ну|пожалуйста)\\s+)?(?:вернись|верни назад|назад|предыдущ[а-я]*|вверх|выше|листай\\s+вверх|листай\\s+назад|пролистни\\s+вверх|пролистни\\s+назад|пролистай\\s+вверх|пролистай\\s+назад|перелистни\\s+вверх|перелистни\\s+назад|пролесни\\s+вверх|пролесни\\s+назад|прокрути\\s+вверх|прокрути\\s+назад|подтяни\\s+вверх|подтяни\\s+назад)(?:\\s+(?:страниц[а-я]*|видео|ролик[а-я]*|ленту|экран|пожалуйста))?$")
-                || clean.matches("^(?:пролистни|пролистай|перелистни|пролесни|прокрути|подтяни|листай)\\s+(?:страниц[а-я]*|видео|ролик[а-я]*|ленту|экран)\\s+(?:вверх|выше|назад)$");
+        String prevVerb = "(?:вернись|верни назад|назад|предыдущ[а-я]*|вверх|выше"
+                + "|(?:листай|про\\s*лист(?:ни|ай|ать|нуть|нул)|про\\s*лес(?:ни|ний|тай|тать|нуть|нул)|про\\s*лест(?:ни|ний|ать|нуть|нул)|пере\\s*лист(?:ни|ай|ать|нуть|нул)|пере\\s*лес(?:ни|ай)|прокрут(?:и|ить|ил)|подтян(?:и|уть|ул))\\s+(?:вверх|выше|назад))";
+        return clean.matches("^(?:(?:давай|а ну|пожалуйста)\\s+)?" + prevVerb + "(?:\\s+(?:страниц[а-я]*|видео|ролик[а-я]*|ленту|экран|пожалуйста))?$")
+                || clean.matches("^(?:про\\s*лист(?:ни|ай|ать|нуть|нул)|про\\s*лес(?:ни|ний|тай|тать|нуть|нул)|про\\s*лест(?:ни|ний|ать|нуть|нул)|пере\\s*лист(?:ни|ай|ать|нуть|нул)|пере\\s*лес(?:ни|ай)|прокрут(?:и|ить|ил)|подтян(?:и|уть|ул)|листай|полиста(?:й|ть|л))\\s+(?:страниц[а-я]*|видео|ролик[а-я]*|ленту|экран)\\s+(?:вверх|выше|назад)$");
     }
 
     private static boolean isSwipeNextPhrase(String clean) {
-        return clean.matches("^(?:(?:давай|а ну|ну ка|пожалуйста)\\s+)?(?:дальше|следующ[а-я]*|листай|пролистни|пролистай|пролистать|перелистни|перелистай|пролесни|пролестай|про\\s+листни|про\\s+листай|прокрути|прокрутить|подтяни|свайпни|крути|еще)(?:\\s+(?:страниц[а-я]*|видео|ролик[а-я]*|ленту|лента|экран|вниз|дальше|вперед|давай|пожалуйста))*$");
+        String nextVerb = "(?:дальше|следующ[а-я]*|листай|полиста(?:й|ть|л)"
+                + "|про\\s*лист(?:ни|ай|ать|нуть|нул)|про\\s*лес(?:ни|ний|тай|тать|нуть|нул)|про\\s*лест(?:ни|ний|ать|нуть|нул)"
+                + "|пере\\s*лист(?:ни|ай|ать|нуть|нул)|пере\\s*лес(?:ни|ай)"
+                + "|прокрут(?:и|ить|ил)|подтян(?:и|уть|ул)|свайпн(?:и|уть|ул)|крути|еще)";
+        return clean.matches("^(?:(?:давай|а ну|ну ка|пожалуйста)\\s+)?" + nextVerb + "(?:\\s+(?:страниц[а-я]*|видео|ролик[а-я]*|ленту|лента|экран|вниз|дальше|вперед|давай|пожалуйста))*$");
     }
 
     public static boolean executeCommandFromWake(String raw) {
@@ -226,17 +329,22 @@ public final class AlexAccessibilityService extends AccessibilityService {
                 .replaceAll("[!?.…,;:«»\\\"()]+", " ")
                 .replaceAll("\\s+", " ")
                 .trim();
-        if (clean.matches("^(пролистни|пролистай|перелистни|пролесни|прокрути|подтяни|листай)\\s+.*\\s+(тикток|тик ток|тик-ток|tiktok|ютуб|ютюб|youtube|телеграм|telegram)$")) {
+        String swipePrefix = "(?:про\\s*лист(?:ни|ай|ать|нуть|нул)|про\\s*лес(?:ни|ний|тай|тать|нуть|нул)|про\\s*лест(?:ни|ний|ать|нуть|нул)|пере\\s*лист(?:ни|ай|ать|нуть|нул)|пере\\s*лес(?:ни|ай)|прокрут(?:и|ить|ил)|подтян(?:и|уть|ул)|листай|полиста(?:й|ть|л))";
+        if (clean.matches("^" + swipePrefix + "\\s+(?:.*\\s+)?(тикток|тик ток|тик-ток|tiktok|ютуб|ютюб|youtube|телеграм|telegram)$")) {
             clean = clean.replaceFirst("\\s+(тикток|тик ток|тик-ток|tiktok|ютуб|ютюб|youtube|телеграм|telegram)$", "");
         }
         final String command = clean;
         // Составное переключение приложений обрабатывает основной маршрутизатор,
         // а не общий обработчик «закрой приложение», который мог принять всю фразу за имя приложения.
-        if (command.matches("^(?:закрой|сверни|выйди из|убери)\\s+.+\\s+и\\s+(?:открой|запусти|включи)\\s+.+$")) {
+        if (command.matches("^(?:закрой|сверни|выйди из|убери)\\s+.+\\s+и\\s+(?:открой|открыть|открыл|запусти|запустить|запустил|включи|включить|включил)\\s+.+$")) {
             return false;
         }
         // Составные фразы передаём основному маршрутизатору, который выполнит шаги по очереди.
-        if (command.matches(".*(?:\\s+и\\s+|[,;]\\s*(?:(?:и|а)\\s+)?(?:затем|потом|после\\s+этого|следом)?\\s*|\\s+(?:(?:и|а)\\s+)?(?:затем|потом|после\\s+этого|следом)\\s+)(?:открой|запусти|закрой|сверни|выйди|нажми|кликни|тапни|выбери|пролистни|пролистай|прокрути|листай|поставь|напомни|позвони|передай|скажи|напиши|отправь|домой|назад|недавние|останови|выгрузи|прекрати|выключи|включи|переключи|заверши|положи)\\s+.*")) {
+        String leadVerbs = "(?:откр(?:ой|ыть|ыл)|запуст(?:и|ить|ил)|закр(?:ой|ыть)|сверн(?:и|уть)|выйди|нажм(?:и|ать)|кликн(?:и|уть)|тапн(?:и|уть)|выбер(?:и|ить)"
+                + "|про\\s*лист(?:ни|ай|ать|нуть|нул)|про\\s*лес(?:ни|ний|тай|тать|нуть|нул)|про\\s*лест(?:ни|ний|ать|нуть|нул)"
+                + "|пере\\s*лист(?:ни|ай|ать|нуть|нул)|пере\\s*лес(?:ни|ай)|прокрут(?:и|ить|ил)|листай|полиста(?:й|ть|л)"
+                + "|поставь|напомни|позвони|передай|скажи|напиши|отправь|домой|назад|недавние|останови|выгрузи|прекрати|выключи|включ(?:и|ить|ил)|переключи|заверши|положи)";
+        if (command.matches(".*(?:\\s+и\\s+|[,;]\\s*(?:(?:и|а)\\s+)?(?:затем|потом|после\\s+этого|следом)?\\s*|\\s+(?:(?:и|а)\\s+)?(?:затем|потом|после\\s+этого|следом)\\s+)" + leadVerbs + "(?:\\s+.*|$)")) {
             return false;
         }
         if (isHomePhrase(command) || isBackPhrase(command) || isRecentsPhrase(command)
@@ -244,9 +352,10 @@ public final class AlexAccessibilityService extends AccessibilityService {
                 || COUNT_SWIPE_PATTERN.matcher(command).find()
                 || command.startsWith("нажми ") || command.startsWith("кликни ")
                 || command.startsWith("тапни ") || command.startsWith("выбери ")
-                || command.startsWith("открой ") || command.startsWith("запусти ")
-                || command.startsWith("включи ") || command.startsWith("зайди в ")
-                || command.startsWith("войди в ")) {
+                || command.startsWith("открой ") || command.startsWith("открыть ") || command.startsWith("открыл ")
+                || command.startsWith("запусти ") || command.startsWith("запустить ") || command.startsWith("запустил ")
+                || command.startsWith("включи ") || command.startsWith("включить ") || command.startsWith("включил ")
+                || command.startsWith("зайди в ") || command.startsWith("войди в ")) {
             service.handler.post(() -> service.handleOverlayVoiceCommand(command));
             return true;
         }
@@ -395,7 +504,8 @@ public final class AlexAccessibilityService extends AccessibilityService {
             windowManager.addView(btn, lp);
             floatingButton = btn;
             floatingParams = lp;
-        } catch (Throwable ignored) {
+        } catch (Throwable t) {
+            Log.w(TAG, "Не удалось показать плавающую кнопку микрофона", t);
             floatingButton = null;
             floatingParams = null;
         }
@@ -479,6 +589,7 @@ public final class AlexAccessibilityService extends AccessibilityService {
     private void toggleOverlayListening() {
         if (isListening) {
             stopOverlayListening();
+            resumeMediaIfPausedByAlex(this, true);
             return;
         }
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO)
@@ -492,6 +603,7 @@ public final class AlexAccessibilityService extends AccessibilityService {
             return;
         }
         playOverlayChime();
+        pauseActiveMediaIfPlaying(this);
         startOverlayListening();
     }
 
@@ -541,6 +653,7 @@ public final class AlexAccessibilityService extends AccessibilityService {
                 @Override
                 public void onError(int error) {
                     stopOverlayListening();
+                    resumeMediaIfPausedByAlex(AlexAccessibilityService.this, true);
                     if (error != SpeechRecognizer.ERROR_NO_MATCH
                             && error != SpeechRecognizer.ERROR_SPEECH_TIMEOUT) {
                         showStatusPill("Не удалось услышать, попробуйте ещё раз", 2000);
@@ -557,6 +670,7 @@ public final class AlexAccessibilityService extends AccessibilityService {
                     if (matches != null && !matches.isEmpty()) {
                         handleOverlayVoiceCommand(matches.get(0));
                     } else {
+                        resumeMediaIfPausedByAlex(AlexAccessibilityService.this, true);
                         hideStatusPill();
                     }
                 }
@@ -583,6 +697,7 @@ public final class AlexAccessibilityService extends AccessibilityService {
             speechRecognizer.startListening(intent);
         } catch (Throwable t) {
             stopOverlayListening();
+            resumeMediaIfPausedByAlex(this, true);
             showStatusPill("Не удалось включить микрофон", 2200);
         }
     }
@@ -621,16 +736,19 @@ public final class AlexAccessibilityService extends AccessibilityService {
 
         // 1. Системная навигация
         if (isHomePhrase(clean)) {
+            resumeMediaIfPausedByAlex(this, false);
             performGlobalAction(GLOBAL_ACTION_HOME);
             showStatusPill("Закрываю / Домой", 1400);
             return;
         }
         if (isBackPhrase(clean)) {
+            resumeMediaIfPausedByAlex(this, false);
             performGlobalAction(GLOBAL_ACTION_BACK);
             showStatusPill("Назад", 1400);
             return;
         }
         if (isRecentsPhrase(clean)) {
+            resumeMediaIfPausedByAlex(this, false);
             performGlobalAction(GLOBAL_ACTION_RECENTS);
             showStatusPill("Недавние приложения", 1400);
             return;
@@ -638,17 +756,21 @@ public final class AlexAccessibilityService extends AccessibilityService {
 
         // 2. Перелистывание экрана / видео (сначала проверяем «назад/вверх», потом «дальше/вниз»)
         if (isSwipePrevPhrase(clean)) {
+            // Для TikTok при свайпе новое видео запускается само — повторный тап не нужен, чтобы не поставить его снова на паузу.
+            resumeMediaIfPausedByAlex(this, !isTikTokPausedByAlex());
             boolean ok = dispatchSwipe("down", 1);
             showStatusPill(ok ? "Назад" : "Не удалось пролистнуть", 1300);
             return;
         }
         if (isSwipeNextPhrase(clean)) {
+            resumeMediaIfPausedByAlex(this, !isTikTokPausedByAlex());
             boolean ok = dispatchSwipe("up", 1);
             showStatusPill(ok ? "Дальше" : "Не удалось пролистнуть", 1300);
             return;
         }
         Matcher m = COUNT_SWIPE_PATTERN.matcher(clean);
         if (m.find()) {
+            resumeMediaIfPausedByAlex(this, !isTikTokPausedByAlex());
             int count = 1;
             try {
                 count = Math.max(1, Math.min(MAX_SWIPE_COUNT, Integer.parseInt(m.group(1))));
@@ -666,6 +788,7 @@ public final class AlexAccessibilityService extends AccessibilityService {
         if (clean.startsWith("нажми ") || clean.startsWith("кликни ")
                 || clean.startsWith("тапни ") || clean.startsWith("выбери ")) {
             String target = clean.replaceFirst("^(нажми|кликни|тапни|выбери)\\s+(?:на\\s+|пункт\\s+|кнопку\\s+)?", "").trim();
+            resumeMediaIfPausedByAlex(this, true);
             boolean clicked = performClickByText(target);
             showStatusPill(clicked ? ("Нажал: " + target) : ("Не нашёл кнопку «" + target + "»"), 2000);
             return;
@@ -674,12 +797,14 @@ public final class AlexAccessibilityService extends AccessibilityService {
         // 4. «открой X» / «зайди в X» / «запусти X»:
         //    сначала пытаемся нажать видимый пункт на текущем экране (например, «Настройки» в TikTok),
         //    если не нашли — открываем установленное приложение по названию.
-        if (clean.startsWith("открой ") || clean.startsWith("запусти ")
-                || clean.startsWith("включи ") || clean.startsWith("зайди в ")
-                || clean.startsWith("войди в ")) {
+        if (clean.startsWith("открой ") || clean.startsWith("открыть ") || clean.startsWith("открыл ")
+                || clean.startsWith("запусти ") || clean.startsWith("запустить ") || clean.startsWith("запустил ")
+                || clean.startsWith("включи ") || clean.startsWith("включить ") || clean.startsWith("включил ")
+                || clean.startsWith("зайди в ") || clean.startsWith("войди в ")) {
             String target = clean
-                    .replaceFirst("^(открой|запусти|включи|зайди в|войди в)\\s+(?:мне\\s+|приложение\\s+|программу\\s+)?", "")
+                    .replaceFirst("^(открой|открыть|открыл|запусти|запустить|запустил|включи|включить|включил|зайди в|войди в)\\s+(?:мне\\s+|приложение\\s+|программу\\s+)?", "")
                     .trim();
+            resumeMediaIfPausedByAlex(this, false);
             if ("алекс".equals(target) || "помощника".equals(target)) {
                 openAlexApp();
                 return;
@@ -697,7 +822,8 @@ public final class AlexAccessibilityService extends AccessibilityService {
             return;
         }
 
-        // 5. Непонятая команда: показываем короткую подсказку прямо поверх экрана
+        // 5. Непонятая команда: возобновляем звук и показываем короткую подсказку
+        resumeMediaIfPausedByAlex(this, true);
         showStatusPill("Скажите: «пролистни», «назад», «нажми …» или «домой»", 2600);
     }
 
@@ -895,6 +1021,24 @@ public final class AlexAccessibilityService extends AccessibilityService {
                 if (remaining > 1) handler.postDelayed(() -> dispatchSwipe(direction, remaining - 1), 320);
             }
         }, handler);
+    }
+
+    private boolean dispatchCenterTap() {
+        try {
+            int[] screen = getScreenSize();
+            float x = screen[0] * 0.5f;
+            float y = screen[1] * 0.45f;
+            Path path = new Path();
+            path.moveTo(x, y);
+            path.lineTo(x, y);
+            GestureDescription gesture = new GestureDescription.Builder()
+                    .addStroke(new GestureDescription.StrokeDescription(path, 0, 70))
+                    .build();
+            return dispatchGesture(gesture, null, handler);
+        } catch (Throwable t) {
+            Log.w(TAG, "Не удалось выполнить тап по центру для паузы TikTok", t);
+            return false;
+        }
     }
 
     private static final class MatchHolder {
