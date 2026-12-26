@@ -885,3 +885,15 @@
   5. Версия обновлена до **0.20.0** в `package.json`, `src/utils/wifiProtocol.ts`, `src/utils/wifiProtocol.test.ts` и README.
 - **Проверки:** GitHub Actions и APK должны быть проверены до выдачи сборки. Физическая проверка двух телефонов обязательна: запрос → отказ; запрос → принятие → чат на обоих телефонах; отправка текста в обе стороны; очистка списка без удаления истории.
 - **Изменённые файлы:** `src/components/ChatView.tsx`, `src/App.tsx`, `android-native/AlexNativeWifiBridge.java`, `package.json`, `src/utils/wifiProtocol.ts`, `src/utils/wifiProtocol.test.ts`, `README.md`, `AI_PROMPT.md`, `HISTORY.md`.
+
+
+
+### Результат сборки версии 0.20.0 (2026-12-26)
+- PR #1 `fix/wifi-pairing-ux-020` успешно слит в `main` методом squash; merge commit `25b2c44155ed8d531e860e87edf2f623eac9fc17`.
+- GitHub Actions run #232 (ID `51997513317`) завершился `success`.
+- Успешны TypeScript, web build и release APK build.
+- Артефакт `AlexMOB-v0.20.0-b232`, APK `AlexMOB-v0.20.0-b232.apk`, размер 268 398 975 байт.
+- SHA-256 APK: `08dcd7ffb21ffc0b9b37946cf1415a687bc48d3c2fe37c8e0a530f9f6dbf6078`.
+- APK скачан из Actions и проверен как Android package.
+- Физическая проверка на двух телефонах ещё не выполнена. Не объявлять Wi-Fi сопряжение окончательно проверенным до теста пользователя.
+- Пользователь самостоятельно добавляет визуальный макет в папку `чат-образец`; будущие AI-изменения интерфейса чата должны учитывать его как визуальный эталон и не менять дизайн/механику других экранов.
