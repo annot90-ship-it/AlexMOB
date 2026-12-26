@@ -672,7 +672,7 @@ export function ChatView({
 
           {p2pConnected && (
             <div className="flex items-center justify-between gap-2 rounded-xl border border-[#99D6B5] bg-[#EFFAF4] px-3 py-2 text-xs text-[#0B5D35]">
-              <span className="font-semibold">Прямая связь Wi-Fi Direct активна</span>
+              <span className="font-semibold">Канал Wi-Fi Direct активен · сопряжение отдельно</span>
               {onDisconnectDirect && (
                 <button
                   type="button"
@@ -825,13 +825,15 @@ export function ChatView({
               <p className="mt-1 text-xs leading-relaxed text-[#4A6B94]">
                 Нажмите кнопку выше для поиска телефонов рядом.
               </p>
-              <button
-                type="button"
-                onClick={onAddDemoPeer}
-                className="mt-4 min-h-[40px] rounded-xl border border-[#C9E0FF] bg-white px-4 text-xs font-semibold text-[#0E7BFF] hover:bg-[#EAF3FF]"
-              >
-                Открыть тестовый чат для проверки
-              </button>
+              {!isNativeWifi && (
+                <button
+                  type="button"
+                  onClick={onAddDemoPeer}
+                  className="mt-4 min-h-[40px] rounded-xl border border-[#C9E0FF] bg-white px-4 text-xs font-semibold text-[#0E7BFF] hover:bg-[#EAF3FF]"
+                >
+                  Открыть тестовый чат для проверки
+                </button>
+              )}
             </div>
           ) : (
             <div className="space-y-2">
