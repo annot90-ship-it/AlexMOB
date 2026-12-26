@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
 import {
+  AlertTriangle,
   BookmarkCheck,
   Check,
   ChevronDown,
@@ -72,6 +73,13 @@ interface HomeViewProps {
   onStopDictation: () => void;
   onSubmitCommand: (text: string) => void;
   onAckTimer: (timerId: string) => void;
+  onForwardTimerNow?: (timerId: string) => void;
+  activeSosCapture?: {
+    remainingSec: number;
+    transcript: string;
+    targetCount: number;
+  } | null;
+  onFinishSosCaptureNow?: () => void;
   onSpeakText: (text: string) => void;
   onStopSpeak: () => void;
   onOpenInfo: () => void;
@@ -103,6 +111,9 @@ export function HomeView({
   onStopDictation,
   onSubmitCommand,
   onAckTimer,
+  onForwardTimerNow,
+  activeSosCapture = null,
+  onFinishSosCaptureNow,
   onSpeakText,
   onStopSpeak,
   onOpenInfo,
@@ -247,33 +258,112 @@ export function HomeView({
           </button>
         </div>
 
-        {/* Срабатывающий таймер — только если реально сработал (без пищалки!) */}
+        {/* Активная запись SOS: микрофон остаётся открытым 60 секунд */}
+        {activeSosCapture && (
+          <div className="mt-4 w-full space-y-2.5 rounded-2xl border-2 border-[#D93025] bg-[#FFF5F5] p-4 shadow-[0_8px_24px_rgba(217,48,37,0.16)]">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2 text-[#B3261E]">
+                <AlertTriangle className="h-5 w-5 shrink-0" />
+                <span className="text-sm font-bold">
+                  SOS отправлен ({activeSosCapture.targetCount}) · слушаю ещё{' '}
+                  <span className="font-mono tabular-nums">{activeSosCapture.remainingSec}</span> сек
+                </span>
+              </div>
+              {onFinishSosCaptureNow && (
+                <button
+                  type="button"
+                  onClick={onFinishSosCaptureNow}
+                  className="inline-flex min-h-[38px] items-center justify-center rounded-xl bg-[#D93025] px-4 text-xs font-semibold text-white hover:bg-[#B3261E]"
+                >
+                  Отправить сейчас
+                </button>
+              )}
+            </div>
+            <p className="text-xs leading-relaxed text-[#6B2A2A]">
+              {activeSosCapture.transcript.trim()
+                ? activeSosCapture.transcript.trim()
+                : 'Говорите всё, что случилось — микрофон не выключается, я автоматически перешлю всё выбранным помощникам.'}
+            </p>
+          </div>
+        )}
+
+        {/* Срабатывающий таймер (локальный, удалённый или SOS) */}
         {ringingTimers.length > 0 && (
-          <div className="mt-4 w-full space-y-3 rounded-2xl border border-[#8FC2FF] bg-[#EAF3FF] p-4">
+          <div className="mt-4 w-full space-y-3">
             {ringingTimers.map((timer) => {
-              const interval =
-                timer.repeatStep === 0 ? 10 : timer.repeatStep === 1 ? 20 : 30;
+              const isSos = timer.alertType === 'sos';
+              const isRemote = timer.source === 'remote';
+              const interval = timer.repeatIntervalSec ?? 30;
+              const ringTotal = timer.ringDurationSec ?? 300;
+              const elapsedSec = timer.ringStartedAt
+                ? Math.max(0, Math.floor((Date.now() - timer.ringStartedAt) / 1000))
+                : 0;
+              const leftSec = Math.max(0, ringTotal - elapsedSec);
+              const leftMin = Math.floor(leftSec / 60);
+              const leftRem = String(leftSec % 60).padStart(2, '0');
               return (
                 <div
                   key={timer.id}
-                  className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center"
+                  className={`flex flex-col justify-between gap-3 rounded-2xl border p-4 sm:flex-row sm:items-center ${
+                    isSos
+                      ? 'border-[#F29B9B] bg-[#FFF2F2]'
+                      : 'border-[#8FC2FF] bg-[#EAF3FF]'
+                  }`}
                 >
-                  <div>
-                    <p className="text-xs font-medium text-[#005CE6]">
-                      Повтор голосом каждые {interval} сек
+                  <div className="min-w-0 space-y-0.5">
+                    <p
+                      className={`text-xs font-semibold ${
+                        isSos ? 'text-[#B3261E]' : 'text-[#005CE6]'
+                      }`}
+                    >
+                      {isSos
+                        ? `ТРЕВОГА SOS${timer.fromOwnerName ? ` от ${timer.fromOwnerName}` : ''}`
+                        : isRemote
+                          ? `Срочный таймер${timer.fromOwnerName ? ` от ${timer.fromOwnerName}` : ''}`
+                          : `Повтор голосом каждые ${interval} сек`}{' '}
+                      · осталось {leftMin}:{leftRem}
                     </p>
                     <p className="text-base font-bold text-[#0B2242]">
                       {timer.label}
                     </p>
+                    {timer.sosFollowupText && (
+                      <p className="rounded-xl bg-white/80 px-2.5 py-1.5 text-xs leading-relaxed text-[#5C1D1D]">
+                        Продолжение: {timer.sosFollowupText}
+                      </p>
+                    )}
+                    {timer.remoteAcknowledgedBy && (
+                      <p className="text-xs font-medium text-[#157A3D]">
+                        Принял тревогу: {timer.remoteAcknowledgedBy}
+                      </p>
+                    )}
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => onAckTimer(timer.id)}
-                    className="inline-flex min-h-[46px] shrink-0 items-center justify-center gap-2 whitespace-nowrap rounded-xl bg-[#0E7BFF] px-5 text-sm font-semibold text-white hover:bg-[#0066E6]"
-                  >
-                    <Check className="h-4 w-4" />
-                    Услышал
-                  </button>
+                  <div className="flex shrink-0 flex-wrap gap-2">
+                    {!isRemote &&
+                      !isSos &&
+                      !timer.fallbackSent &&
+                      onForwardTimerNow &&
+                      (timer.fallbackTargetName || timer.fallbackTargetDeviceId) && (
+                        <button
+                          type="button"
+                          onClick={() => onForwardTimerNow(timer.id)}
+                          className="inline-flex min-h-[46px] items-center justify-center rounded-xl border border-[#8FC2FF] bg-white px-3.5 text-xs font-semibold text-[#005CE6] hover:bg-[#F5F9FF]"
+                        >
+                          Переслать сейчас
+                        </button>
+                      )}
+                    <button
+                      type="button"
+                      onClick={() => onAckTimer(timer.id)}
+                      className={`inline-flex min-h-[46px] shrink-0 items-center justify-center gap-2 whitespace-nowrap rounded-xl px-5 text-sm font-semibold text-white ${
+                        isSos
+                          ? 'bg-[#D93025] hover:bg-[#B3261E]'
+                          : 'bg-[#0E7BFF] hover:bg-[#0066E6]'
+                      }`}
+                    >
+                      <Check className="h-4 w-4" />
+                      Услышал
+                    </button>
+                  </div>
                 </div>
               );
             })}

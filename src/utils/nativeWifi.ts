@@ -49,6 +49,8 @@ interface NativeWifiBridge {
   stop?: () => void;
   discoverPeers?: () => boolean;
   connectManual?: (ip: string, port: number, ownDeviceJson: string) => boolean;
+  probePeer?: (ip: string, port: number) => boolean;
+  getNetworkDiagnostics?: () => string;
   sendPacket?: (ip: string, port: number, packetJson: string) => boolean;
   pickAndSendFile?: (ip: string, port: number, senderId: string, senderName: string) => boolean;
   openReceivedFile?: (localPath: string, mimeType: string) => boolean;
@@ -82,6 +84,35 @@ export function getNativeWifiLocalAddress(): { ip: string; port: number } | null
     return { ip, port };
   } catch {
     return null;
+  }
+}
+
+export function getNativeWifiDiagnostics(): {
+  ip: string;
+  port: number;
+  vpnActive: boolean;
+  wifiConnected: boolean;
+  serverRunning: boolean;
+  summary: string;
+} | null {
+  const bridge = getNativeWifiBridge();
+  if (!bridge?.getNetworkDiagnostics) return null;
+  try {
+    const raw = bridge.getNetworkDiagnostics();
+    if (!raw) return null;
+    return JSON.parse(raw);
+  } catch {
+    return null;
+  }
+}
+
+export function probeNativeWifiPeer(ip: string, port: number): boolean {
+  const bridge = getNativeWifiBridge();
+  if (!bridge?.probePeer || !ip.trim()) return false;
+  try {
+    return Boolean(bridge.probePeer(ip.trim(), Math.round(port || 47381)));
+  } catch {
+    return false;
   }
 }
 

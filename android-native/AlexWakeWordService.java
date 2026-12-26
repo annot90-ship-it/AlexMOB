@@ -379,6 +379,15 @@ public final class AlexWakeWordService extends Service {
     }
 
     @Override
+    public void onTaskRemoved(Intent rootIntent) {
+        // Пользователь смахнул Алекс из списка недавних приложений —
+        // немедленно убираем синюю плавающую кнопку и останавливаем автопролистывание.
+        AlexAccessibilityService.setTaskDismissed(true);
+        AlexAccessibilityService.stopAutoSwipeStatic();
+        super.onTaskRemoved(rootIntent);
+    }
+
+    @Override
     public void onDestroy() {
         running = false;
         if (activeInstance == this) activeInstance = null;

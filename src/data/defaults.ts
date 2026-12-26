@@ -504,6 +504,11 @@ export function createInitialState(): PersistedState {
       trustedDomains: TRUSTED_DOMAINS,
       selectedVpnApp: '',
       autoReadIncoming: false,
+      timerForwardEnabled: false,
+      timerForwardPeerIds: [],
+      timerForwardDelaySec: 300,
+      sosEnabled: true,
+      sosPeerIds: [],
     },
   };
 }

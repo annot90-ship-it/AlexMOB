@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
   Check,
@@ -93,25 +93,49 @@ export function CommandTrainingModal({
   const allFolders = useMemo(() => getAllFolders(customFolders), [customFolders]);
   const allDefs = useMemo(() => getAllCommandDefinitions(customDefs), [customDefs]);
 
+  const onCloseRef = useRef(onClose);
+  const onStopDictationRef = useRef(onStopDictation);
+  const isDictatingRef = useRef(isDictating);
+  const wasDictatingRef = useRef(false);
+
+  useEffect(() => {
+    onCloseRef.current = onClose;
+  }, [onClose]);
+
+  useEffect(() => {
+    onStopDictationRef.current = onStopDictation;
+  }, [onStopDictation]);
+
+  useEffect(() => {
+    const prev = wasDictatingRef.current;
+    isDictatingRef.current = isDictating;
+    wasDictatingRef.current = isDictating;
+    // Сбрасываем цель диктовки только при реальном завершении записи (true -> false),
+    // а не в момент запуска, когда isDictating ещё false.
+    if (prev && !isDictating) {
+      setDictateTarget(null);
+    }
+  }, [isDictating]);
+
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
-        onStopDictation?.();
-        onClose();
+        if (isDictatingRef.current) {
+          onStopDictationRef.current?.();
+        }
+        onCloseRef.current();
       }
     };
     window.addEventListener('keydown', onKey);
     return () => {
       window.removeEventListener('keydown', onKey);
-      onStopDictation?.();
+      // Останавливаем диктовку только при реальном закрытии (размонтировании) окна,
+      // а не при перерисовке родителя!
+      if (isDictatingRef.current) {
+        onStopDictationRef.current?.();
+      }
     };
-  }, [onClose, onStopDictation]);
-
-  useEffect(() => {
-    if (!isDictating && dictateTarget !== null) {
-      setDictateTarget(null);
-    }
-  }, [isDictating, dictateTarget]);
+  }, []);
 
   const customByCommand = useMemo(() => {
     const map = new Map<string, CustomCommandPhrase[]>();
@@ -166,9 +190,6 @@ export function CommandTrainingModal({
       onStopDictation();
       setDictateTarget(null);
       return;
-    }
-    if (isDictating) {
-      onStopDictation();
     }
     setDictateTarget(target);
     onStartDictation(

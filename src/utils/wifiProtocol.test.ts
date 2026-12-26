@@ -13,8 +13,8 @@ import {
 } from './wifiProtocol';
 
 describe('wifiProtocol', () => {
-  it('sets version 0.17.1 and uses unlimited ALEXFILE streaming framing', () => {
-    assert.equal(ALEX_APP_VERSION, '0.17.1');
+  it('sets version 0.17.3 and uses unlimited ALEXFILE streaming framing', () => {
+    assert.equal(ALEX_APP_VERSION, '0.17.3');
     const twentyGb = 20 * 1024 * 1024 * 1024;
     const header = buildFileStreamHeader({
       transferId: 'file-20gb',
@@ -63,6 +63,38 @@ describe('wifiProtocol', () => {
     });
     const parsedSig = parseWifiPacket(JSON.stringify(sigPkt));
     assert.equal(parsedSig?.envelope.type, 'call_signal');
+  });
+
+  it('round-trips timer_escalation, timer_ack, sos_alert, and sos_followup packets', () => {
+    const esc = wrapWifiPacket('timer_escalation', 'dev-a', 'Иван', {
+      escalationId: 't-1',
+      label: 'В духовке хлеб',
+      ringDurationSec: 300,
+      repeatIntervalSec: 30,
+    });
+    const parsedEsc = parseWifiPacket(JSON.stringify(esc));
+    assert.equal(parsedEsc?.envelope.type, 'timer_escalation');
+    assert.equal(parsedEsc?.envelope.payload.ringDurationSec, 300);
+
+    const ack = wrapWifiPacket('timer_ack', 'dev-b', 'Дмитрий', {
+      escalationId: 't-1',
+      acknowledgedBy: 'Дмитрий',
+    });
+    assert.equal(parseWifiPacket(JSON.stringify(ack))?.envelope.type, 'timer_ack');
+
+    const sos = wrapWifiPacket('sos_alert', 'dev-a', 'Бабушка', {
+      sosId: 's-1',
+      initialText: 'Мне плохо',
+    });
+    assert.equal(parseWifiPacket(JSON.stringify(sos))?.envelope.type, 'sos_alert');
+
+    const follow = wrapWifiPacket('sos_followup', 'dev-a', 'Бабушка', {
+      sosId: 's-1',
+      fullText: 'Давление поднялось, сижу на кухне',
+    });
+    const parsedFollow = parseWifiPacket(JSON.stringify(follow));
+    assert.equal(parsedFollow?.envelope.type, 'sos_followup');
+    assert.equal(parsedFollow?.envelope.payload.fullText, 'Давление поднялось, сижу на кухне');
   });
 
   it('sorts recent commands strictly newest first', () => {

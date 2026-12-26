@@ -297,6 +297,7 @@ jobs:
               "android.permission.FOREGROUND_SERVICE_MICROPHONE",
               "android.permission.WAKE_LOCK",
               "android.permission.POST_NOTIFICATIONS",
+              "android.permission.NEARBY_WIFI_DEVICES",
           ]
           missing = [perm for perm in perms if perm not in text]
           if missing:

@@ -901,6 +901,41 @@ export function parseReadChatCommand(text: string): boolean {
   );
 }
 
+export function parseSosCommand(text: string): {
+  initialText: string;
+} | null {
+  const clean = text
+    .toLowerCase()
+    .replace(/ё/g, 'е')
+    .replace(/^(?:алекс|эй\s+алекс|пожалуйста|слушай|срочно)\s*[,.:!?\-]?\s*/i, '')
+    .trim();
+  if (!clean) return null;
+
+  const patterns = [
+    /^(?:команда\s+|сигнал\s+|тревога\s+|кнопка\s+|режим\s+|отправ[а-я]*\s+|переда[а-я]*\s+|вызов\s+)?(?:sos|сос|s\.o\.s\.?)(?=$|[\s,.:!\-—?])[\s,.:!\-—]*(.*)$/i,
+    /^(?:срочно\s+)?(?:мне\s+(?:очень\s+)?плохо|помогите|нужна\s+помощь|вызови\s+помощь|позови\s+на\s+помощь)(?=$|[\s,.:!\-—?])[\s,.:!\-—]*(.*)$/i,
+  ];
+  for (const re of patterns) {
+    const match = clean.match(re);
+    if (!match) continue;
+    let tail = (match[1] ?? '').trim();
+    tail = tail
+      .replace(/^(?:переда[а-я]*|скаж[а-я]*|сообщ[а-я]*|отправ[а-я]*)[\s,.:!\-—]+/i, '')
+      .replace(/^(?:что|чтобы)[\s,.:!\-—]+/i, '')
+      .replace(/[,.;\s]+$/, '')
+      .trim();
+    if (!tail && /мне\s+(?:очень\s+)?плохо/.test(clean)) {
+      tail = 'Мне плохо, срочно нужна помощь';
+    } else if (!tail && /помогите|нужна\s+помощь|вызови\s+помощь|позови\s+на\s+помощь/.test(clean)) {
+      tail = 'Срочно нужна помощь';
+    }
+    return {
+      initialText: tail ? tail.charAt(0).toUpperCase() + tail.slice(1) : 'Тревога! Нужна помощь',
+    };
+  }
+  return null;
+}
+
 
 
 

@@ -50,6 +50,7 @@ interface ChatViewProps {
   onStartCall: (toDeviceId: string, type: CallType) => void;
   onSpeakAsDevice: (deviceId: string, text: string) => void;
   onConnectManualIp?: (ip: string, port: number) => void;
+  onProbeManualIp?: (ip: string, port: number) => void;
   onShareLibrary?: (peerId: string) => Promise<void>;
   onAcceptLibraryShare?: (messageId: string) => Promise<void>;
   onPickAndSendNativeFile?: (peerId: string) => void;
@@ -96,6 +97,7 @@ export function ChatView({
   onStartCall,
   onSpeakAsDevice,
   onConnectManualIp,
+  onProbeManualIp,
   onShareLibrary,
   onAcceptLibraryShare,
   onPickAndSendNativeFile,
@@ -594,7 +596,11 @@ export function ChatView({
                       type="text"
                       value={manualIp}
                       onChange={(e) => setManualIp(e.target.value)}
-                      placeholder="192.168.43.1"
+                      placeholder={
+                        localAddress?.ip
+                          ? `${localAddress.ip.split('.').slice(0, 3).join('.')}.100`
+                          : '192.168.0.100'
+                      }
                       aria-label="IP-адрес второго телефона"
                       className="min-w-0 flex-1 rounded-xl border border-[#C9E0FF] bg-white px-2.5 py-2 font-mono text-xs text-[#0B2242] focus:border-[#0E7BFF] focus:outline-none"
                     />
@@ -607,17 +613,37 @@ export function ChatView({
                       className="w-20 rounded-xl border border-[#C9E0FF] bg-white px-2 py-2 font-mono text-xs text-[#0B2242] focus:border-[#0E7BFF] focus:outline-none"
                     />
                   </div>
-                  <button
-                    type="button"
-                    disabled={!manualIp.trim()}
-                    onClick={() => {
-                      const portNum = Number(manualPort) || 47381;
-                      onConnectManualIp(manualIp.trim(), portNum);
-                    }}
-                    className="min-h-[38px] w-full rounded-xl bg-[#0E7BFF] px-3 text-xs font-semibold text-white hover:bg-[#0066E6] disabled:opacity-45"
-                  >
-                    Подключиться
-                  </button>
+                  <p className="text-[11px] leading-snug text-[#6B85A6]">
+                    Порт <strong>47381</strong> одинаковый на обоих телефонах — вводите только{' '}
+                    IP со второго экрана. Если роутер не пропускает связь (изоляция клиентов),
+                    включите точку доступа на одном телефоне и подключитесь к ней вторым.
+                  </p>
+                  <div className="flex gap-2">
+                    <button
+                      type="button"
+                      disabled={!manualIp.trim()}
+                      onClick={() => {
+                        const portNum = Number(manualPort) || 47381;
+                        onConnectManualIp(manualIp.trim(), portNum);
+                      }}
+                      className="min-h-[38px] flex-1 rounded-xl bg-[#0E7BFF] px-3 text-xs font-semibold text-white hover:bg-[#0066E6] disabled:opacity-45"
+                    >
+                      Подключиться
+                    </button>
+                    {onProbeManualIp && (
+                      <button
+                        type="button"
+                        disabled={!manualIp.trim()}
+                        onClick={() => {
+                          const portNum = Number(manualPort) || 47381;
+                          onProbeManualIp(manualIp.trim(), portNum);
+                        }}
+                        className="min-h-[38px] shrink-0 rounded-xl border border-[#C9E0FF] bg-white px-3 text-xs font-semibold text-[#31527A] hover:bg-[#EAF3FF] disabled:opacity-45"
+                      >
+                        Проверить связь
+                      </button>
+                    )}
+                  </div>
                   {!isNativeWifi && (
                     <p className="text-[11px] text-[#6B85A6]">
                       Прямое соединение по IP работает в установленном Android APK на двух телефонах.
@@ -629,7 +655,7 @@ export function ChatView({
           )}
 
           {scanStatusText && (
-            <p className="text-xs leading-relaxed text-[#4A6B94]">
+            <p className="rounded-xl bg-[#F5F9FF] px-3 py-2 text-xs leading-relaxed text-[#31527A]">
               {scanStatusText}
             </p>
           )}

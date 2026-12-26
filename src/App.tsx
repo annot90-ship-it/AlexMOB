@@ -47,6 +47,7 @@ import {
   isNativeWifiAvailable,
   openNativeReceivedFile,
   pickAndSendNativeWifiFile,
+  probeNativeWifiPeer,
   sendNativeWifiPacket,
   startNativeWifiServer,
   stopNativeWifiServer,
@@ -91,6 +92,7 @@ import {
   parsePowerCommand,
   parseReadChatCommand,
   parseScreenClickCommand,
+  parseSosCommand,
   parseTimerCommand,
   parsePageSwipeCommand,
   parseSequentialCommands,
@@ -301,9 +303,31 @@ export function App() {
   );
   const timersRef = useRef<TimerItem[]>(state.timers);
   const peersRef = useRef<DeviceProfile[]>(state.peers);
+  const settingsRef = useRef(state.settings);
   const handleSendMessageRef = useRef<
     (toDeviceId: string, rawText: string, politeness: PolitenessLevel) => void
   >(() => {});
+  const startDictationRef = useRef<
+    (onResult: (text: string) => void, onPartial?: (text: string) => void) => void
+  >(() => {});
+  const stopDictationRef = useRef<() => void>(() => {});
+
+  const [activeSosCapture, setActiveSosCapture] = useState<{
+    remainingSec: number;
+    transcript: string;
+    targetCount: number;
+  } | null>(null);
+  const sosSessionRef = useRef<{
+    sosId: string;
+    targetPeers: DeviceProfile[];
+    initialText: string;
+    chunks: string[];
+    partial: string;
+    endsAt: number;
+    finished: boolean;
+  } | null>(null);
+  const sosIntervalRef = useRef<number | null>(null);
+  const sosRestartTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
     timersRef.current = state.timers;
@@ -312,6 +336,10 @@ export function App() {
   useEffect(() => {
     peersRef.current = state.peers;
   }, [state.peers]);
+
+  useEffect(() => {
+    settingsRef.current = state.settings;
+  }, [state.settings]);
 
   const { engine } = useMemo(() => createAssistantRuntime(OFFLINE_GUIDES), []);
 
@@ -765,6 +793,190 @@ export function App() {
           return;
         }
 
+        if (envelope.type === 'timer_escalation') {
+          const escalationId = String(p.escalationId || envelope.packetId);
+          const label = String(p.label || 'Таймер');
+          const senderOwner = String(
+            p.senderOwnerName || envelope.senderName || 'Помощник'
+          );
+          const ringDurationSec = Number(p.ringDurationSec) > 0 ? Number(p.ringDurationSec) : 300;
+          const repeatIntervalSec =
+            Number(p.repeatIntervalSec) > 0 ? Number(p.repeatIntervalSec) : 30;
+          const now = Date.now();
+          const newTimer: TimerItem = {
+            id: `remote-timer-${escalationId}`,
+            escalationId,
+            label,
+            durationSec: 0,
+            remainingSec: 0,
+            status: 'ringing',
+            repeatStep: 0,
+            nextRepeatInSec: repeatIntervalSec,
+            createdAt: now,
+            ringStartedAt: now,
+            ringDurationSec,
+            repeatIntervalSec,
+            source: 'remote',
+            alertType: 'timer',
+            fromDeviceId: envelope.senderId,
+            fromOwnerName: senderOwner,
+          };
+          const chatText = `Таймер от ${senderOwner}: «${label}» (ответа нет). Пожалуйста, подтвердите — нажмите «Услышал».`;
+          const chatMsg: ChatMessage = {
+            id: `esc-msg-${escalationId}`,
+            fromDeviceId: envelope.senderId,
+            toDeviceId: activeDevice.id,
+            kind: 'text',
+            rawText: chatText,
+            spokenText: chatText,
+            politeness: 'polite',
+            timestamp: envelope.timestamp,
+            delivered: true,
+            announced: true,
+            protocolVersion: envelope.protocolVersion,
+          };
+          seenIncomingIdsRef.current.add(chatMsg.id);
+          setState((prev) => ({
+            ...prev,
+            timers: prev.timers.some((t) => t.id === newTimer.id)
+              ? prev.timers
+              : [newTimer, ...prev.timers],
+            messages: prev.messages.some((m) => m.id === chatMsg.id)
+              ? prev.messages
+              : [...prev.messages, chatMsg],
+          }));
+          const myGreet = activeDevice.ownerGreeting.trim()
+            ? `${activeDevice.ownerGreeting.trim()}, `
+            : '';
+          // Игнорирует autoReadIncoming: срочный таймер ВСЕГДА озвучивается сразу!
+          speakForDevice(
+            activeDevice,
+            `Внимание, ${myGreet}помощник пользователя ${senderOwner} передаёт: прозвенел таймер «${label}», ответа нет. Пожалуйста, подтвердите — скажите «услышал».`,
+            true
+          );
+          return;
+        }
+
+        if (envelope.type === 'timer_ack') {
+          const escalationId = String(p.escalationId || '');
+          const ackBy = String(p.acknowledgedBy || envelope.senderName || 'Получатель');
+          const label = String(p.label || 'таймер');
+          setState((prev) => ({
+            ...prev,
+            timers: prev.timers.map((t) =>
+              escalationId && (t.escalationId === escalationId || t.id === escalationId)
+                ? {
+                    ...t,
+                    status: 'done',
+                    remainingSec: 0,
+                    remoteAcknowledgedBy: ackBy,
+                  }
+                : t
+            ),
+          }));
+          speakForDevice(
+            activeDevice,
+            `${ackBy} подтвердил, что принял сигнал «${label}».`,
+            true
+          );
+          return;
+        }
+
+        if (envelope.type === 'sos_alert') {
+          const sosId = String(p.sosId || envelope.packetId);
+          const initialText = String(p.initialText || 'Тревога! Нужна помощь');
+          const senderOwner = String(
+            p.senderOwnerName || envelope.senderName || 'Пользователь'
+          );
+          const now = Date.now();
+          const sosTimer: TimerItem = {
+            id: `remote-sos-${sosId}`,
+            escalationId: sosId,
+            label: initialText,
+            durationSec: 0,
+            remainingSec: 0,
+            status: 'ringing',
+            repeatStep: 0,
+            nextRepeatInSec: 30,
+            createdAt: now,
+            ringStartedAt: now,
+            ringDurationSec: 300,
+            repeatIntervalSec: 30,
+            source: 'remote',
+            alertType: 'sos',
+            fromDeviceId: envelope.senderId,
+            fromOwnerName: senderOwner,
+          };
+          const sosText = `ТРЕВОГА SOS от ${senderOwner}: ${initialText}`;
+          const chatMsg: ChatMessage = {
+            id: `sos-msg-${sosId}`,
+            fromDeviceId: envelope.senderId,
+            toDeviceId: activeDevice.id,
+            kind: 'text',
+            rawText: sosText,
+            spokenText: sosText,
+            politeness: 'short',
+            timestamp: envelope.timestamp,
+            delivered: true,
+            announced: true,
+            protocolVersion: envelope.protocolVersion,
+          };
+          seenIncomingIdsRef.current.add(chatMsg.id);
+          setState((prev) => ({
+            ...prev,
+            timers: prev.timers.some((t) => t.id === sosTimer.id)
+              ? prev.timers
+              : [sosTimer, ...prev.timers],
+            messages: prev.messages.some((m) => m.id === chatMsg.id)
+              ? prev.messages
+              : [...prev.messages, chatMsg],
+          }));
+          speakForDevice(
+            activeDevice,
+            `Внимание! Тревога СОС от ${senderOwner}! ${initialText}. Проверьте срочно и скажите «услышал».`,
+            true
+          );
+          return;
+        }
+
+        if (envelope.type === 'sos_followup') {
+          const sosId = String(p.sosId || '');
+          const fullText = String(p.fullText || '').trim();
+          const senderOwner = String(
+            p.senderOwnerName || envelope.senderName || 'Пользователь'
+          );
+          if (!fullText) return;
+          const chatMsg: ChatMessage = {
+            id: `sos-follow-${sosId}-${Date.now()}`,
+            fromDeviceId: envelope.senderId,
+            toDeviceId: activeDevice.id,
+            kind: 'text',
+            rawText: `Продолжение SOS от ${senderOwner}: ${fullText}`,
+            spokenText: `Продолжение SOS от ${senderOwner}: ${fullText}`,
+            politeness: 'short',
+            timestamp: envelope.timestamp,
+            delivered: true,
+            announced: true,
+            protocolVersion: envelope.protocolVersion,
+          };
+          seenIncomingIdsRef.current.add(chatMsg.id);
+          setState((prev) => ({
+            ...prev,
+            timers: prev.timers.map((t) =>
+              t.escalationId === sosId || t.id === `remote-sos-${sosId}`
+                ? { ...t, sosFollowupText: fullText }
+                : t
+            ),
+            messages: [...prev.messages, chatMsg],
+          }));
+          speakForDevice(
+            activeDevice,
+            `Продолжение СОС от ${senderOwner}: ${fullText}`,
+            true
+          );
+          return;
+        }
+
         if (envelope.type === 'file_transfer') {
           const base64 = typeof p.base64 === 'string' ? p.base64 : '';
           const mimeType =
@@ -980,6 +1192,18 @@ export function App() {
     },
     [activeDevice]
   );
+
+  const handleProbeManualIp = useCallback((ip: string, port: number) => {
+    if (!isNativeWifiAvailable()) {
+      setScanStatusText('Проверка связи по IP работает в установленном Android APK.');
+      return;
+    }
+    setScanStatusText(`Проверяю связь с ${ip}:${port}…`);
+    const ok = probeNativeWifiPeer(ip, port);
+    if (!ok) {
+      setScanStatusText('Укажите корректный IP-адрес второго телефона.');
+    }
+  }, []);
 
   const handleAddDemoPeer = useCallback(() => {
     setState((prev) => {
@@ -1397,8 +1621,315 @@ export function App() {
     };
   }, [handleSendMessage]);
 
-  // Таймеры с голосовым повтором 10 -> 20 -> 30 сек до подтверждения
-  // и эскалацией сообщения другому устройству Алекса по Wi-Fi, если пользователь не откликнулся.
+  const resolveTimerTargetPeers = useCallback(
+    (timer: { fallbackTargetDeviceId?: string; fallbackTargetName?: string }): DeviceProfile[] => {
+      const peerList = peersRef.current.filter((p) => p.allowed);
+      const found: DeviceProfile[] = [];
+      const addUnique = (p?: DeviceProfile | null) => {
+        if (p && !found.some((x) => x.id === p.id)) found.push(p);
+      };
+      if (timer.fallbackTargetDeviceId) {
+        addUnique(peerList.find((p) => p.id === timer.fallbackTargetDeviceId));
+      }
+      if (timer.fallbackTargetName) {
+        addUnique(findTargetDevice(timer.fallbackTargetName, peerList, activeDevice.id));
+      }
+      const s = settingsRef.current;
+      if (found.length === 0 && s.timerForwardEnabled && s.timerForwardPeerIds?.length) {
+        for (const id of s.timerForwardPeerIds) {
+          addUnique(peerList.find((p) => p.id === id));
+        }
+      }
+      return found;
+    },
+    [activeDevice.id]
+  );
+
+  const sendTimerEscalation = useCallback(
+    (timer: TimerItem): DeviceProfile[] => {
+      const targets = resolveTimerTargetPeers(timer);
+      if (targets.length === 0) return [];
+      const senderOwner = activeDevice.ownerName.trim() || activeDevice.assistantName;
+      const escalationId = timer.escalationId || timer.id;
+      const msgText = `Таймер от ${senderOwner}: «${timer.label}» — ответа нет. Пожалуйста, подтвердите!`;
+
+      for (const peer of targets) {
+        const msgId = `esc-out-${escalationId}-${peer.id}`;
+        const localMsg: ChatMessage = {
+          id: msgId,
+          fromDeviceId: activeDevice.id,
+          toDeviceId: peer.id,
+          kind: 'text',
+          rawText: msgText,
+          spokenText: msgText,
+          politeness: 'polite',
+          timestamp: Date.now(),
+          delivered: !peer.ip,
+          announced: true,
+          protocolVersion: ALEX_WIFI_PROTOCOL_VERSION,
+        };
+        seenIncomingIdsRef.current.add(msgId);
+        setState((prev) => ({
+          ...prev,
+          messages: prev.messages.some((m) => m.id === msgId)
+            ? prev.messages
+            : [...prev.messages, localMsg],
+        }));
+
+        if (peer.ip && peer.port && isNativeWifiAvailable()) {
+          const pkt = wrapWifiPacket(
+            'timer_escalation',
+            activeDevice.id,
+            senderOwner,
+            {
+              escalationId,
+              label: timer.label,
+              senderOwnerName: senderOwner,
+              senderAssistantName: activeDevice.assistantName,
+              ringDurationSec: 300,
+              repeatIntervalSec: 30,
+            }
+          );
+          const sent = sendNativeWifiPacket(peer.ip, peer.port, JSON.stringify(pkt));
+          if (sent) {
+            setState((prev) => ({
+              ...prev,
+              messages: prev.messages.map((m) =>
+                m.id === msgId ? { ...m, delivered: true } : m
+              ),
+            }));
+          }
+        }
+      }
+      return targets;
+    },
+    [activeDevice, resolveTimerTargetPeers]
+  );
+
+  const handleForwardTimerNow = useCallback(
+    (timerId: string) => {
+      const timer = timersRef.current.find((t) => t.id === timerId);
+      if (!timer) return;
+      const sentTo = sendTimerEscalation(timer);
+      if (sentTo.length > 0) {
+        setState((prev) => ({
+          ...prev,
+          timers: prev.timers.map((t) =>
+            t.id === timerId ? { ...t, fallbackSent: true } : t
+          ),
+        }));
+        const names = sentTo.map((p) => p.ownerName.trim() || p.assistantName).join(', ');
+        speakForDevice(activeDevice, `Переслал таймер «${timer.label}» помощнику: ${names}.`, true);
+      } else {
+        speakForDevice(activeDevice, 'Не найдены подключённые помощники в разделе «Чаты».', true);
+      }
+    },
+    [activeDevice, sendTimerEscalation, speakForDevice]
+  );
+
+  const finishSosCapture = useCallback(() => {
+    const session = sosSessionRef.current;
+    if (!session || session.finished) return;
+    session.finished = true;
+    if (sosIntervalRef.current !== null) {
+      window.clearInterval(sosIntervalRef.current);
+      sosIntervalRef.current = null;
+    }
+    if (sosRestartTimerRef.current !== null) {
+      window.clearTimeout(sosRestartTimerRef.current);
+      sosRestartTimerRef.current = null;
+    }
+    stopDictationRef.current();
+    sosSessionRef.current = null;
+    setActiveSosCapture(null);
+
+    const fullText = [...session.chunks, session.partial]
+      .map((s) => s.trim())
+      .filter(Boolean)
+      .join('. ');
+    const senderOwner = activeDevice.ownerName.trim() || activeDevice.assistantName;
+    const summaryText = fullText || 'Дополнительных слов за минуту не прозвучало.';
+
+    for (const peer of session.targetPeers) {
+      const msgId = `sos-follow-out-${session.sosId}-${peer.id}`;
+      const localMsg: ChatMessage = {
+        id: msgId,
+        fromDeviceId: activeDevice.id,
+        toDeviceId: peer.id,
+        kind: 'text',
+        rawText: `Продолжение SOS (60 сек): ${summaryText}`,
+        spokenText: summaryText,
+        politeness: 'short',
+        timestamp: Date.now(),
+        delivered: !peer.ip,
+        announced: true,
+        protocolVersion: ALEX_WIFI_PROTOCOL_VERSION,
+      };
+      seenIncomingIdsRef.current.add(msgId);
+      setState((prev) => ({
+        ...prev,
+        messages: [...prev.messages, localMsg],
+      }));
+      if (peer.ip && peer.port && isNativeWifiAvailable()) {
+        const pkt = wrapWifiPacket('sos_followup', activeDevice.id, senderOwner, {
+          sosId: session.sosId,
+          fullText: summaryText,
+          senderOwnerName: senderOwner,
+        });
+        sendNativeWifiPacket(peer.ip, peer.port, JSON.stringify(pkt));
+      }
+    }
+    speakForDevice(activeDevice, 'Запись СОС отправлена выбранным помощникам.', true);
+  }, [activeDevice, speakForDevice]);
+
+  const startSosEmergency = useCallback(
+    (initialText: string) => {
+      const s = settingsRef.current;
+      const peerList = peersRef.current.filter((p) => p.allowed);
+      const selectedIds =
+        s.sosPeerIds && s.sosPeerIds.length > 0
+          ? s.sosPeerIds
+          : s.timerForwardPeerIds ?? [];
+      const targets = selectedIds
+        .map((id) => peerList.find((p) => p.id === id))
+        .filter((p): p is DeviceProfile => Boolean(p));
+
+      if (targets.length === 0) {
+        speakForDevice(
+          activeDevice,
+          'Команда СОС получена, но в настройках не выбраны подключённые помощники. Откройте Настройки, раздел Пересылка по Wi-Fi: таймер и SOS.',
+          true
+        );
+        return;
+      }
+
+      if (sosSessionRef.current && !sosSessionRef.current.finished) {
+        finishSosCapture();
+      }
+
+      const sosId = `sos-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+      const senderOwner = activeDevice.ownerName.trim() || activeDevice.assistantName;
+      const endsAt = Date.now() + 60_000;
+
+      // 1. НЕМЕДЛЕННО отправляем срочный сигнал тревоги всем фиксированным SOS-помощникам
+      for (const peer of targets) {
+        const msgId = `sos-out-${sosId}-${peer.id}`;
+        const localMsg: ChatMessage = {
+          id: msgId,
+          fromDeviceId: activeDevice.id,
+          toDeviceId: peer.id,
+          kind: 'text',
+          rawText: `ТРЕВОГА SOS: ${initialText}`,
+          spokenText: `Тревога SOS: ${initialText}`,
+          politeness: 'short',
+          timestamp: Date.now(),
+          delivered: !peer.ip,
+          announced: true,
+          protocolVersion: ALEX_WIFI_PROTOCOL_VERSION,
+        };
+        seenIncomingIdsRef.current.add(msgId);
+        setState((prev) => ({
+          ...prev,
+          messages: [...prev.messages, localMsg],
+        }));
+
+        if (peer.ip && peer.port && isNativeWifiAvailable()) {
+          const pkt = wrapWifiPacket('sos_alert', activeDevice.id, senderOwner, {
+            sosId,
+            initialText,
+            senderOwnerName: senderOwner,
+            senderAssistantName: activeDevice.assistantName,
+          });
+          const sent = sendNativeWifiPacket(peer.ip, peer.port, JSON.stringify(pkt));
+          if (sent) {
+            setState((prev) => ({
+              ...prev,
+              messages: prev.messages.map((m) =>
+                m.id === msgId ? { ...m, delivered: true } : m
+              ),
+            }));
+          }
+        }
+      }
+
+      // 2. НЕ выключаем микрофон: слушаем всё сказанное в течение 60 секунд и досылаем продолжение
+      sosSessionRef.current = {
+        sosId,
+        targetPeers: targets,
+        initialText,
+        chunks: initialText ? [initialText] : [],
+        partial: '',
+        endsAt,
+        finished: false,
+      };
+      setActiveSosCapture({
+        remainingSec: 60,
+        transcript: initialText,
+        targetCount: targets.length,
+      });
+
+      const listenLoop = () => {
+        const sess = sosSessionRef.current;
+        if (!sess || sess.finished) return;
+        if (Date.now() >= sess.endsAt) {
+          finishSosCapture();
+          return;
+        }
+        startDictationRef.current(
+          (finalText) => {
+            const cur = sosSessionRef.current;
+            if (!cur || cur.finished) return;
+            const cleanedChunk = finalText.trim();
+            if (cleanedChunk) {
+              cur.chunks.push(cleanedChunk);
+            }
+            cur.partial = '';
+            setActiveSosCapture({
+              remainingSec: Math.max(0, Math.ceil((cur.endsAt - Date.now()) / 1000)),
+              transcript: cur.chunks.join('. '),
+              targetCount: cur.targetPeers.length,
+            });
+            if (Date.now() < cur.endsAt) {
+              sosRestartTimerRef.current = window.setTimeout(listenLoop, 260);
+            } else {
+              finishSosCapture();
+            }
+          },
+          (partialText) => {
+            const cur = sosSessionRef.current;
+            if (!cur || cur.finished) return;
+            cur.partial = partialText.trim();
+            setActiveSosCapture({
+              remainingSec: Math.max(0, Math.ceil((cur.endsAt - Date.now()) / 1000)),
+              transcript: [...cur.chunks, cur.partial].filter(Boolean).join('. '),
+              targetCount: cur.targetPeers.length,
+            });
+          }
+        );
+      };
+
+      listenLoop();
+
+      if (sosIntervalRef.current !== null) window.clearInterval(sosIntervalRef.current);
+      sosIntervalRef.current = window.setInterval(() => {
+        const cur = sosSessionRef.current;
+        if (!cur || cur.finished) return;
+        const left = Math.max(0, Math.ceil((cur.endsAt - Date.now()) / 1000));
+        setActiveSosCapture({
+          remainingSec: left,
+          transcript: [...cur.chunks, cur.partial].filter(Boolean).join('. '),
+          targetCount: cur.targetPeers.length,
+        });
+        if (left <= 0) {
+          finishSosCapture();
+        }
+      }, 1000);
+    },
+    [activeDevice, finishSosCapture, speakForDevice]
+  );
+
+  // Таймеры с голосовым повтором каждые 30 сек в течение 5 минут (300 сек) до подтверждения
+  // и срочной пересылкой другому помощнику (пакет timer_escalation), если пользователь не откликнулся.
   useEffect(() => {
     const intervalId = window.setInterval(() => {
       const currentTimers = timersRef.current;
@@ -1406,14 +1937,12 @@ export function App() {
 
       let speechToTrigger: string | null = null;
       let changed = false;
-      let escalationToSend: {
-        peerId?: string;
-        targetName: string;
-        label: string;
-      } | null = null;
+      const timersToEscalate: TimerItem[] = [];
       const greet = activeDevice.ownerGreeting.trim()
         ? `${activeDevice.ownerGreeting.trim()}, `
         : '';
+      const defaultDelay = settingsRef.current.timerForwardDelaySec ?? 300;
+      const now = Date.now();
 
       const nextTimers = currentTimers.map((timer): TimerItem => {
         if (timer.status === 'running') {
@@ -1427,41 +1956,60 @@ export function App() {
               remainingSec: 0,
               status: 'ringing',
               repeatStep: 0,
-              nextRepeatInSec: 10,
+              repeatIntervalSec: timer.repeatIntervalSec ?? 30,
+              ringDurationSec: timer.ringDurationSec ?? defaultDelay,
+              ringStartedAt: now,
+              nextRepeatInSec: timer.repeatIntervalSec ?? 30,
             };
           }
           return { ...timer, remainingSec: timer.remainingSec - 1 };
         }
         if (timer.status === 'ringing') {
           changed = true;
+          const startedAt = timer.ringStartedAt ?? now;
+          const maxDuration = timer.ringDurationSec ?? 300;
+          const intervalSec = timer.repeatIntervalSec ?? 30;
+          const elapsedSec = Math.floor((now - startedAt) / 1000);
+
+          const hasTarget =
+            Boolean(timer.fallbackTargetName) ||
+            Boolean(timer.fallbackTargetDeviceId) ||
+            (Boolean(settingsRef.current.timerForwardEnabled) &&
+              (settingsRef.current.timerForwardPeerIds?.length ?? 0) > 0);
+
+          if (
+            timer.source !== 'remote' &&
+            timer.alertType !== 'sos' &&
+            hasTarget &&
+            !timer.fallbackSent &&
+            elapsedSec >= maxDuration
+          ) {
+            timersToEscalate.push(timer);
+            return {
+              ...timer,
+              fallbackSent: true,
+              nextRepeatInSec: intervalSec,
+              ringStartedAt: startedAt,
+            };
+          }
+
+          if (timer.source === 'remote' && elapsedSec >= maxDuration) {
+            return { ...timer, status: 'done', remainingSec: 0 };
+          }
+
           if (timer.nextRepeatInSec <= 1) {
-            // Если все повторы (10 -> 20 -> 30 сек) прошли без ответа — отправляем предупреждение.
-            if (
-              timer.repeatStep >= 2 &&
-              timer.fallbackTargetName &&
-              !timer.fallbackSent
-            ) {
-              escalationToSend = {
-                peerId: timer.fallbackTargetDeviceId,
-                targetName: timer.fallbackTargetName,
-                label: timer.label,
-              };
-              return {
-                ...timer,
-                fallbackSent: true,
-                repeatStep: 2,
-                nextRepeatInSec: 30,
-              };
-            }
-            const nextStep = Math.min(2, timer.repeatStep + 1);
-            const nextGap = nextStep === 1 ? 20 : 30;
             if (!speechToTrigger) {
-              speechToTrigger = `Повторяю: ${timer.label}. Пожалуйста, подтвердите.`;
+              speechToTrigger =
+                timer.alertType === 'sos'
+                  ? `Повторяю тревогу СОС от ${timer.fromOwnerName || 'пользователя'}: ${timer.label}. Скажите «услышал».`
+                  : timer.source === 'remote'
+                    ? `Повторяю срочный таймер от ${timer.fromOwnerName || 'пользователя'}: ${timer.label}. Скажите «услышал».`
+                    : `Повторяю: ${timer.label}. Пожалуйста, подтвердите — скажите «услышал».`;
             }
             return {
               ...timer,
-              repeatStep: nextStep,
-              nextRepeatInSec: nextGap,
+              repeatStep: timer.repeatStep + 1,
+              nextRepeatInSec: intervalSec,
             };
           }
           return { ...timer, nextRepeatInSec: timer.nextRepeatInSec - 1 };
@@ -1474,24 +2022,15 @@ export function App() {
         setState((prev) => ({ ...prev, timers: nextTimers }));
       }
 
-      if (escalationToSend) {
-        const esc: { peerId?: string; targetName: string; label: string } =
-          escalationToSend;
-        const peerList = peersRef.current;
-        const matchedPeer =
-          (esc.peerId ? peerList.find((p) => p.id === esc.peerId) : null) ??
-          findTargetDevice(esc.targetName, peerList, activeDevice.id);
-        if (matchedPeer) {
-          handleSendMessageRef.current(
-            matchedPeer.id,
-            `Внимание! Нет отклика на таймер: ${esc.label}. Пожалуйста, проверьте.`,
-            state.settings.politenessDefault
-          );
-          speechToTrigger = `Вы не откликнулись. Отправляю предупреждение контакту ${
-            matchedPeer.assistantName || matchedPeer.ownerName || esc.targetName
-          }.`;
-        } else {
-          speechToTrigger = `Вы не откликнулись на таймер «${esc.label}», но устройство «${esc.targetName}» не найдено в списке чатов по Wi-Fi.`;
+      if (timersToEscalate.length > 0) {
+        for (const t of timersToEscalate) {
+          const sentTo = sendTimerEscalation(t);
+          if (sentTo.length > 0) {
+            const names = sentTo.map((p) => p.ownerName.trim() || p.assistantName).join(', ');
+            speechToTrigger = `Вы не откликнулись. Пересылаю срочный таймер «${t.label}» помощнику: ${names}.`;
+          } else if (t.fallbackTargetName) {
+            speechToTrigger = `Вы не откликнулись на таймер «${t.label}», но устройство «${t.fallbackTargetName}» не найдено в списке чатов по Wi-Fi.`;
+          }
         }
       }
 
@@ -1501,10 +2040,23 @@ export function App() {
     }, 1000);
 
     return () => window.clearInterval(intervalId);
-  }, [activeDevice, speakForDevice, state.settings.politenessDefault]);
+  }, [activeDevice, sendTimerEscalation, speakForDevice]);
 
   const handleAckTimer = useCallback(
     (timerId: string) => {
+      const targetTimer = timersRef.current.find((t) => t.id === timerId);
+      if (targetTimer?.source === 'remote' && targetTimer.fromDeviceId) {
+        const senderPeer = peersRef.current.find((p) => p.id === targetTimer.fromDeviceId);
+        if (senderPeer?.ip && senderPeer?.port && isNativeWifiAvailable()) {
+          const ackBy = activeDevice.ownerName.trim() || activeDevice.assistantName;
+          const pkt = wrapWifiPacket('timer_ack', activeDevice.id, ackBy, {
+            escalationId: targetTimer.escalationId || targetTimer.id,
+            label: targetTimer.label,
+            acknowledgedBy: ackBy,
+          });
+          sendNativeWifiPacket(senderPeer.ip, senderPeer.port, JSON.stringify(pkt));
+        }
+      }
       setState((prev) => ({
         ...prev,
         timers: prev.timers.map((t) =>
@@ -1512,7 +2064,7 @@ export function App() {
         ),
         settings: { ...prev.settings, nightReplied: true },
       }));
-      speakForDevice(activeDevice, 'Хорошо, повторять больше не буду.');
+      speakForDevice(activeDevice, 'Хорошо, подтвердил. Повторять больше не буду.');
     },
     [activeDevice, speakForDevice]
   );
@@ -1804,12 +2356,25 @@ export function App() {
         }
       }
 
-      // Таймер (в том числе напоминание с эскалацией другому устройству по Wi-Fi)
+      // Экстренная команда SOS: сразу шлём тревогу выбранным помощникам и не выключаем микрофон 60 сек
+      if (state.settings.sosEnabled !== false) {
+        const sosCmd = parseSosCommand(cleaned);
+        if (sosCmd) {
+          startSosEmergency(sosCmd.initialText);
+          return;
+        }
+      }
+
+      // Таймер (в том числе напоминание с эскалацией другому устройству по Wi-Fi через 5 мин)
       const parsedTimer = parseTimerCommand(cleaned);
       if (parsedTimer) {
         const matchedFallbackPeer = parsedTimer.fallbackTargetName
           ? findTargetDevice(parsedTimer.fallbackTargetName, state.peers, activeDevice.id)
           : null;
+        const defaultForwardIds = state.settings.timerForwardEnabled
+          ? state.settings.timerForwardPeerIds ?? []
+          : [];
+        const delaySec = state.settings.timerForwardDelaySec ?? 300;
         const timer: TimerItem = {
           id: `timer-${Date.now()}`,
           label: parsedTimer.label,
@@ -1817,7 +2382,9 @@ export function App() {
           remainingSec: parsedTimer.durationSec,
           status: 'running',
           repeatStep: 0,
-          nextRepeatInSec: 10,
+          repeatIntervalSec: 30,
+          ringDurationSec: delaySec,
+          nextRepeatInSec: 30,
           createdAt: Date.now(),
           ...(parsedTimer.fallbackTargetName
             ? {
@@ -1827,18 +2394,27 @@ export function App() {
                   : {}),
                 fallbackSent: false,
               }
-            : {}),
+            : defaultForwardIds.length > 0
+              ? {
+                  fallbackTargetDeviceId: defaultForwardIds[0],
+                  fallbackSent: false,
+                }
+              : {}),
         };
         setState((prev) => ({ ...prev, timers: [timer, ...prev.timers] }));
         if (parsedTimer.fallbackTargetName) {
           reply(
             matchedFallbackPeer
-              ? `Поставил напоминание через ${parsedTimer.durationSec} сек: ${parsedTimer.label}. Если не откликнетесь, отправлю предупреждение устройству «${
-                  matchedFallbackPeer.assistantName ||
+              ? `Поставил напоминание через ${parsedTimer.durationSec} сек: ${parsedTimer.label}. Если не откликнетесь за ${Math.round(delaySec / 60)} мин, отправлю срочный таймер помощнику «${
                   matchedFallbackPeer.ownerName ||
+                  matchedFallbackPeer.assistantName ||
                   parsedTimer.fallbackTargetName
                 }».`
               : `Поставил напоминание через ${parsedTimer.durationSec} сек: ${parsedTimer.label}. Внимание: контакт «${parsedTimer.fallbackTargetName}» пока не добавлен в список устройств по домашнему Wi-Fi.`
+          );
+        } else if (defaultForwardIds.length > 0) {
+          reply(
+            `Поставил таймер: ${parsedTimer.label}. Если не откликнетесь за ${Math.round(delaySec / 60)} мин, перешлю его помощникам по умолчанию.`
           );
         } else {
           reply(`Поставил таймер: ${parsedTimer.label}. Озвучу голосом.`);
@@ -2291,6 +2867,10 @@ export function App() {
       state.settings.nightReplied,
       state.settings.speakerEnabled,
       state.settings.politenessDefault,
+      state.settings.sosEnabled,
+      state.settings.timerForwardEnabled,
+      state.settings.timerForwardPeerIds,
+      state.settings.timerForwardDelaySec,
       state.timers,
       state.peers,
       state.messages,
@@ -2306,6 +2886,7 @@ export function App() {
       handleAckTimer,
       handleStartCall,
       handleSendMessage,
+      startSosEmergency,
       resetAllSpeech,
     ]
   );
@@ -2496,6 +3077,11 @@ export function App() {
     resetAllSpeech();
   }, [clearSpeechTimeout, resetAllSpeech]);
 
+  useEffect(() => {
+    startDictationRef.current = handleStartDictation;
+    stopDictationRef.current = handleStopDictation;
+  }, [handleStartDictation, handleStopDictation]);
+
   const handleUpdateDevice = useCallback(
     (deviceId: string, patch: Partial<DeviceProfile>) => {
       setState((prev) => ({
@@ -2682,6 +3268,9 @@ export function App() {
             onStopDictation={handleStopDictation}
             onSubmitCommand={handleCommand}
             onAckTimer={handleAckTimer}
+            onForwardTimerNow={handleForwardTimerNow}
+            activeSosCapture={activeSosCapture}
+            onFinishSosCaptureNow={finishSosCapture}
             onSpeakText={(text) => speakForDevice(activeDevice, text)}
             onStopSpeak={stopSpeaking}
             onOpenInfo={() => setShowInfo(true)}
@@ -2717,6 +3306,7 @@ export function App() {
               speakForDevice(target, text);
             }}
             onConnectManualIp={handleConnectManualIp}
+            onProbeManualIp={handleProbeManualIp}
             onShareLibrary={handleShareLibraryInChat}
             onAcceptLibraryShare={handleAcceptLibraryShare}
             onPickAndSendNativeFile={(peerId) => {
@@ -2738,12 +3328,14 @@ export function App() {
         {activeTab === 'settings' && (
           <SettingsView
             devices={state.devices}
+            peers={state.peers}
             settings={state.settings}
             onSelectActiveDevice={(deviceId) =>
               handleUpdateSettings({ activeDeviceId: deviceId })
             }
             onUpdateDevice={handleUpdateDevice}
             onUpdateSettings={handleUpdateSettings}
+            onOpenChatTab={() => setActiveTab('chat')}
             onTestVoice={(device, mode, text) =>
               speakRussian(text, device.voice, mode)
             }

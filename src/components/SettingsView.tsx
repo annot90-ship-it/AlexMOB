@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import {
+  AlertTriangle,
+  BellRing,
   BookOpen,
   Check,
   Mic,
@@ -9,6 +11,7 @@ import {
   Square,
   Trash2,
   Volume2,
+  Wifi,
   X,
 } from 'lucide-react';
 import { VOICE_PRESETS } from '../data/defaults';
@@ -57,10 +60,12 @@ import sampleThreeImg from '../assets/images/telegram_chat_three_screens_1798133
 
 interface SettingsViewProps {
   devices: DeviceProfile[];
+  peers?: DeviceProfile[];
   settings: AppSettings;
   onSelectActiveDevice: (deviceId: string) => void;
   onUpdateDevice: (deviceId: string, patch: Partial<DeviceProfile>) => void;
   onUpdateSettings: (patch: Partial<AppSettings>) => void;
+  onOpenChatTab?: () => void;
   onTestVoice: (device: DeviceProfile, mode: NightSpeakMode, text: string) => void;
   onResetAllData: () => void;
   onKnowledgeChanged?: (entries: KnowledgeEntry[]) => void;
@@ -107,9 +112,11 @@ const MAX_SAMPLE_MS = 4000;
 
 export function SettingsView({
   devices,
+  peers = [],
   settings,
   onUpdateDevice,
   onUpdateSettings,
+  onOpenChatTab,
   onTestVoice,
   onResetAllData,
   onKnowledgeChanged,
@@ -858,6 +865,182 @@ export function SettingsView({
               className="mt-1.5 w-full accent-[#0E7BFF]"
             />
           </div>
+        </div>
+      </section>
+
+      {/* Пересылка по Wi-Fi: неотвеченный таймер (по умолчанию) и экстренная команда SOS */}
+      <section className="rounded-[2rem] border border-[#DCEBFF] bg-white p-6 shadow-[0_8px_28px_rgba(14,96,204,0.05)]">
+        <div className="flex items-center gap-2">
+          <Wifi className="h-5 w-5 text-[#0E7BFF]" />
+          <h2 className="text-base font-bold text-[#0B2242]">
+            Пересылка по Wi-Fi: таймер и SOS
+          </h2>
+        </div>
+        <p className="mt-1 text-xs leading-relaxed text-[#4A6B94]">
+          Выберите подключённых помощников из раздела «Чаты». Им можно автоматически
+          перенаправлять неотвеченный таймер и экстренный сигнал SOS.
+        </p>
+
+        {/* Блок 1: Пересылка таймера по умолчанию */}
+        <div className="mt-4 space-y-3 rounded-2xl border border-[#DCEBFF] bg-[#F8FBFF] p-4">
+          <label className="flex cursor-pointer items-start justify-between gap-3">
+            <div className="flex items-start gap-2.5">
+              <BellRing className="mt-0.5 h-4 w-4 shrink-0 text-[#0E7BFF]" />
+              <div>
+                <span className="block text-sm font-semibold text-[#0B2242]">
+                  Пересылать таймер, если нет ответа
+                </span>
+                <span className="block text-xs text-[#4A6B94]">
+                  Даже если в голосовой команде не называть имя получателя — на его телефоне
+                  запустится срочный таймер с повтором каждые 30 сек (5 минут).
+                </span>
+              </div>
+            </div>
+            <input
+              type="checkbox"
+              checked={Boolean(settings.timerForwardEnabled)}
+              onChange={(e) =>
+                onUpdateSettings({ timerForwardEnabled: e.target.checked })
+              }
+              className="mt-1 h-5 w-5 shrink-0 accent-[#0E7BFF]"
+            />
+          </label>
+
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-white px-3 py-2 text-xs text-[#31527A]">
+            <span>Ждать ответа перед пересылкой:</span>
+            <select
+              aria-label="Время ожидания перед пересылкой таймера"
+              value={settings.timerForwardDelaySec ?? 300}
+              onChange={(e) =>
+                onUpdateSettings({ timerForwardDelaySec: Number(e.target.value) })
+              }
+              className="rounded-lg border border-[#C9E0FF] bg-[#F5F9FF] px-2.5 py-1.5 font-semibold text-[#0B2242] focus:border-[#0E7BFF] focus:outline-none"
+            >
+              <option value={60}>1 мин (для проверки)</option>
+              <option value={180}>3 мин</option>
+              <option value={300}>5 мин (рекомендуется)</option>
+            </select>
+          </div>
+
+          {peers.length === 0 ? (
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-dashed border-[#B7D6FF] bg-white px-3 py-2.5 text-xs text-[#4A6B94]">
+              <span>В «Чатах» пока нет подключённых помощников.</span>
+              {onOpenChatTab && (
+                <button
+                  type="button"
+                  onClick={onOpenChatTab}
+                  className="rounded-lg bg-[#EAF3FF] px-3 py-1.5 font-semibold text-[#0E7BFF] hover:bg-[#DCEBFF]"
+                >
+                  Открыть Чаты
+                </button>
+              )}
+            </div>
+          ) : (
+            <div className="space-y-1.5">
+              <p className="text-[11px] font-semibold text-[#4A6B94]">
+                Помощники по умолчанию для таймера:
+              </p>
+              {peers.map((peer) => {
+                const selectedIds = settings.timerForwardPeerIds ?? [];
+                const checked = selectedIds.includes(peer.id);
+                const label =
+                  peer.ownerName.trim() || peer.assistantName || peer.ip || 'Помощник';
+                return (
+                  <label
+                    key={`timer-peer-${peer.id}`}
+                    className="flex cursor-pointer items-center justify-between gap-3 rounded-xl bg-white px-3 py-2.5 text-xs"
+                  >
+                    <div className="min-w-0">
+                      <p className="truncate font-semibold text-[#0B2242]">{label}</p>
+                      <p className="truncate text-[11px] text-[#6B85A6]">
+                        {peer.assistantName}
+                        {peer.ip ? ` · ${peer.ip}` : ''}
+                      </p>
+                    </div>
+                    <input
+                      type="checkbox"
+                      checked={checked}
+                      onChange={(e) => {
+                        const next = e.target.checked
+                          ? Array.from(new Set([...selectedIds, peer.id]))
+                          : selectedIds.filter((id) => id !== peer.id);
+                        onUpdateSettings({ timerForwardPeerIds: next });
+                      }}
+                      className="h-4.5 w-4.5 shrink-0 accent-[#0E7BFF]"
+                    />
+                  </label>
+                );
+              })}
+            </div>
+          )}
+        </div>
+
+        {/* Блок 2: Экстренная команда SOS */}
+        <div className="mt-3 space-y-3 rounded-2xl border border-[#FFD6D6] bg-[#FFF8F8] p-4">
+          <label className="flex cursor-pointer items-start justify-between gap-3">
+            <div className="flex items-start gap-2.5">
+              <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-[#D93025]" />
+              <div>
+                <span className="block text-sm font-semibold text-[#0B2242]">
+                  Экстренная команда SOS
+                </span>
+                <span className="block text-xs text-[#6B4A4A]">
+                  По фразе «команда SOS, мне плохо» Алекс сразу отправляет тревогу
+                  выбранным помощникам, не выключает микрофон и досылает всё сказанное за 60 сек.
+                </span>
+              </div>
+            </div>
+            <input
+              type="checkbox"
+              checked={settings.sosEnabled !== false}
+              onChange={(e) => onUpdateSettings({ sosEnabled: e.target.checked })}
+              className="mt-1 h-5 w-5 shrink-0 accent-[#D93025]"
+            />
+          </label>
+
+          {peers.length === 0 ? (
+            <p className="rounded-xl border border-dashed border-[#F5B7B7] bg-white px-3 py-2 text-xs text-[#8A4A4A]">
+              Сначала подключите помощника (родственника или сиделку) в разделе «Чаты»,
+              затем отметьте его здесь для получения сигналов SOS.
+            </p>
+          ) : (
+            <div className="space-y-1.5">
+              <p className="text-[11px] font-semibold text-[#8A4A4A]">
+                Кому обязательно отправлять сигнал SOS:
+              </p>
+              {peers.map((peer) => {
+                const selectedIds = settings.sosPeerIds ?? [];
+                const checked = selectedIds.includes(peer.id);
+                const label =
+                  peer.ownerName.trim() || peer.assistantName || peer.ip || 'Помощник';
+                return (
+                  <label
+                    key={`sos-peer-${peer.id}`}
+                    className="flex cursor-pointer items-center justify-between gap-3 rounded-xl bg-white px-3 py-2.5 text-xs"
+                  >
+                    <div className="min-w-0">
+                      <p className="truncate font-semibold text-[#0B2242]">{label}</p>
+                      <p className="truncate text-[11px] text-[#6B85A6]">
+                        {peer.assistantName}
+                        {peer.ip ? ` · ${peer.ip}` : ''}
+                      </p>
+                    </div>
+                    <input
+                      type="checkbox"
+                      checked={checked}
+                      onChange={(e) => {
+                        const next = e.target.checked
+                          ? Array.from(new Set([...selectedIds, peer.id]))
+                          : selectedIds.filter((id) => id !== peer.id);
+                        onUpdateSettings({ sosPeerIds: next });
+                      }}
+                      className="h-4.5 w-4.5 shrink-0 accent-[#D93025]"
+                    />
+                  </label>
+                );
+              })}
+            </div>
+          )}
         </div>
       </section>
 

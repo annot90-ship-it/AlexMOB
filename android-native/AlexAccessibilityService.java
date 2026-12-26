@@ -274,6 +274,16 @@ public final class AlexAccessibilityService extends AccessibilityService {
         service.handler.post(() -> service.showStatusPill(text, durationMs));
     }
 
+    private static volatile boolean taskDismissed = false;
+
+    public static void setTaskDismissed(boolean dismissed) {
+        taskDismissed = dismissed;
+        AlexAccessibilityService service = instance;
+        if (service != null) {
+            service.handler.post(service::syncOverlayVisibility);
+        }
+    }
+
     public static void requestOverlaySync() {
         AlexAccessibilityService service = instance;
         if (service != null) {
@@ -818,8 +828,11 @@ public final class AlexAccessibilityService extends AccessibilityService {
         boolean enabled = isFloatingMicEnabled(this);
         String activePkg = getActiveAppPackage();
         boolean insideAlex = getPackageName().equals(activePkg);
-        // Не скрываем кнопку, если система (MIUI) выгрузила MainActivity — видимость управляется только настройкой пользователя.
-        if (!enabled || insideAlex) {
+        boolean appAlive = !taskDismissed
+                && (MainActivity.isActivityAlive() || AlexWakeWordService.isRunning());
+        // Если пользователь выгрузил Алекс из недавних (или выключил кнопку в настройках) — убираем синий кружок сразу.
+        // Когда приложение просто свёрнуто (TikTok/YouTube/Chrome), appAlive == true и кнопка остаётся на экране.
+        if (!enabled || !appAlive || insideAlex) {
             stopOverlayListening();
             removeOverlayViews();
             return;

@@ -4,7 +4,7 @@
  * а также игнорируют незнакомые поля от будущих версий приложения.
  */
 
-export const ALEX_APP_VERSION = '0.17.1';
+export const ALEX_APP_VERSION = '0.17.3';
 export const ALEX_WIFI_PROTOCOL_VERSION = 1;
 export const ALEX_MIN_SUPPORTED_PROTOCOL = 0;
 export const ALEX_FILE_STREAM_MAGIC = 'ALEXFILE';
@@ -28,6 +28,10 @@ export type WifiPacketType =
   | 'call_answer'
   | 'call_end'
   | 'call_signal'
+  | 'timer_escalation'
+  | 'timer_ack'
+  | 'sos_alert'
+  | 'sos_followup'
   | 'ping';
 
 export type WifiCapability =
@@ -37,7 +41,9 @@ export type WifiCapability =
   | 'audio_call'
   | 'video_call'
   | 'file_transfer'
-  | 'library_share';
+  | 'library_share'
+  | 'timer_escalation'
+  | 'sos_alert';
 
 export const DEFAULT_WIFI_CAPABILITIES: WifiCapability[] = [
   'text',
@@ -47,6 +53,8 @@ export const DEFAULT_WIFI_CAPABILITIES: WifiCapability[] = [
   'video_call',
   'file_transfer',
   'library_share',
+  'timer_escalation',
+  'sos_alert',
 ];
 
 export interface WifiPacketEnvelope<TPayload = Record<string, unknown>> {

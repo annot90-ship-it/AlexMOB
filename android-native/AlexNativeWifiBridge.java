@@ -5,6 +5,9 @@ import android.content.ContentResolver;
 import android.content.Context;
 import android.content.Intent;
 import android.database.Cursor;
+import android.net.ConnectivityManager;
+import android.net.Network;
+import android.net.NetworkCapabilities;
 import android.net.Uri;
 import android.net.nsd.NsdManager;
 import android.net.nsd.NsdServiceInfo;
@@ -33,20 +36,29 @@ import java.io.InputStreamReader;
 import java.io.OutputStream;
 import java.io.OutputStreamWriter;
 import java.lang.ref.WeakReference;
+import java.net.ConnectException;
+import java.net.DatagramPacket;
+import java.net.DatagramSocket;
 import java.net.Inet4Address;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
+import java.net.InterfaceAddress;
 import java.net.NetworkInterface;
+import java.net.NoRouteToHostException;
 import java.net.ServerSocket;
 import java.net.Socket;
+import java.net.SocketTimeoutException;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Enumeration;
+import java.util.List;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 
 /**
  * Локальный Wi-Fi мост для Алекса:
@@ -62,8 +74,12 @@ public final class AlexNativeWifiBridge {
     private static final String SERVICE_TYPE = "_alexmob._tcp.";
     private static final String SERVICE_PREFIX = "AlexMOB-";
     private static final String FILE_STREAM_MAGIC = "ALEXFILE";
+    private static final String UDP_BEACON_PREFIX = "ALEXBEACON:";
+    private static final String UDP_DISCOVER_MAGIC = "ALEXDISCOVER:";
     private static final int DEFAULT_PORT = 47381;
-    private static final int CONNECT_TIMEOUT_MS = 5000;
+    private static final int UDP_DISCOVERY_PORT = 47382;
+    private static final int CONNECT_TIMEOUT_MS = 4500;
+    private static final int SWEEP_TIMEOUT_MS = 380;
     private static final int READ_TIMEOUT_MS = 18000;
     private static final int STREAM_IO_TIMEOUT_MS = 60000;
     private static final int STREAM_BUFFER_BYTES = 64 * 1024;
@@ -78,13 +94,17 @@ public final class AlexNativeWifiBridge {
     private final ExecutorService executor = Executors.newCachedThreadPool();
     private final AtomicBoolean serverRunning = new AtomicBoolean(false);
     private final AtomicBoolean discoveryRunning = new AtomicBoolean(false);
+    private final AtomicBoolean udpRunning = new AtomicBoolean(false);
+    private final AtomicBoolean sweepRunning = new AtomicBoolean(false);
     private final Set<String> resolvingServices = ConcurrentHashMap.newKeySet();
 
     private NsdManager nsdManager;
     private NsdManager.RegistrationListener registrationListener;
     private NsdManager.DiscoveryListener discoveryListener;
     private WifiManager.MulticastLock multicastLock;
+    private WifiManager.WifiLock wifiLock;
     private ServerSocket serverSocket;
+    private DatagramSocket udpSocket;
     private volatile int serverPort = 0;
     private volatile String ownDeviceJson = "{}";
     private volatile String registeredServiceName = "";
@@ -162,26 +182,62 @@ public final class AlexNativeWifiBridge {
     }
 
     @JavascriptInterface
+    public String getNetworkDiagnostics() {
+        try {
+            JSONObject info = new JSONObject();
+            String ip = getLocalIp();
+            boolean vpn = isVpnActive();
+            boolean wifi = isWifiTransportConnected();
+            boolean running = serverRunning.get() && serverSocket != null && !serverSocket.isClosed();
+            info.put("ip", ip);
+            info.put("port", serverPort);
+            info.put("vpnActive", vpn);
+            info.put("wifiConnected", wifi);
+            info.put("serverRunning", running);
+            StringBuilder sb = new StringBuilder();
+            if (!running) {
+                sb.append("Wi-Fi сервер выключен.");
+            } else if (ip.isEmpty()) {
+                sb.append("Телефон не видит адрес в Wi-Fi сети.");
+            } else {
+                sb.append("Сервер слушает ").append(ip).append(":").append(serverPort).append(".");
+            }
+            if (vpn) {
+                sb.append(" Обнаружен активный VPN — он может мешать прямой связи дома.");
+            }
+            info.put("summary", sb.toString());
+            return info.toString();
+        } catch (Throwable t) {
+            return "{}";
+        }
+    }
+
+    @JavascriptInterface
     public boolean startServerAndAdvertise(String deviceJson) {
         if (deviceJson != null && !deviceJson.trim().isEmpty()) {
             ownDeviceJson = deviceJson.trim();
         }
         if (serverRunning.get() && serverSocket != null && !serverSocket.isClosed()) {
+            updateOwnDeviceJsonWithPort();
             registerNsdService();
+            startUdpDiscoveryListener();
+            sendUdpBeaconBurst();
             return true;
         }
         executor.execute(() -> {
             try {
+                acquireWifiLock();
+                acquireMulticastLock();
                 stopServerSocketOnly();
                 ServerSocket ss;
                 try {
                     ss = new ServerSocket();
                     ss.setReuseAddress(true);
-                    ss.bind(new InetSocketAddress(DEFAULT_PORT));
+                    ss.bind(new InetSocketAddress(DEFAULT_PORT), 50);
                 } catch (Throwable busy) {
                     ss = new ServerSocket();
                     ss.setReuseAddress(true);
-                    ss.bind(new InetSocketAddress(0));
+                    ss.bind(new InetSocketAddress(0), 50);
                 }
                 serverSocket = ss;
                 serverPort = ss.getLocalPort();
@@ -189,8 +245,11 @@ public final class AlexNativeWifiBridge {
 
                 updateOwnDeviceJsonWithPort();
                 String ip = getLocalIp();
-                dispatchEvent("status", "Локальный Wi-Fi сервер запущен: " + (ip.isEmpty() ? "ожидание сети" : ip) + ":" + serverPort, "");
+                String vpnNote = isVpnActive() ? " (включён VPN — может мешать связи!)" : "";
+                dispatchEvent("status", "Локальный Wi-Fi сервер запущен: " + (ip.isEmpty() ? "ожидание сети" : ip) + ":" + serverPort + vpnNote, "");
                 registerNsdService();
+                startUdpDiscoveryListener();
+                sendUdpBeaconBurst();
 
                 while (serverRunning.get() && serverSocket != null && !serverSocket.isClosed()) {
                     try {
@@ -203,7 +262,7 @@ public final class AlexNativeWifiBridge {
             } catch (Throwable t) {
                 serverRunning.set(false);
                 serverPort = 0;
-                dispatchEvent("error", "Не удалось запустить Wi-Fi сервер: " + safeMsg(t), "");
+                dispatchEvent("error", "Не удалось запустить Wi-Fi сервер: " + describeNetworkError(t, isVpnActive()), "");
             }
         });
         return true;
@@ -211,19 +270,26 @@ public final class AlexNativeWifiBridge {
 
     @JavascriptInterface
     public boolean discoverPeers() {
-        if (nsdManager == null) {
-            dispatchEvent("error", "Служба поиска NSD недоступна на устройстве", "");
-            return false;
-        }
         executor.execute(() -> {
+            acquireWifiLock();
+            acquireMulticastLock();
+            String vpnHint = isVpnActive() ? " (обнаружен VPN — лучше временно выключить)" : "";
+            dispatchEvent("status", "Ищу устройства (UDP-маяк + скан подсети + NSD)…" + vpnHint, "");
+            // 1) UDP broadcast маяк и запрос отклика (работает даже когда mDNS сломан на MIUI)
+            startUdpDiscoveryListener();
+            sendUdpDiscoverAndBeacon();
+            // 2) Параллельный скан локальной подсети /24 по порту 47381 (находит напрямую по TCP за ~2-3 сек)
+            sweepSubnetForPeers();
+            // 3) Стандартный NSD (_alexmob._tcp.)
+            if (nsdManager == null) {
+                return;
+            }
             try {
-                acquireMulticastLock();
                 stopDiscoveryOnly();
                 discoveryListener = new NsdManager.DiscoveryListener() {
                     @Override
                     public void onDiscoveryStarted(String regType) {
                         discoveryRunning.set(true);
-                        dispatchEvent("status", "Поиск устройств в Wi-Fi сети…", "");
                     }
 
                     @Override
@@ -256,7 +322,6 @@ public final class AlexNativeWifiBridge {
 
                     @Override
                     public void onServiceLost(NsdServiceInfo serviceInfo) {
-                        // Не удаляем пару из сохранённого списка: соединение может кратковременно мигать.
                     }
 
                     @Override
@@ -267,7 +332,6 @@ public final class AlexNativeWifiBridge {
                     @Override
                     public void onStartDiscoveryFailed(String serviceType, int errorCode) {
                         discoveryRunning.set(false);
-                        dispatchEvent("error", "Не удалось запустить поиск Wi-Fi (код " + errorCode + ")", "");
                     }
 
                     @Override
@@ -278,7 +342,32 @@ public final class AlexNativeWifiBridge {
                 nsdManager.discoverServices(SERVICE_TYPE, NsdManager.PROTOCOL_DNS_SD, discoveryListener);
             } catch (Throwable t) {
                 discoveryRunning.set(false);
-                dispatchEvent("error", "Ошибка поиска Wi-Fi: " + safeMsg(t), "");
+                Log.w(TAG, "Ошибка запуска NSD", t);
+            }
+        });
+        return true;
+    }
+
+    @JavascriptInterface
+    public boolean probePeer(String ip, int port) {
+        final String cleanIp = ip != null ? ip.trim() : "";
+        final int targetPort = port > 0 && port <= 65535 ? port : DEFAULT_PORT;
+        if (cleanIp.isEmpty()) {
+            dispatchEvent("error", "Укажите IP-адрес второго телефона для проверки", "");
+            return false;
+        }
+        executor.execute(() -> {
+            Socket socket = null;
+            long started = System.currentTimeMillis();
+            boolean vpn = isVpnActive();
+            try {
+                socket = openConnectedSocket(cleanIp, targetPort, CONNECT_TIMEOUT_MS);
+                long ms = System.currentTimeMillis() - started;
+                dispatchEvent("status", "Связь есть! " + cleanIp + ":" + targetPort + " ответил за " + ms + " мс.", cleanIp);
+            } catch (Throwable t) {
+                dispatchEvent("error", "Нет связи с " + cleanIp + ":" + targetPort + ". " + describeNetworkError(t, vpn), cleanIp);
+            } finally {
+                closeQuietly(socket);
             }
         });
         return true;
@@ -298,6 +387,7 @@ public final class AlexNativeWifiBridge {
         }
         executor.execute(() -> {
             Socket socket = null;
+            boolean vpn = isVpnActive();
             try {
                 JSONObject hello = new JSONObject(ownDeviceJson);
                 hello.put("type", "hello");
@@ -305,8 +395,7 @@ public final class AlexNativeWifiBridge {
                 if (!localIp.isEmpty()) hello.put("ip", localIp);
                 if (serverPort > 0) hello.put("port", serverPort);
 
-                socket = new Socket();
-                socket.connect(new InetSocketAddress(cleanIp, targetPort), CONNECT_TIMEOUT_MS);
+                socket = openConnectedSocket(cleanIp, targetPort, CONNECT_TIMEOUT_MS);
                 socket.setSoTimeout(READ_TIMEOUT_MS);
 
                 BufferedWriter writer = new BufferedWriter(new OutputStreamWriter(socket.getOutputStream(), StandardCharsets.UTF_8));
@@ -340,8 +429,9 @@ public final class AlexNativeWifiBridge {
                 fallback.put("ip", cleanIp);
                 fallback.put("port", targetPort);
                 dispatchEvent("peer_found", fallback.toString(), cleanIp);
+                dispatchEvent("status", "Подключено к " + cleanIp + ":" + targetPort, cleanIp);
             } catch (Throwable t) {
-                dispatchEvent("error", "Не удалось подключиться к " + cleanIp + ":" + targetPort + " — " + safeMsg(t), cleanIp);
+                dispatchEvent("error", "Не удалось подключиться к " + cleanIp + ":" + targetPort + ". " + describeNetworkError(t, vpn), cleanIp);
             } finally {
                 closeQuietly(socket);
             }
@@ -358,9 +448,9 @@ public final class AlexNativeWifiBridge {
         final String line = packetJson.replace("\r", "").replace("\n", "");
         executor.execute(() -> {
             Socket socket = null;
+            boolean vpn = isVpnActive();
             try {
-                socket = new Socket();
-                socket.connect(new InetSocketAddress(cleanIp, port), CONNECT_TIMEOUT_MS);
+                socket = openConnectedSocket(cleanIp, port, CONNECT_TIMEOUT_MS);
                 socket.setSoTimeout(READ_TIMEOUT_MS);
                 BufferedWriter writer = new BufferedWriter(new OutputStreamWriter(socket.getOutputStream(), StandardCharsets.UTF_8));
                 writer.write(line);
@@ -370,7 +460,7 @@ public final class AlexNativeWifiBridge {
                 BufferedReader reader = new BufferedReader(new InputStreamReader(socket.getInputStream(), StandardCharsets.UTF_8));
                 reader.readLine();
             } catch (Throwable t) {
-                dispatchEvent("error", "Ошибка отправки по Wi-Fi (" + cleanIp + "): " + safeMsg(t), cleanIp);
+                dispatchEvent("error", "Ошибка отправки по Wi-Fi (" + cleanIp + "): " + describeNetworkError(t, vpn), cleanIp);
             } finally {
                 closeQuietly(socket);
             }
@@ -476,8 +566,7 @@ public final class AlexNativeWifiBridge {
             meta.put("timestamp", timestamp);
             dispatchEvent("file_send_start", meta.toString(), target.ip);
 
-            socket = new Socket();
-            socket.connect(new InetSocketAddress(target.ip, target.port), CONNECT_TIMEOUT_MS);
+            socket = openConnectedSocket(target.ip, target.port, CONNECT_TIMEOUT_MS);
             socket.setSoTimeout(STREAM_IO_TIMEOUT_MS);
 
             OutputStream rawOut = socket.getOutputStream();
@@ -619,10 +708,12 @@ public final class AlexNativeWifiBridge {
     @JavascriptInterface
     public void stop() {
         serverRunning.set(false);
+        stopUdpListener();
         stopDiscoveryOnly();
         unregisterNsdService();
         stopServerSocketOnly();
         releaseMulticastLock();
+        releaseWifiLock();
     }
 
     public void release() {
@@ -1011,6 +1102,331 @@ public final class AlexNativeWifiBridge {
             }
         } catch (Throwable ignored) {
         }
+    }
+
+    private void acquireWifiLock() {
+        Activity activity = activityRef.get();
+        if (activity == null) return;
+        try {
+            if (wifiLock == null) {
+                WifiManager wm = (WifiManager) activity.getApplicationContext()
+                        .getSystemService(Context.WIFI_SERVICE);
+                if (wm != null) {
+                    wifiLock = wm.createWifiLock(WifiManager.WIFI_MODE_FULL_HIGH_PERF, "AlexMOB_WIFI");
+                    wifiLock.setReferenceCounted(false);
+                }
+            }
+            if (wifiLock != null && !wifiLock.isHeld()) {
+                wifiLock.acquire();
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private void releaseWifiLock() {
+        try {
+            if (wifiLock != null && wifiLock.isHeld()) {
+                wifiLock.release();
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private Network findWifiNetwork() {
+        Activity activity = activityRef.get();
+        if (activity == null) return null;
+        try {
+            ConnectivityManager cm = (ConnectivityManager) activity.getApplicationContext()
+                    .getSystemService(Context.CONNECTIVITY_SERVICE);
+            if (cm == null) return null;
+            Network[] networks = cm.getAllNetworks();
+            if (networks == null) return null;
+            for (Network net : networks) {
+                NetworkCapabilities caps = cm.getNetworkCapabilities(net);
+                if (caps == null) continue;
+                if (caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)
+                        && !caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) {
+                    return net;
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        return null;
+    }
+
+    private boolean isWifiTransportConnected() {
+        return findWifiNetwork() != null;
+    }
+
+    private boolean isVpnActive() {
+        Activity activity = activityRef.get();
+        if (activity == null) return false;
+        try {
+            ConnectivityManager cm = (ConnectivityManager) activity.getApplicationContext()
+                    .getSystemService(Context.CONNECTIVITY_SERVICE);
+            if (cm == null) return false;
+            Network[] networks = cm.getAllNetworks();
+            if (networks == null) return false;
+            for (Network net : networks) {
+                NetworkCapabilities caps = cm.getNetworkCapabilities(net);
+                if (caps != null && caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) {
+                    return true;
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        return false;
+    }
+
+    private Socket openConnectedSocket(String ip, int port, int timeoutMs) throws Exception {
+        // Сначала пробуем привязать сокет напрямую к Wi-Fi сети (в обход 4G и VPN),
+        // затем fallback на обычный сокет (для режима точки доступа на самом телефоне).
+        Network wifiNet = findWifiNetwork();
+        Throwable firstErr = null;
+        if (wifiNet != null) {
+            Socket bound = null;
+            try {
+                bound = wifiNet.getSocketFactory().createSocket();
+                bound.connect(new InetSocketAddress(ip, port), timeoutMs);
+                return bound;
+            } catch (Throwable err) {
+                firstErr = err;
+                closeQuietly(bound);
+            }
+        }
+        Socket plain = new Socket();
+        try {
+            plain.connect(new InetSocketAddress(ip, port), timeoutMs);
+            return plain;
+        } catch (Throwable err) {
+            closeQuietly(plain);
+            throw (firstErr instanceof Exception ? (Exception) firstErr : (err instanceof Exception ? (Exception) err : new RuntimeException(err)));
+        }
+    }
+
+    private void startUdpDiscoveryListener() {
+        if (udpRunning.get()) return;
+        executor.execute(() -> {
+            try {
+                stopUdpListener();
+                DatagramSocket ds = new DatagramSocket(null);
+                ds.setReuseAddress(true);
+                ds.setBroadcast(true);
+                ds.bind(new InetSocketAddress(UDP_DISCOVERY_PORT));
+                udpSocket = ds;
+                udpRunning.set(true);
+
+                byte[] buf = new byte[4096];
+                while (udpRunning.get() && serverRunning.get() && udpSocket != null && !udpSocket.isClosed()) {
+                    try {
+                        DatagramPacket pkt = new DatagramPacket(buf, buf.length);
+                        ds.receive(pkt);
+                        String text = new String(pkt.getData(), pkt.getOffset(), pkt.getLength(), StandardCharsets.UTF_8).trim();
+                        String fromIp = pkt.getAddress() != null ? pkt.getAddress().getHostAddress() : "";
+                        if (fromIp == null || fromIp.isEmpty() || fromIp.equals(getLocalIp())) continue;
+
+                        if (text.startsWith(UDP_DISCOVER_MAGIC)) {
+                            sendUdpBeaconTo(fromIp);
+                            handleBeaconJson(text.substring(UDP_DISCOVER_MAGIC.length()), fromIp);
+                        } else if (text.startsWith(UDP_BEACON_PREFIX)) {
+                            handleBeaconJson(text.substring(UDP_BEACON_PREFIX.length()), fromIp);
+                        }
+                    } catch (Throwable recvErr) {
+                        if (!udpRunning.get()) break;
+                    }
+                }
+            } catch (Throwable t) {
+                Log.w(TAG, "UDP discovery listener unavailable", t);
+            } finally {
+                udpRunning.set(false);
+            }
+        });
+    }
+
+    private void stopUdpListener() {
+        udpRunning.set(false);
+        if (udpSocket != null) {
+            try {
+                udpSocket.close();
+            } catch (Throwable ignored) {
+            }
+            udpSocket = null;
+        }
+    }
+
+    private void sendUdpBeaconBurst() {
+        executor.execute(() -> {
+            sendUdpBroadcast(UDP_BEACON_PREFIX + buildOwnBeaconJson());
+        });
+    }
+
+    private void sendUdpDiscoverAndBeacon() {
+        executor.execute(() -> {
+            sendUdpBroadcast(UDP_DISCOVER_MAGIC + buildOwnBeaconJson());
+        });
+    }
+
+    private void sendUdpBeaconTo(String ip) {
+        executor.execute(() -> {
+            DatagramSocket ds = null;
+            try {
+                byte[] data = (UDP_BEACON_PREFIX + buildOwnBeaconJson()).getBytes(StandardCharsets.UTF_8);
+                ds = new DatagramSocket();
+                ds.setBroadcast(true);
+                DatagramPacket pkt = new DatagramPacket(data, data.length, InetAddress.getByName(ip), UDP_DISCOVERY_PORT);
+                ds.send(pkt);
+            } catch (Throwable ignored) {
+            } finally {
+                if (ds != null) {
+                    try { ds.close(); } catch (Throwable ignored) {}
+                }
+            }
+        });
+    }
+
+    private void sendUdpBroadcast(String payload) {
+        DatagramSocket ds = null;
+        try {
+            byte[] data = payload.getBytes(StandardCharsets.UTF_8);
+            ds = new DatagramSocket();
+            ds.setBroadcast(true);
+            for (String target : getBroadcastTargets()) {
+                try {
+                    DatagramPacket pkt = new DatagramPacket(data, data.length, InetAddress.getByName(target), UDP_DISCOVERY_PORT);
+                    ds.send(pkt);
+                } catch (Throwable ignored) {
+                }
+            }
+        } catch (Throwable ignored) {
+        } finally {
+            if (ds != null) {
+                try { ds.close(); } catch (Throwable ignored) {}
+            }
+        }
+    }
+
+    private List<String> getBroadcastTargets() {
+        List<String> targets = new ArrayList<>();
+        targets.add("255.255.255.255");
+        try {
+            Enumeration<NetworkInterface> interfaces = NetworkInterface.getNetworkInterfaces();
+            if (interfaces != null) {
+                for (NetworkInterface nif : Collections.list(interfaces)) {
+                    if (nif == null || nif.isLoopback() || !nif.isUp()) continue;
+                    for (InterfaceAddress ia : nif.getInterfaceAddresses()) {
+                        InetAddress bcast = ia != null ? ia.getBroadcast() : null;
+                        if (bcast instanceof Inet4Address) {
+                            String host = bcast.getHostAddress();
+                            if (host != null && !host.isEmpty() && !targets.contains(host)) {
+                                targets.add(host);
+                            }
+                        }
+                    }
+                }
+            }
+        } catch (Throwable ignored) {
+        }
+        String myIp = getLocalIp();
+        int lastDot = myIp.lastIndexOf('.');
+        if (lastDot > 0) {
+            String guess = myIp.substring(0, lastDot) + ".255";
+            if (!targets.contains(guess)) targets.add(guess);
+        }
+        return targets;
+    }
+
+    private String buildOwnBeaconJson() {
+        try {
+            JSONObject obj = new JSONObject(ownDeviceJson);
+            String ip = getLocalIp();
+            if (!ip.isEmpty()) obj.put("ip", ip);
+            if (serverPort > 0) obj.put("port", serverPort);
+            return obj.toString();
+        } catch (Throwable t) {
+            return ownDeviceJson;
+        }
+    }
+
+    private void handleBeaconJson(String json, String fromIp) {
+        try {
+            JSONObject peer = new JSONObject(json);
+            String peerIp = peer.optString("ip", fromIp);
+            if (peerIp == null || peerIp.isEmpty()) peerIp = fromIp;
+            int peerPort = peer.optInt("port", DEFAULT_PORT);
+            if (peerIp.equals(getLocalIp()) && peerPort == serverPort) return;
+            peer.put("ip", peerIp);
+            peer.put("port", peerPort > 0 ? peerPort : DEFAULT_PORT);
+            dispatchEvent("peer_found", peer.toString(), peerIp);
+            // Подтверждаем двустороннее рукопожатие по TCP, чтобы убедиться что канал реально работает
+            connectManual(peerIp, peerPort > 0 ? peerPort : DEFAULT_PORT, ownDeviceJson);
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private void sweepSubnetForPeers() {
+        final String myIp = getLocalIp();
+        if (myIp.isEmpty()) return;
+        int lastDot = myIp.lastIndexOf('.');
+        if (lastDot <= 0) return;
+        if (!sweepRunning.compareAndSet(false, true)) return;
+
+        final String prefix = myIp.substring(0, lastDot + 1);
+        final int targetPort = serverPort > 0 ? serverPort : DEFAULT_PORT;
+        final ExecutorService pool = Executors.newFixedThreadPool(28);
+        final AtomicInteger foundCount = new AtomicInteger(0);
+        final AtomicInteger doneCount = new AtomicInteger(0);
+        try {
+            for (int i = 1; i <= 254; i++) {
+                final String candidate = prefix + i;
+                if (candidate.equals(myIp)) {
+                    doneCount.incrementAndGet();
+                    continue;
+                }
+                pool.execute(() -> {
+                    Socket s = null;
+                    try {
+                        s = openConnectedSocket(candidate, targetPort, SWEEP_TIMEOUT_MS);
+                        closeQuietly(s);
+                        s = null;
+                        foundCount.incrementAndGet();
+                        connectManual(candidate, targetPort, ownDeviceJson);
+                    } catch (Throwable ignored) {
+                    } finally {
+                        closeQuietly(s);
+                        if (doneCount.incrementAndGet() >= 254) {
+                            sweepRunning.set(false);
+                            pool.shutdown();
+                            if (foundCount.get() == 0) {
+                                dispatchEvent("status", "В сети " + prefix + "x никто не ответил на порту " + targetPort + ". Проверьте, что оба телефона в одной сети без изоляции клиентов (или попробуйте точку доступа).", "");
+                            }
+                        }
+                    }
+                });
+            }
+        } catch (Throwable t) {
+            sweepRunning.set(false);
+            pool.shutdownNow();
+        }
+    }
+
+    private static String describeNetworkError(Throwable t, boolean vpnActive) {
+        if (t instanceof ConnectException) {
+            String msg = safeMsg(t).toLowerCase();
+            if (msg.contains("econnrefused") || msg.contains("refused")) {
+                return "Второй телефон отказал в соединении — откройте на нём Алекс и убедитесь, что включён «Приём сообщений по Wi-Fi».";
+            }
+        }
+        if (t instanceof SocketTimeoutException || t instanceof NoRouteToHostException) {
+            return (vpnActive
+                    ? "Обнаружен включённый VPN — выключите его и повторите. "
+                    : "")
+                    + "Время ожидания вышло: роутер может блокировать прямую связь между телефонами (изоляция клиентов / гостевой Wi-Fi / 2.4 и 5 ГГц). Попробуйте включить точку доступа на одном из телефонов.";
+        }
+        String raw = safeMsg(t);
+        if (raw.toLowerCase().contains("enetunreach") || raw.toLowerCase().contains("network is unreachable")) {
+            return "Локальная Wi-Fi сеть недоступна. Проверьте, что оба телефона подключены к Wi-Fi.";
+        }
+        return (vpnActive ? "[VPN активен] " : "") + raw;
     }
 
     private void updateOwnDeviceJsonWithPort() {

@@ -28,6 +28,7 @@ public class MainActivity extends BridgeActivity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         activityAlive = true;
+        AlexAccessibilityService.setTaskDismissed(false);
         AlexAccessibilityService.requestOverlaySync();
         if (AlexWakeWordService.isEnabled(this) && !AlexWakeWordService.isRunning()) {
             AlexWakeWordService.startServiceCompat(this);
@@ -55,8 +56,19 @@ public class MainActivity extends BridgeActivity {
     }
 
     @Override
+    protected void onResume() {
+        super.onResume();
+        activityAlive = true;
+        AlexAccessibilityService.setTaskDismissed(false);
+        AlexAccessibilityService.requestOverlaySync();
+    }
+
+    @Override
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
+        activityAlive = true;
+        AlexAccessibilityService.setTaskDismissed(false);
+        AlexAccessibilityService.requestOverlaySync();
         setIntent(intent);
         handleWakeIntent(intent);
     }

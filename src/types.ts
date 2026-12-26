@@ -117,6 +117,16 @@ export interface TimerItem {
   fallbackTargetName?: string;
   fallbackTargetDeviceId?: string;
   fallbackSent?: boolean;
+  source?: 'local' | 'remote';
+  alertType?: 'timer' | 'sos';
+  fromDeviceId?: string;
+  fromOwnerName?: string;
+  escalationId?: string;
+  ringStartedAt?: number;
+  ringDurationSec?: number;
+  repeatIntervalSec?: number;
+  remoteAcknowledgedBy?: string;
+  sosFollowupText?: string;
 }
 
 export interface NoteItem {
@@ -197,6 +207,11 @@ export interface AppSettings {
   selectedVpnApp: string; // Одно выбранное установленное VPN-приложение (для Android)
   autoReadIncoming?: boolean; // Читать вслух только входящие сообщения от собеседников (выкл по умолчанию)
   floatingButton?: FloatingButtonConfig;
+  timerForwardEnabled?: boolean; // Автопересылка неотвеченного таймера помощникам по умолчанию
+  timerForwardPeerIds?: string[]; // Выбранные Wi-Fi помощники для таймера
+  timerForwardDelaySec?: number; // Через сколько секунд пересылать (по умолчанию 300 = 5 мин)
+  sosEnabled?: boolean; // Голосовая команда SOS
+  sosPeerIds?: string[]; // Фиксированные Wi-Fi помощники для тревоги SOS
 }
 
 export interface PersistedState {

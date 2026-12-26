@@ -4,6 +4,7 @@ import {
   parseGlobalNavCommand,
   parseOpenOwnChatCommand,
   parseReadChatCommand,
+  parseSosCommand,
 } from './commandTools';
 
 describe('commandTools', () => {
@@ -29,5 +30,18 @@ describe('commandTools', () => {
     assert.equal(parseReadChatCommand('озвучь входящее сообщение'), true);
     assert.equal(parseReadChatCommand('что мне написали'), true);
     assert.equal(parseReadChatCommand('открой свой чат'), false);
+  });
+
+  it('recognizes emergency SOS voice commands', () => {
+    assert.deepEqual(parseSosCommand('Алекс, команда SOS, передай, что мне плохо'), {
+      initialText: 'Мне плохо',
+    });
+    assert.deepEqual(parseSosCommand('команда сос мне плохо'), {
+      initialText: 'Мне плохо',
+    });
+    assert.deepEqual(parseSosCommand('мне очень плохо'), {
+      initialText: 'Мне плохо, срочно нужна помощь',
+    });
+    assert.equal(parseSosCommand('поставь таймер на 5 минут'), null);
   });
 });
