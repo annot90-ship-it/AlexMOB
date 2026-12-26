@@ -243,7 +243,9 @@ export function ChatView({
 
   const selectedPeer = peers.find((d) => d.id === selectedPeerId) ?? peers[0];
 
+  const discoveredPeers = peers.filter((peer) => peer.isNativePeer && !peer.allowed && peer.online);
   const filteredPeers = peers.filter((peer) => {
+    if (peer.isNativePeer && !peer.allowed) return false;
     const q = searchQuery.trim().toLowerCase();
     if (!q) return true;
     return (
@@ -740,6 +742,22 @@ export function ChatView({
               Ваш адрес: {localAddress.ip}:{localAddress.port}
             </p>
           )}
+
+          {discoveredPeers.map((peer) => (
+            <div key={peer.id} className="space-y-1.5">
+              <p className="rounded-xl bg-[#F5F9FF] px-3 py-2 text-xs text-[#31527A]">
+                Найден помощник: {peer.assistantName} ({peer.ip})
+              </p>
+              <button
+                type="button"
+                disabled={peer.pairStatus === 'pending_out'}
+                onClick={() => onRequestPair?.(peer.id)}
+                className="min-h-[38px] w-full rounded-xl border border-[#C9E0FF] bg-white px-3 text-xs font-semibold text-[#0E7BFF] hover:bg-[#EAF3FF] disabled:opacity-45"
+              >
+                {peer.pairStatus === 'pending_out' ? 'Запрос отправлен — ожидаем подтверждение' : 'Отправить запрос на подключение'}
+              </button>
+            </div>
+          ))}
 
           {onConnectManualIp && (
             <div>
