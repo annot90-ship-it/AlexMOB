@@ -8,6 +8,7 @@ import {
   FileText,
   Home,
   Loader2,
+  LogOut,
   Mic,
   MoreVertical,
   Paperclip,
@@ -18,9 +19,10 @@ import {
   Search,
   Send,
   Square,
-  Trash2,
   Video,
   Wifi,
+  WifiOff,
+  X,
 } from 'lucide-react';
 import type {
   CallType,
@@ -31,14 +33,17 @@ import type {
 } from '../types';
 import { formatBytes, formatDuration, formatTimeShort } from '../utils/storage';
 import { ALEX_WIFI_DEFAULT_PORT, ALEX_WIFI_FALLBACK_PORT, buildBrowserCheckUrl } from '../utils/wifiProtocol';
+import { PAIR_REQUEST_RETRY_MS, partitionChatPeers } from '../utils/wifiPairing';
 import type { WifiP2pPeerInfo } from '../utils/nativeWifi';
 import { RobotMascot } from './RobotMascot';
+import { ToggleSwitch } from './ToggleSwitch';
 
 interface ChatViewProps {
   activeDevice: DeviceProfile;
   peers: DeviceProfile[];
   messages: ChatMessage[];
   wifiListening: boolean;
+  onToggleWifiListening?: () => void;
   politenessDefault: PolitenessLevel;
   onScanWifi: () => void;
   onAddDemoPeer: () => void;
@@ -78,7 +83,7 @@ interface ChatViewProps {
   } | null;
   onRespondPairRequest?: (accepted: boolean) => void;
   onRequestPair?: (peerId: string) => void;
-  onClearPeers?: () => void;
+  onLeavePeer?: (peerId: string) => void;
   scanStatusText: string | null;
   openPeerId?: string | null;
   onPeerOpened?: () => void;
@@ -111,6 +116,7 @@ export function ChatView({
   peers,
   messages,
   wifiListening,
+  onToggleWifiListening,
   politenessDefault,
   onScanWifi,
   onAddDemoPeer,
@@ -136,7 +142,7 @@ export function ChatView({
   incomingPairRequest = null,
   onRespondPairRequest,
   onRequestPair,
-  onClearPeers,
+  onLeavePeer,
   scanStatusText,
   openPeerId = null,
   onPeerOpened,
@@ -146,6 +152,7 @@ export function ChatView({
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [menuOpen, setMenuOpen] = useState(false);
+  const [leaveConfirmPeer, setLeaveConfirmPeer] = useState<DeviceProfile | null>(null);
   const [manualOpen, setManualOpen] = useState(false);
   const [manualIp, setManualIp] = useState('');
   const [manualPort, setManualPort] = useState(String(ALEX_WIFI_DEFAULT_PORT));
@@ -247,6 +254,38 @@ export function ChatView({
       peer.ownerName.toLowerCase().includes(q)
     );
   });
+
+  const { discoveredPeers, pairedPeers } = partitionChatPeers(filteredPeers);
+  const [retryUnlockedIds, setRetryUnlockedIds] = useState<Record<string, boolean>>({});
+  const pendingSinceRef = useRef<Map<string, number>>(new Map());
+
+  useEffect(() => {
+    const pendingIds = discoveredPeers
+      .filter((p) => p.pairStatus === 'pending_out')
+      .map((p) => p.id);
+    const activeSet = new Set(pendingIds);
+    for (const id of Array.from(pendingSinceRef.current.keys())) {
+      if (!activeSet.has(id)) {
+        pendingSinceRef.current.delete(id);
+      }
+    }
+    const timers: number[] = [];
+    for (const id of pendingIds) {
+      if (!pendingSinceRef.current.has(id)) {
+        pendingSinceRef.current.set(id, Date.now());
+        setRetryUnlockedIds((prev) => ({ ...prev, [id]: false }));
+      }
+      const elapsed = Date.now() - (pendingSinceRef.current.get(id) ?? Date.now());
+      const remaining = Math.max(0, PAIR_REQUEST_RETRY_MS - elapsed);
+      const t = window.setTimeout(() => {
+        setRetryUnlockedIds((prev) => ({ ...prev, [id]: true }));
+      }, remaining);
+      timers.push(t);
+    }
+    return () => {
+      timers.forEach((t) => window.clearTimeout(t));
+    };
+  }, [discoveredPeers]);
 
   const threadMessages = selectedPeer
     ? messages
@@ -581,24 +620,30 @@ export function ChatView({
           mobileShowThread ? 'hidden lg:flex' : 'flex'
         }`}
       >
-        <header className="flex items-center justify-between border-b border-[#EAF2FD] px-5 py-3.5">
+        <header className="flex items-center justify-between gap-2 border-b border-[#EAF2FD] px-4 py-3.5 sm:px-5">
           <h1 className="text-xl font-bold text-[#0B2242]">Чат</h1>
-          <div className="flex items-center gap-1">
-            {onClearPeers && (
-              <button
-                type="button"
-                disabled={peers.length === 0}
-                onClick={() => {
-                  if (window.confirm('Очистить список собеседников? История сообщений останется.')) {
-                    onClearPeers();
+          <div className="flex items-center gap-1.5">
+            {onToggleWifiListening && (
+              <div className="flex items-center gap-1.5 rounded-full bg-[#F5F9FF] py-0.5 pl-2 pr-0.5">
+                {wifiListening ? (
+                  <Wifi className="h-4 w-4 shrink-0 text-[#1DA955]" />
+                ) : (
+                  <WifiOff className="h-4 w-4 shrink-0 text-[#8B9BB0]" />
+                )}
+                <ToggleSwitch
+                  size="sm"
+                  checked={wifiListening}
+                  ariaLabel={wifiListening ? 'Выключить Wi-Fi приём' : 'Включить Wi-Fi приём'}
+                  title={
+                    wifiListening
+                      ? 'Wi-Fi приём включён'
+                      : 'Wi-Fi приём выключен'
                   }
-                }}
-                aria-label="Очистить список собеседников"
-                title="Очистить список собеседников"
-                className="flex h-10 w-10 items-center justify-center rounded-xl text-[#6B85A6] hover:bg-[#EAF3FF] disabled:opacity-35"
-              >
-                <Trash2 className="h-5 w-5" />
-              </button>
+                  onChange={(next) => {
+                    if (next !== wifiListening) onToggleWifiListening();
+                  }}
+                />
+              </div>
             )}
             <button
               type="button"
@@ -637,38 +682,6 @@ export function ChatView({
             )}
             {isScanning ? 'Ищу помощника рядом…' : 'Найти помощника рядом'}
           </button>
-
-          {incomingPairRequest && onRespondPairRequest && (
-            <div className="space-y-2 rounded-2xl border border-[#0E7BFF] bg-[#EAF3FF] p-3">
-              <p className="text-xs font-bold text-[#0B2242]">
-                Запрос на подключение: {incomingPairRequest.assistantName}
-                {incomingPairRequest.ownerName ? ` (${incomingPairRequest.ownerName})` : ''}
-              </p>
-              <p className="text-[11px] text-[#31527A]">
-                Канал:{' '}
-                {incomingPairRequest.connectionKind === 'wifi_direct'
-                  ? 'Wi-Fi Direct (напрямую)'
-                  : 'домашний Wi-Fi'}{' '}
-                · {incomingPairRequest.ip}
-              </p>
-              <div className="flex gap-2">
-                <button
-                  type="button"
-                  onClick={() => onRespondPairRequest(true)}
-                  className="min-h-[38px] flex-1 rounded-xl bg-[#0E7BFF] px-3 text-xs font-semibold text-white hover:bg-[#0066E6]"
-                >
-                  Принять
-                </button>
-                <button
-                  type="button"
-                  onClick={() => onRespondPairRequest(false)}
-                  className="min-h-[38px] flex-1 rounded-xl border border-[#C9E0FF] bg-white px-3 text-xs font-semibold text-[#31527A] hover:bg-[#F5F9FF]"
-                >
-                  Отклонить
-                </button>
-              </div>
-            </div>
-          )}
 
           {p2pConnected && (
             <div className="flex items-center justify-between gap-2 rounded-xl border border-[#99D6B5] bg-[#EFFAF4] px-3 py-2 text-xs text-[#0B5D35]">
@@ -814,16 +827,22 @@ export function ChatView({
           )}
         </div>
 
-        {/* Список найденных устройств — без фейков */}
-        <div className="flex-1 overflow-y-auto px-4 pb-4">
-          {filteredPeers.length === 0 ? (
+        {/* Раздельные секции по макету: «Найден помощник» и «Собеседники (N)» */}
+        <div className="flex-1 space-y-4 overflow-y-auto px-4 pb-4">
+          {discoveredPeers.length === 0 && pairedPeers.length === 0 ? (
             <div className="flex flex-col items-center justify-center rounded-2xl border border-[#DCEBFF] bg-[#F8FBFF] px-5 py-10 text-center">
-              <Wifi className="h-9 w-9 text-[#8AB7F5]" />
+              {wifiListening ? (
+                <Wifi className="h-9 w-9 text-[#8AB7F5]" />
+              ) : (
+                <WifiOff className="h-9 w-9 text-[#9AB0C9]" />
+              )}
               <p className="mt-3 text-base font-bold text-[#0B2242]">
-                {wifiListening ? 'Сеть пока не проверена' : 'Приём по Wi-Fi выключен'}
+                {wifiListening ? 'Помощники не найдены' : 'Приём по Wi-Fi выключен'}
               </p>
               <p className="mt-1 text-xs leading-relaxed text-[#4A6B94]">
-                Нажмите кнопку выше для поиска телефонов рядом.
+                {wifiListening
+                  ? 'Нажмите «Найти помощника рядом» для поиска телефонов.'
+                  : 'Нажмите значок Wi-Fi вверху, чтобы включить приём.'}
               </p>
               {!isNativeWifi && (
                 <button
@@ -836,107 +855,151 @@ export function ChatView({
               )}
             </div>
           ) : (
-            <div className="space-y-2">
-              {filteredPeers.map((peer) => {
-                const isSelected = selectedPeer?.id === peer.id;
-                const peerMsgs = messages
-                  .filter(
-                    (m) =>
-                      (m.fromDeviceId === activeDevice.id && m.toDeviceId === peer.id) ||
-                      (m.fromDeviceId === peer.id && m.toDeviceId === activeDevice.id)
-                  )
-                  .sort((a, b) => b.timestamp - a.timestamp);
-                const lastMsg = peerMsgs[0];
-
-                return (
-                  <div
-                    key={peer.id}
-                    className={`flex items-center gap-3 rounded-2xl p-3 transition-colors ${
-                      isSelected ? 'bg-[#E1EFFF]' : 'bg-[#F8FBFF] hover:bg-[#EDF5FF]'
-                    }`}
-                  >
-                    <button
-                      type="button"
-                      disabled={peer.isNativePeer && !peer.allowed && peer.pairStatus === 'pending_out'}
-                      onClick={() => {
-                        if (peer.isNativePeer && !peer.allowed) {
-                          if (peer.pairStatus !== 'pending_out') onRequestPair?.(peer.id);
-                          return;
-                        }
-                        handleOpenPeer(peer.id);
-                      }}
-                      className="flex min-w-0 flex-1 items-center gap-3 text-left disabled:cursor-wait"
-                    >
-                      {peer.avatarKind === 'robot' ? (
-                        <RobotMascot size="sm" />
-                      ) : (
-                        <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-[#D8E9FF] text-[#0E7BFF]">
-                          <Home className="h-5 w-5" />
-                        </span>
-                      )}
-
-                      <div className="min-w-0 flex-1">
-                        <div className="flex items-baseline justify-between gap-2">
-                          <p className="truncate text-base font-bold text-[#0B2242]">
-                            {peer.assistantName}
-                          </p>
-                          {lastMsg && (
-                            <span className="shrink-0 font-mono text-xs text-[#4A6B94] tabular-nums">
-                              {formatTimeShort(lastMsg.timestamp)}
-                            </span>
-                          )}
-                        </div>
-                        <p className="mt-0.5 truncate text-xs text-[#4A6B94]">
-                          {!peer.allowed
-                            ? peer.isNativePeer
-                              ? peer.pairStatus === 'pending_out'
-                                ? 'Ожидает подтверждения…'
-                                : 'Найдено · нажмите для запроса'
-                              : 'Доступ отключён'
-                            : lastMsg
-                              ? lastMsg.spokenText
-                              : peer.connectionKind === 'wifi_direct'
-                                ? 'Wi-Fi Direct (напрямую)'
-                                : peer.isNativePeer
-                                  ? 'Домашний Wi-Fi'
-                                  : 'Нажмите, чтобы написать'}
-                        </p>
-                        {peer.isNativePeer && peer.ip && (
-                          <p className="mt-0.5 truncate font-mono text-[10px] text-[#7890AE]">
-                            {peer.ip}:{peer.port}
-                          </p>
-                        )}
-                      </div>
-                    </button>
-
-                    {peer.isNativePeer && !peer.allowed && (
-                      <button
-                        type="button"
-                        disabled={peer.pairStatus === 'pending_out'}
-                        onClick={() => onRequestPair?.(peer.id)}
-                        className="min-h-[34px] shrink-0 rounded-xl bg-[#0E7BFF] px-3 text-xs font-semibold text-white hover:bg-[#0066E6] disabled:opacity-45"
+            <>
+              {discoveredPeers.length > 0 && (
+                <div className="space-y-2">
+                  <p className="px-1 text-xs font-semibold text-[#4A6B94]">
+                    {discoveredPeers.length === 1 && discoveredPeers[0].ip
+                      ? `Найден помощник: ${discoveredPeers[0].assistantName} (${discoveredPeers[0].ip})`
+                      : `Найденные помощники (${discoveredPeers.length})`}
+                  </p>
+                  {discoveredPeers.map((peer) => {
+                    const isPending = peer.pairStatus === 'pending_out';
+                    const canRetry = !isPending || Boolean(retryUnlockedIds[peer.id]);
+                    return (
+                      <div
+                        key={peer.id}
+                        className="flex items-center gap-3 rounded-2xl border border-[#DCEBFF] bg-white p-3 shadow-[0_4px_14px_rgba(14,96,204,0.06)]"
                       >
-                        {peer.pairStatus === 'pending_out' ? 'Ожидание' : 'Запросить'}
-                      </button>
-                    )}
+                        <button
+                          type="button"
+                          disabled={!canRetry}
+                          onClick={() => onRequestPair?.(peer.id)}
+                          className="flex min-w-0 flex-1 items-center gap-3 text-left disabled:cursor-wait"
+                        >
+                          <RobotMascot size="sm" />
+                          <div className="min-w-0 flex-1">
+                            <p className="truncate text-sm font-bold text-[#0B2242]">
+                              {peer.assistantName}
+                              {peer.ip ? ` (${peer.ip})` : ''}
+                            </p>
+                            <p className="mt-0.5 truncate text-xs text-[#6B85A6]">
+                              {isPending && !canRetry
+                                ? 'Ожидает ответа…'
+                                : isPending && canRetry
+                                  ? 'Нет ответа — нажмите для повтора'
+                                  : 'Запросить подключение?'}
+                            </p>
+                          </div>
+                        </button>
+                        <button
+                          type="button"
+                          disabled={!canRetry}
+                          onClick={() => onRequestPair?.(peer.id)}
+                          className="min-h-[36px] shrink-0 rounded-xl bg-[#0E7BFF] px-3.5 text-xs font-semibold text-white hover:bg-[#0066E6] disabled:opacity-50"
+                        >
+                          {isPending && !canRetry
+                            ? 'Ожидание'
+                            : isPending && canRetry
+                              ? 'Повторить'
+                              : 'Запросить'}
+                        </button>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
 
-                    {(!peer.isNativePeer || peer.allowed) && (
-                      <button
-                        type="button"
-                        onClick={() => onTogglePeerAllowed(peer.id)}
-                        className={`min-h-[34px] shrink-0 rounded-xl px-2.5 text-xs font-semibold ${
-                          peer.allowed
-                            ? 'bg-[#0E7BFF] text-white'
-                            : 'bg-[#DDE6F2] text-[#4A6B94]'
+              {pairedPeers.length > 0 && (
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between px-1">
+                    <p className="text-xs font-semibold text-[#4A6B94]">
+                      Собеседники ({pairedPeers.length})
+                    </p>
+                  </div>
+                  {pairedPeers.map((peer) => {
+                    const isSelected = selectedPeer?.id === peer.id;
+                    const peerMsgs = messages
+                      .filter(
+                        (m) =>
+                          (m.fromDeviceId === activeDevice.id && m.toDeviceId === peer.id) ||
+                          (m.fromDeviceId === peer.id && m.toDeviceId === activeDevice.id)
+                      )
+                      .sort((a, b) => b.timestamp - a.timestamp);
+                    const lastMsg = peerMsgs[0];
+
+                    return (
+                      <div
+                        key={peer.id}
+                        className={`flex items-center gap-3 rounded-2xl p-3 transition-colors ${
+                          isSelected
+                            ? 'bg-[#E1EFFF]'
+                            : 'bg-[#EEF5FF] hover:bg-[#E4F0FF]'
                         }`}
                       >
-                        {peer.allowed ? 'Вкл' : 'Выкл'}
-                      </button>
-                    )}
-                  </div>
-                );
-              })}
-            </div>
+                        <button
+                          type="button"
+                          onClick={() => handleOpenPeer(peer.id)}
+                          className="flex min-w-0 flex-1 items-center gap-3 text-left"
+                        >
+                          {peer.avatarKind === 'robot' ? (
+                            <RobotMascot size="sm" />
+                          ) : (
+                            <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-[#D8E9FF] text-[#0E7BFF]">
+                              <Home className="h-5 w-5" />
+                            </span>
+                          )}
+
+                          <div className="min-w-0 flex-1">
+                            <div className="flex items-baseline justify-between gap-2">
+                              <p className="truncate text-base font-bold text-[#0B2242]">
+                                {peer.assistantName}
+                              </p>
+                              {lastMsg && (
+                                <span className="shrink-0 font-mono text-xs text-[#4A6B94] tabular-nums">
+                                  {formatTimeShort(lastMsg.timestamp)}
+                                </span>
+                              )}
+                            </div>
+                            {peer.allowed ? (
+                              <p className="mt-0.5 flex items-center gap-1.5 truncate text-xs text-[#1D8F4B]">
+                                <span
+                                  className={`inline-block h-2 w-2 shrink-0 rounded-full ${
+                                    peer.online ? 'bg-[#1DA955]' : 'bg-[#6BA3EB]'
+                                  }`}
+                                />
+                                <span className="truncate font-medium">
+                                  {peer.online ? 'Подключен' : 'Готов к связи'}
+                                  {lastMsg ? ` · ${lastMsg.spokenText}` : ''}
+                                </span>
+                              </p>
+                            ) : (
+                              <p className="mt-0.5 truncate text-xs text-[#6B85A6]">
+                                Отключён
+                              </p>
+                            )}
+                            {peer.isNativePeer && peer.ip && (
+                              <p className="mt-0.5 truncate font-mono text-[10px] text-[#7890AE]">
+                                {peer.ip}:{peer.port}
+                              </p>
+                            )}
+                          </div>
+                        </button>
+
+                        <ToggleSwitch
+                          size="md"
+                          checked={peer.allowed}
+                          ariaLabel={`Подключение собеседника ${peer.assistantName}`}
+                          onChange={(next) => {
+                            if (next !== peer.allowed) onTogglePeerAllowed(peer.id);
+                          }}
+                        />
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </>
           )}
         </div>
       </section>
@@ -1086,6 +1149,22 @@ export function ChatView({
                           {politenessDefault === opt.id && <Check className="h-4 w-4" />}
                         </button>
                       ))}
+                      {onLeavePeer && (
+                        <>
+                          <div className="my-1.5 border-t border-[#EAF2FF]" />
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setMenuOpen(false);
+                              setLeaveConfirmPeer(selectedPeer);
+                            }}
+                            className="flex min-h-[40px] w-full items-center gap-2 rounded-xl px-2.5 text-xs font-semibold text-[#C63838] hover:bg-[#FDECEC]"
+                          >
+                            <LogOut className="h-4 w-4 shrink-0" />
+                            Покинуть чат
+                          </button>
+                        </>
+                      )}
                     </div>
                   )}
                 </div>
@@ -1445,6 +1524,99 @@ export function ChatView({
           </div>
         )}
       </section>
+
+      {incomingPairRequest && onRespondPairRequest && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-[#0B2242]/45 p-4 backdrop-blur-[2px]"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="pair-request-title"
+        >
+          <div className="w-full max-w-sm rounded-3xl border border-[#DCEBFF] bg-white p-6 text-center shadow-[0_24px_64px_rgba(11,34,66,0.28)]">
+            <div className="mx-auto flex justify-center">
+              <RobotMascot size="md" />
+            </div>
+            <h2
+              id="pair-request-title"
+              className="mt-4 text-lg font-bold leading-snug text-[#0B2242]"
+            >
+              {incomingPairRequest.assistantName} хочет подключиться
+            </h2>
+            <p className="mt-1.5 text-sm text-[#4A6B94]">
+              Разрешить подключение к вашему устройству?
+            </p>
+            <p className="mt-2 font-mono text-[11px] text-[#7890AE]">
+              {incomingPairRequest.connectionKind === 'wifi_direct'
+                ? 'Wi-Fi Direct'
+                : 'Домашний Wi-Fi'}{' '}
+              · {incomingPairRequest.ip}
+            </p>
+            <div className="mt-5 flex gap-3">
+              <button
+                type="button"
+                onClick={() => onRespondPairRequest(true)}
+                className="flex min-h-[46px] flex-1 items-center justify-center gap-1.5 rounded-2xl bg-[#1DA955] px-4 text-sm font-semibold text-white transition-colors hover:bg-[#178F47]"
+              >
+                <Check className="h-4 w-4" />
+                Разрешить
+              </button>
+              <button
+                type="button"
+                onClick={() => onRespondPairRequest(false)}
+                className="flex min-h-[46px] flex-1 items-center justify-center gap-1.5 rounded-2xl bg-[#FDECEC] px-4 text-sm font-semibold text-[#C63838] transition-colors hover:bg-[#FAD6D6]"
+              >
+                <X className="h-4 w-4" />
+                Отклонить
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {leaveConfirmPeer && onLeavePeer && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-[#0B2242]/45 p-4 backdrop-blur-[2px]"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="leave-chat-title"
+        >
+          <div className="w-full max-w-sm rounded-3xl border border-[#DCEBFF] bg-white p-6 text-center shadow-[0_24px_64px_rgba(11,34,66,0.28)]">
+            <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-[#FDECEC] text-[#C63838]">
+              <LogOut className="h-6 w-6" />
+            </div>
+            <h2
+              id="leave-chat-title"
+              className="mt-4 text-lg font-bold leading-snug text-[#0B2242]"
+            >
+              Покинуть чат с {leaveConfirmPeer.assistantName}?
+            </h2>
+            <p className="mt-1.5 text-sm text-[#4A6B94]">
+              Собеседник будет удалён из списка, а Wi-Fi соединение с ним отключится. История сообщений сохранится.
+            </p>
+            <div className="mt-5 flex gap-3">
+              <button
+                type="button"
+                onClick={() => setLeaveConfirmPeer(null)}
+                className="flex min-h-[44px] flex-1 items-center justify-center rounded-2xl border border-[#C9E0FF] bg-[#F5F9FF] px-4 text-sm font-semibold text-[#31527A] hover:bg-[#EAF3FF]"
+              >
+                Отмена
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const id = leaveConfirmPeer.id;
+                  setLeaveConfirmPeer(null);
+                  setMobileShowThread(false);
+                  onLeavePeer(id);
+                }}
+                className="flex min-h-[44px] flex-1 items-center justify-center rounded-2xl bg-[#D93F3F] px-4 text-sm font-semibold text-white hover:bg-[#BF2F2F]"
+              >
+                Покинуть чат
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

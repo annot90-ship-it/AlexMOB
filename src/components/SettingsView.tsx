@@ -21,6 +21,7 @@ import type {
   VoiceNameSample,
   VoicePresetId,
 } from '../types';
+import { ToggleSwitch } from './ToggleSwitch';
 import {
   getRussianVoices,
   isNativeAppsReady,
@@ -1121,32 +1122,6 @@ export function SettingsView({
             : 'Чтобы листать TikTok и нажимать кнопки голосом прямо поверх других программ, один раз включите службу «Алекс — управление экраном». После этого сбоку экрана появится удобная синяя кнопка микрофона.'}
         </p>
 
-        <div className="mt-3 flex flex-col gap-2 rounded-2xl bg-[#F5F9FF] p-3.5 sm:flex-row sm:items-center sm:justify-between">
-          <div>
-            <p className="text-sm font-semibold text-[#0B2242]">
-              Плавающая кнопка микрофона
-            </p>
-            <p className="text-xs text-[#4A6B94]">
-              Прячется внутри Алекса и появляется в других приложениях. Удерживайте её — вернётесь к Алексу.
-            </p>
-          </div>
-          <button
-            type="button"
-            onClick={() => {
-              const next = !floatingMicOn;
-              setFloatingMicOn(next);
-              setFloatingMicEnabled(next);
-            }}
-            className={`min-h-[40px] shrink-0 whitespace-nowrap rounded-xl px-4 text-xs font-semibold transition-colors ${
-              floatingMicOn
-                ? 'bg-[#0E7BFF] text-white'
-                : 'bg-[#DDE6F2] text-[#4A6B94]'
-            }`}
-          >
-            {floatingMicOn ? 'Включена' : 'Выключена'}
-          </button>
-        </div>
-
         <div className="mt-3 flex flex-wrap gap-2">
           <button
             type="button"
@@ -1189,23 +1164,18 @@ export function SettingsView({
               Точное место на экране без прилипания к краю, прозрачность в покое и таймер ухода в прозрачность. Теперь кнопка не отключается сама при паузе прослушки или сворачивании окна.
             </p>
           </div>
-          <button
-            type="button"
-            onClick={() => {
-              const next = { ...floatingConfig, enabled: !floatingMicOn };
+          <ToggleSwitch
+            size="lg"
+            checked={floatingMicOn}
+            ariaLabel="Синяя плавающая кнопка микрофона"
+            onChange={(enabled) => {
+              const next = { ...floatingConfig, enabled };
               setFloatingMicOn(next.enabled);
               setFloatingMicEnabled(next.enabled);
               setNativeFloatingButtonConfig(next);
               onUpdateSettings({ floatingButton: next });
             }}
-            className={`min-h-[40px] shrink-0 whitespace-nowrap rounded-xl px-4 text-xs font-semibold transition-colors ${
-              floatingMicOn
-                ? 'bg-[#0E7BFF] text-white'
-                : 'bg-[#DDE6F2] text-[#4A6B94]'
-            }`}
-          >
-            {floatingMicOn ? 'Включена' : 'Выключена'}
-          </button>
+          />
         </div>
 
         <div className="mt-4 space-y-4">
@@ -1319,10 +1289,11 @@ export function SettingsView({
               Статус: {wakeRunning ? 'активна' : 'выключена'}.
             </p>
           </div>
-          <button
-            type="button"
-            onClick={() => {
-              const nextAuto = settings.activationMode !== 'auto';
+          <ToggleSwitch
+            size="lg"
+            checked={settings.activationMode === 'auto'}
+            ariaLabel="Слушать имя в фоне"
+            onChange={(nextAuto) => {
               onUpdateSettings({ activationMode: nextAuto ? 'auto' : 'manual' });
               const started = configureNativeWake(
                 nextAuto,
@@ -1333,14 +1304,7 @@ export function SettingsView({
               );
               setWakeRunning(nextAuto && started);
             }}
-            className={`min-h-[40px] shrink-0 whitespace-nowrap rounded-xl px-4 text-xs font-semibold transition-colors ${
-              settings.activationMode === 'auto'
-                ? 'bg-[#0E7BFF] text-white'
-                : 'bg-[#DDE6F2] text-[#4A6B94]'
-            }`}
-          >
-            {settings.activationMode === 'auto' ? 'Включено' : 'Выключено'}
-          </button>
+          />
         </div>
 
         <div className="mt-2 flex flex-col gap-2 rounded-2xl bg-[#F5F9FF] p-3.5 sm:flex-row sm:items-center sm:justify-between">
@@ -1352,37 +1316,21 @@ export function SettingsView({
               Без провода служба спит и не разряжает телефон; как только подключите зарядку — снова слушает имя.
             </p>
           </div>
-          <button
-            type="button"
-            onClick={() => {
-              const next = !wakeChargingOnly;
+          <ToggleSwitch
+            size="lg"
+            checked={wakeChargingOnly}
+            ariaLabel="Только на зарядке (экономия батареи)"
+            onChange={(next) => {
               setWakeChargingOnly(next);
-              if (settings.activationMode === 'auto') {
-                configureNativeWake(
-                  true,
-                  device.assistantName.trim() || 'Алекс',
-                  next,
-                  device.voice.presetId,
-                  wakeVolume
-                );
-              } else {
-                configureNativeWake(
-                  false,
-                  device.assistantName.trim() || 'Алекс',
-                  next,
-                  device.voice.presetId,
-                  wakeVolume
-                );
-              }
+              configureNativeWake(
+                settings.activationMode === 'auto',
+                device.assistantName.trim() || 'Алекс',
+                next,
+                device.voice.presetId,
+                wakeVolume
+              );
             }}
-            className={`min-h-[40px] shrink-0 whitespace-nowrap rounded-xl px-4 text-xs font-semibold transition-colors ${
-              wakeChargingOnly
-                ? 'bg-[#0E7BFF] text-white'
-                : 'bg-[#DDE6F2] text-[#4A6B94]'
-            }`}
-          >
-            {wakeChargingOnly ? 'Да' : 'Нет'}
-          </button>
+          />
         </div>
 
         <div className="mt-3 flex flex-wrap gap-2">

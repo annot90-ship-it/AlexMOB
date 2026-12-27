@@ -112,9 +112,11 @@ public final class AlexNativeWifiBridge {
     private final ExecutorService executor = Executors.newCachedThreadPool();
     private final AtomicBoolean serverRunning = new AtomicBoolean(false);
     private final AtomicBoolean discoveryRunning = new AtomicBoolean(false);
+    private final AtomicBoolean activeDiscovery = new AtomicBoolean(false);
     private final AtomicBoolean udpRunning = new AtomicBoolean(false);
     private final AtomicBoolean sweepRunning = new AtomicBoolean(false);
     private final AtomicBoolean p2pReceiverRegistered = new AtomicBoolean(false);
+    private final Runnable discoveryResetRunnable = () -> activeDiscovery.set(false);
     private final Set<String> resolvingServices = ConcurrentHashMap.newKeySet();
     private final Set<String> trustedPeerIds = ConcurrentHashMap.newKeySet();
 
@@ -263,7 +265,6 @@ public final class AlexNativeWifiBridge {
             updateOwnDeviceJsonWithPort();
             registerNsdService();
             startUdpDiscoveryListener();
-            sendUdpBeaconBurst();
             return true;
         }
         executor.execute(() -> {
@@ -292,12 +293,8 @@ public final class AlexNativeWifiBridge {
                 serverRunning.set(true);
 
                 updateOwnDeviceJsonWithPort();
-                String ip = getLocalIp();
-                String vpnNote = isVpnActive() ? " (включён VPN — может мешать связи!)" : "";
-                dispatchEvent("status", "Локальный Wi-Fi сервер запущен: " + (ip.isEmpty() ? "ожидание сети" : ip) + ":" + serverPort + vpnNote, "");
                 registerNsdService();
                 startUdpDiscoveryListener();
-                sendUdpBeaconBurst();
 
                 while (serverRunning.get() && serverSocket != null && !serverSocket.isClosed()) {
                     try {
@@ -318,6 +315,9 @@ public final class AlexNativeWifiBridge {
 
     @JavascriptInterface
     public boolean discoverPeers() {
+        activeDiscovery.set(true);
+        mainHandler.removeCallbacks(discoveryResetRunnable);
+        mainHandler.postDelayed(discoveryResetRunnable, 15000L);
         executor.execute(() -> {
             acquireWifiLock();
             acquireMulticastLock();
@@ -761,6 +761,8 @@ public final class AlexNativeWifiBridge {
 
     @JavascriptInterface
     public void stop() {
+        activeDiscovery.set(false);
+        mainHandler.removeCallbacks(discoveryResetRunnable);
         serverRunning.set(false);
         stopUdpListener();
         stopDiscoveryOnly();
@@ -1305,9 +1307,13 @@ public final class AlexNativeWifiBridge {
 
                         if (text.startsWith(UDP_DISCOVER_MAGIC)) {
                             sendUdpBeaconTo(fromIp);
-                            handleBeaconJson(text.substring(UDP_DISCOVER_MAGIC.length()), fromIp);
+                            if (activeDiscovery.get()) {
+                                handleBeaconJson(text.substring(UDP_DISCOVER_MAGIC.length()), fromIp);
+                            }
                         } else if (text.startsWith(UDP_BEACON_PREFIX)) {
-                            handleBeaconJson(text.substring(UDP_BEACON_PREFIX.length()), fromIp);
+                            if (activeDiscovery.get()) {
+                                handleBeaconJson(text.substring(UDP_BEACON_PREFIX.length()), fromIp);
+                            }
                         }
                     } catch (Throwable recvErr) {
                         if (!udpRunning.get()) break;
@@ -1426,6 +1432,7 @@ public final class AlexNativeWifiBridge {
     }
 
     private void handleBeaconJson(String json, String fromIp) {
+        if (!activeDiscovery.get()) return;
         try {
             JSONObject peer = new JSONObject(json);
             String peerIp = peer.optString("ip", fromIp);

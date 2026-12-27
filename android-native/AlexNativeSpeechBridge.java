@@ -27,6 +27,8 @@ import java.util.concurrent.atomic.AtomicLong;
  */
 public class AlexNativeSpeechBridge {
     public static final int REQ_RECORD_AUDIO = 4201;
+    private static final long WAKE_HANDOFF_DELAY_MS = 260L;
+    private static final long BUSY_RETRY_DELAY_MS = 450L;
 
     private static volatile boolean foregroundListening = false;
     private final Activity activity;
@@ -35,6 +37,8 @@ public class AlexNativeSpeechBridge {
     private final AtomicLong sessionSeq = new AtomicLong(0);
     private SpeechRecognizer recognizer;
     private String pendingMode = null;
+    private Runnable pendingStartRunnable = null;
+    private boolean retriedAfterBusy = false;
 
     public static boolean isForegroundListening() {
         return foregroundListening;
@@ -71,7 +75,8 @@ public class AlexNativeSpeechBridge {
                 );
                 return;
             }
-            startInternal(safeMode, mySession);
+            retriedAfterBusy = false;
+            scheduleStartWithWakePause(safeMode, mySession);
         });
     }
 
@@ -79,6 +84,7 @@ public class AlexNativeSpeechBridge {
     public void stop() {
         mainHandler.post(() -> {
             pendingMode = null;
+            cancelPendingStart();
             if (recognizer != null) {
                 try {
                     recognizer.stopListening();
@@ -94,6 +100,7 @@ public class AlexNativeSpeechBridge {
         mainHandler.post(() -> {
             if (sessionSeq.get() != cancelSession) return;
             pendingMode = null;
+            cancelPendingStart();
             destroyRecognizer();
             dispatch("end", "", cancelSession);
         });
@@ -109,7 +116,10 @@ public class AlexNativeSpeechBridge {
             pendingMode = null;
             final long mySession = sessionSeq.incrementAndGet();
             mainHandler.post(() -> {
-                if (sessionSeq.get() == mySession) startInternal(mode, mySession);
+                if (sessionSeq.get() == mySession) {
+                    retriedAfterBusy = false;
+                    scheduleStartWithWakePause(mode, mySession);
+                }
             });
         } else {
             final long currentSession = sessionSeq.get();
@@ -119,10 +129,38 @@ public class AlexNativeSpeechBridge {
         }
     }
 
+    private void cancelPendingStart() {
+        if (pendingStartRunnable != null) {
+            mainHandler.removeCallbacks(pendingStartRunnable);
+            pendingStartRunnable = null;
+        }
+    }
+
+    private void scheduleStartWithWakePause(String mode, long mySession) {
+        cancelPendingStart();
+        // Сразу отмечаем приоритет переднего плана и просим фоновую службу освободить микрофон,
+        // иначе Android вернёт ERROR_RECOGNIZER_BUSY.
+        foregroundListening = true;
+        boolean wakeWasRunning = AlexWakeWordService.isRunning();
+        if (wakeWasRunning) {
+            AlexWakeWordService.pauseForExternalListening();
+            Runnable task = () -> {
+                pendingStartRunnable = null;
+                if (sessionSeq.get() != mySession) return;
+                startInternal(mode, mySession);
+            };
+            pendingStartRunnable = task;
+            mainHandler.postDelayed(task, WAKE_HANDOFF_DELAY_MS);
+            return;
+        }
+        startInternal(mode, mySession);
+    }
+
     private void startInternal(String mode, long mySession) {
         if (sessionSeq.get() != mySession) return;
-        destroyRecognizer();
+        destroyRecognizerOnly();
         if (!SpeechRecognizer.isRecognitionAvailable(activity)) {
+            foregroundListening = false;
             dispatch("error", "На телефоне не найден сервис распознавания речи (Google/MIUI).", mySession);
             dispatch("end", "", mySession);
             return;
@@ -152,6 +190,23 @@ public class AlexNativeSpeechBridge {
                 @Override
                 public void onError(int error) {
                     if (sessionSeq.get() != mySession) return;
+                    boolean isBusy = (error == SpeechRecognizer.ERROR_RECOGNIZER_BUSY
+                            || error == SpeechRecognizer.ERROR_AUDIO);
+                    if (isBusy && !retriedAfterBusy) {
+                        retriedAfterBusy = true;
+                        destroyRecognizerOnly();
+                        foregroundListening = true;
+                        AlexWakeWordService.pauseForExternalListening();
+                        cancelPendingStart();
+                        Runnable retry = () -> {
+                            pendingStartRunnable = null;
+                            if (sessionSeq.get() != mySession) return;
+                            startInternal(mode, mySession);
+                        };
+                        pendingStartRunnable = retry;
+                        mainHandler.postDelayed(retry, BUSY_RETRY_DELAY_MS);
+                        return;
+                    }
                     String msg = mapError(error);
                     if (!msg.isEmpty()) {
                         dispatch("error", msg, mySession);
@@ -227,8 +282,7 @@ public class AlexNativeSpeechBridge {
         }
     }
 
-    private void destroyRecognizer() {
-        foregroundListening = false;
+    private void destroyRecognizerOnly() {
         if (recognizer != null) {
             try {
                 recognizer.cancel();
@@ -240,6 +294,11 @@ public class AlexNativeSpeechBridge {
             }
             recognizer = null;
         }
+    }
+
+    private void destroyRecognizer() {
+        foregroundListening = false;
+        destroyRecognizerOnly();
     }
 
     private void dispatch(String event, String value, long eventSession) {

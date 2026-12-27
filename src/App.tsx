@@ -42,6 +42,12 @@ import {
   wrapWifiPacket,
 } from './utils/wifiProtocol';
 import {
+  applyPairResponseToPeers,
+  canSendPairRequest,
+  findMatchingPendingRequest,
+  type PendingPairRequest,
+} from './utils/wifiPairing';
+import {
   connectManualNativeWifiPeer,
   setNativeWifiTrustedPeers,
   connectNativeWifiDirectPeer,
@@ -342,7 +348,8 @@ export function App() {
   );
   const timersRef = useRef<TimerItem[]>(state.timers);
   const peersRef = useRef<DeviceProfile[]>(state.peers);
-  const pendingPairRequestsRef = useRef<Map<string, string>>(new Map());
+  const pendingPairRequestsRef = useRef<Map<string, PendingPairRequest>>(new Map());
+  const showWifiStatusRef = useRef<boolean>(false);
   const settingsRef = useRef(state.settings);
   const handleSendMessageRef = useRef<
     (toDeviceId: string, rawText: string, politeness: PolitenessLevel) => void
@@ -656,7 +663,7 @@ export function App() {
       }
       if (ev.type === 'p2p_state') {
         setP2pConnected(ev.state.connected);
-        if (ev.state.searching === true) {
+        if (ev.state.searching === true && showWifiStatusRef.current) {
           setIsWifiScanning(true);
         }
         return;
@@ -667,13 +674,17 @@ export function App() {
         return;
       }
       if (ev.type === 'status') {
-        setScanStatusText(ev.text);
         const refreshed = getNativeWifiLocalAddress();
         if (refreshed) setLocalWifiAddress(refreshed);
+        if (showWifiStatusRef.current) {
+          setScanStatusText(ev.text);
+        }
         return;
       }
       if (ev.type === 'error') {
-        setScanStatusText(ev.text);
+        if (showWifiStatusRef.current) {
+          setScanStatusText(ev.text);
+        }
         return;
       }
       if (ev.type === 'file_send_start') {
@@ -864,8 +875,10 @@ export function App() {
         if (envelope.type === 'pair_request') {
           const existingPeer = peersRef.current.find((peer) => peer.id === envelope.senderId);
           if (existingPeer?.allowed && existingPeer.pairStatus === 'paired') return;
-          const peerIp = String(p.ip || ev.fromIp);
-          const peerPort = Number(p.port || ALEX_WIFI_DEFAULT_PORT);
+          const peerIp = String(p.ip || ev.fromIp || '').trim() || ev.fromIp;
+          const rawPort = Number(p.port);
+          const peerPort =
+            Number.isFinite(rawPort) && rawPort > 0 ? Math.round(rawPort) : ALEX_WIFI_DEFAULT_PORT;
           const kind: 'lan' | 'wifi_direct' =
             p.connectionKind === 'wifi_direct' || isWifiDirectIp(peerIp)
               ? 'wifi_direct'
@@ -879,6 +892,7 @@ export function App() {
             connectionKind: kind,
             requestId: String(p.requestId || ''),
           };
+          showWifiStatusRef.current = true;
           setActiveTab('chat');
           setIncomingPairRequest(req);
           setScanStatusText(`Запрос на подключение от ${req.assistantName} (${peerIp}).`);
@@ -891,28 +905,41 @@ export function App() {
         }
 
         if (envelope.type === 'pair_response') {
-          const pendingRequestId = pendingPairRequestsRef.current.get(envelope.senderId);
-          if (!pendingRequestId || String(p.requestId || '') !== pendingRequestId) return;
-          pendingPairRequestsRef.current.delete(envelope.senderId);
+          const matched = findMatchingPendingRequest(pendingPairRequestsRef.current, {
+            senderId: envelope.senderId,
+            requestId: String(p.requestId || ''),
+            senderIp: ev.fromIp,
+          });
+          if (!matched) return;
+          pendingPairRequestsRef.current.delete(matched.requestId);
           const accepted = Boolean(p.accepted);
           const remoteName = String(p.ownerName || envelope.senderName || 'Помощник');
+          const responseIp = String(p.ip || ev.fromIp || matched.ip).trim() || matched.ip;
+          const rawResPort = Number(p.port);
+          const responsePort =
+            Number.isFinite(rawResPort) && rawResPort > 0 ? Math.round(rawResPort) : matched.port;
+          const connectionKind: 'lan' | 'wifi_direct' =
+            p.connectionKind === 'wifi_direct' || isWifiDirectIp(responseIp)
+              ? 'wifi_direct'
+              : 'lan';
           setState((prev) => ({
             ...prev,
-            peers: prev.peers.map((peer) =>
-              peer.id === envelope.senderId
-                ? {
-                    ...peer,
-                    allowed: accepted,
-                    online: accepted ? true : peer.online,
-                    pairStatus: accepted ? 'paired' : undefined,
-                  }
-                : peer
-            ),
+            peers: applyPairResponseToPeers(prev.peers, matched, {
+              senderId: envelope.senderId,
+              assistantName: envelope.senderName || 'Алекс',
+              ownerName: String(p.ownerName || ''),
+              accepted,
+              ip: responseIp,
+              port: responsePort,
+              connectionKind,
+              fallbackVoice: activeDevice.voice,
+            }),
           }));
           if (accepted) {
             setChatOpenPeerId(envelope.senderId);
             setActiveTab('chat');
           }
+          showWifiStatusRef.current = true;
           setScanStatusText(
             accepted
               ? `${remoteName} принял запрос на подключение!`
@@ -1309,11 +1336,35 @@ export function App() {
     speakForDevice,
   ]);
 
+  const handleToggleWifiListening = useCallback(() => {
+    const nextEnabled = !state.settings.wifiListening;
+    showWifiStatusRef.current = false;
+    setIsWifiScanning(false);
+    setScanStatusText(null);
+    if (scanTimerRef.current !== null) {
+      window.clearTimeout(scanTimerRef.current);
+      scanTimerRef.current = null;
+    }
+    if (!nextEnabled) {
+      stopNativeWifiServer();
+      setLocalWifiAddress(null);
+    }
+    setState((prev) => ({
+      ...prev,
+      settings: {
+        ...prev.settings,
+        wifiListening: nextEnabled,
+      },
+    }));
+  }, [state.settings.wifiListening]);
+
   const handleScanWifi = useCallback(() => {
     if (!state.settings.wifiListening) {
-      setScanStatusText('Сначала включите «Приём сообщений по Wi-Fi» в настройках.');
+      showWifiStatusRef.current = true;
+      setScanStatusText('Сначала включите Wi-Fi кнопкой в шапке чата.');
       return;
     }
+    showWifiStatusRef.current = true;
     if (!isNativeWifiAvailable()) {
       setScanStatusText(
         'В браузере Wi-Fi Direct и поиск телефонов рядом ограничены. Полный поиск без роутера работает в Android APK.'
@@ -1341,6 +1392,7 @@ export function App() {
   }, [state.settings.wifiListening, activeDevice]);
 
   const handleConnectDirectPeer = useCallback((deviceAddress: string) => {
+    showWifiStatusRef.current = true;
     const ok = connectNativeWifiDirectPeer(deviceAddress);
     setScanStatusText(
       ok
@@ -1350,25 +1402,63 @@ export function App() {
   }, []);
 
   const handleDisconnectDirect = useCallback(() => {
+    showWifiStatusRef.current = true;
     disconnectNativeWifiDirect();
     setP2pConnected(false);
     setScanStatusText('Прямое соединение Wi-Fi Direct отключено.');
   }, []);
 
-  const handleClearPeers = useCallback(() => {
-    pendingPairRequestsRef.current.clear();
-    setIncomingPairRequest(null);
-    setChatOpenPeerId(null);
-    setState((prev) => ({ ...prev, peers: [] }));
-    setScanStatusText('Список собеседников очищен. Для подключения найдите помощника и отправьте запрос.');
+  const handleLeavePeer = useCallback((peerId: string) => {
+    const target = peersRef.current.find((p) => p.id === peerId);
+    for (const [reqId, entry] of Array.from(pendingPairRequestsRef.current.entries())) {
+      if (
+        entry.peerId === peerId ||
+        (target?.ip && entry.ip === target.ip && entry.port === target.port)
+      ) {
+        pendingPairRequestsRef.current.delete(reqId);
+      }
+    }
+    setIncomingPairRequest((prev) => (prev?.deviceId === peerId ? null : prev));
+    setChatOpenPeerId((prev) => (prev === peerId ? null : prev));
+    if (target?.connectionKind === 'wifi_direct' && isNativeWifiAvailable()) {
+      disconnectNativeWifiDirect();
+      setP2pConnected(false);
+    }
+    setState((prev) => ({
+      ...prev,
+      peers: prev.peers.filter((p) => p.id !== peerId),
+    }));
+    showWifiStatusRef.current = true;
+    setScanStatusText(
+      `Вы покинули чат${target?.assistantName ? ` с ${target.assistantName}` : ''}. Wi-Fi соединение с ним отключено.`
+    );
   }, []);
 
   const handleRequestPair = useCallback(
     (peerId: string) => {
       const target = state.peers.find((p) => p.id === peerId);
-      if (!target?.isNativePeer || !target.ip || !target.port || target.allowed || target.pairStatus === 'pending_out') return;
+      if (!target || !target.ip || !target.port) return;
+      let existingPending: PendingPairRequest | undefined;
+      for (const item of pendingPairRequestsRef.current.values()) {
+        if (item.peerId === peerId || (item.ip === target.ip && item.port === target.port)) {
+          existingPending = item;
+          break;
+        }
+      }
+      if (!canSendPairRequest(target, existingPending)) return;
+      if (existingPending) {
+        pendingPairRequestsRef.current.delete(existingPending.requestId);
+      }
+      showWifiStatusRef.current = true;
       const requestId = `pair-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
-      pendingPairRequestsRef.current.set(peerId, requestId);
+      const pendingEntry: PendingPairRequest = {
+        requestId,
+        peerId,
+        ip: target.ip,
+        port: target.port,
+        createdAt: Date.now(),
+      };
+      pendingPairRequestsRef.current.set(requestId, pendingEntry);
       const addr = getNativeWifiLocalAddress();
       const pkt = wrapWifiPacket('pair_request', activeDevice.id, activeDevice.assistantName, {
         requestId,
@@ -1387,7 +1477,7 @@ export function App() {
         }));
         setScanStatusText(`Запрос на подключение отправлен помощнику ${target.assistantName}.`);
       } else {
-        pendingPairRequestsRef.current.delete(peerId);
+        pendingPairRequestsRef.current.delete(requestId);
         setScanStatusText(`Не удалось отправить запрос помощнику ${target.assistantName}. Проверьте связь и повторите поиск.`);
       }
     },
@@ -1397,11 +1487,16 @@ export function App() {
   const handleRespondPairRequest = useCallback(
     (accepted: boolean) => {
       if (!incomingPairRequest) return;
+      showWifiStatusRef.current = true;
       const req = incomingPairRequest;
+      const addr = getNativeWifiLocalAddress();
       const pkt = wrapWifiPacket('pair_response', activeDevice.id, activeDevice.assistantName, {
         accepted,
         requestId: req.requestId,
         ownerName: activeDevice.ownerName || activeDevice.assistantName,
+        ip: addr?.ip ?? '',
+        port: addr?.port ?? ALEX_WIFI_DEFAULT_PORT,
+        connectionKind: req.connectionKind,
       });
       const sent = sendNativeWifiPacket(req.ip, req.port, JSON.stringify(pkt));
       if (!sent) {
@@ -1430,6 +1525,7 @@ export function App() {
 
   const handleConnectManualIp = useCallback(
     (ip: string, port: number) => {
+      showWifiStatusRef.current = true;
       if (!isNativeWifiAvailable()) {
         setScanStatusText('Ручное подключение по IP работает в установленном Android APK.');
         return;
@@ -1448,6 +1544,7 @@ export function App() {
   );
 
   const handleProbeManualIp = useCallback((ip: string, port: number) => {
+    showWifiStatusRef.current = true;
     if (!isNativeWifiAvailable()) {
       setScanStatusText('Проверка связи по IP работает в установленном Android APK.');
       return;
@@ -3538,6 +3635,7 @@ export function App() {
             peers={state.peers}
             messages={state.messages}
             wifiListening={state.settings.wifiListening}
+            onToggleWifiListening={handleToggleWifiListening}
             politenessDefault={state.settings.politenessDefault}
             onScanWifi={handleScanWifi}
             onAddDemoPeer={handleAddDemoPeer}
@@ -3583,7 +3681,7 @@ export function App() {
             incomingPairRequest={incomingPairRequest}
             onRespondPairRequest={handleRespondPairRequest}
             onRequestPair={handleRequestPair}
-            onClearPeers={handleClearPeers}
+            onLeavePeer={handleLeavePeer}
             scanStatusText={scanStatusText}
             openPeerId={chatOpenPeerId}
             onPeerOpened={() => setChatOpenPeerId(null)}
