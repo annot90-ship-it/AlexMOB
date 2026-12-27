@@ -216,7 +216,8 @@ public final class AlexWakeWordService extends Service {
             Intent intent = new Intent(context, AlexWakeWordService.class);
             intent.setAction(ACTION_START);
             ContextCompat.startForegroundService(context, intent);
-        } catch (Throwable ignored) {
+        } catch (Throwable t) {
+            appendWakeLog(context, "", "Android отклонил запуск фоновой службы: " + t.getClass().getSimpleName(), "wake");
         }
     }
 
@@ -226,7 +227,8 @@ public final class AlexWakeWordService extends Service {
             Intent intent = new Intent(context, AlexWakeWordService.class);
             intent.setAction(ACTION_REFRESH);
             context.startService(intent);
-        } catch (Throwable ignored) {
+        } catch (Throwable t) {
+            appendWakeLog(context, "", "Android отклонил обновление фоновой службы: " + t.getClass().getSimpleName(), "wake");
         }
     }
 
@@ -452,10 +454,18 @@ public final class AlexWakeWordService extends Service {
                 startForeground(NOTIFICATION_ID, notification);
             }
             return true;
-        } catch (Throwable t) {
-            appendWakeLog(this, "", "Не удалось запустить фоновую службу микрофона: " + t.getClass().getSimpleName(), "wake");
-            stopSelfCleanly();
-            return false;
+        } catch (Throwable typedError) {
+            // Совместимый overload использует foregroundServiceType из AndroidManifest.xml.
+            // Это сохраняет тип microphone, заданный для AlexWakeWordService в манифесте.
+            try {
+                startForeground(NOTIFICATION_ID, notification);
+                appendWakeLog(this, "", "Фоновая служба запущена через совместимый режим Android после ошибки typed start: " + typedError.getClass().getSimpleName(), "wake");
+                return true;
+            } catch (Throwable fallbackError) {
+                appendWakeLog(this, "", "Не удалось запустить фоновую службу микрофона: " + typedError.getClass().getSimpleName() + " / " + fallbackError.getClass().getSimpleName(), "wake");
+                stopSelfCleanly();
+                return false;
+            }
         }
     }
 
