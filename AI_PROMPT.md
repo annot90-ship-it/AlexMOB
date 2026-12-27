@@ -1331,3 +1331,10 @@ Workflow `.github/workflows/build-golden-dialogue-library.yml` скачивае�
 - Изменены: `android-native/AlexCallService.java` (новый), `android-native/AlexNativeWifiBridge.java`, `android-native/MainActivity.java`, `android-native/AlexWakeWordService.java`, `.github/workflows/build.yml`, `src/utils/nativeWifi.ts`, `package.json`, `src/utils/wifiProtocol.ts`, `src/utils/wifiProtocol.test.ts`, `HISTORY.md`, `AI_PROMPT.md`.
 - Версия приложения: `0.20.20`. ALEXCALL/ALEXVIDEO wire protocol и media engines не переписывались.
 - **Тесты ещё не подтверждены.** Следующий шаг: проверить GitHub Actions run, исправить только найденные ошибки сборки/тестов; после успешной сборки дать владельцу APK и попросить физически проверить входящий аудио/видеозвонок при закрытом приложении, а также исчезновение wake notification и остановку микрофона. Не заявлять, что физическая проверка пройдена, пока владелец не подтвердит.
+
+
+### Дополнение к 0.20.20
+
+- Для работы сетевого приёмника после detach Activity Wi-Fi lock, multicast lock, ConnectivityManager и проверка RECORD_AUDIO переведены на application context. Принимать приглашение можно без Activity; ALEXCALL media pipeline по-прежнему запускается после открытия интерфейса/принятия вызова.
+- В фоне показывается имеющийся Accessibility call banner, а системная кнопка «Отклонить» открывает MainActivity с действием отказа, чтобы JS мог отправить ответ даже если WebView был уничтожен. Входящий `call_end` удаляет сохранённое приглашение и закрывает оба вида уведомлений.
+- Промежуточная Android-сборка с новой службой уже прошла (run #290). Для окончательного состояния 0.20.20 нужно дождаться свежего Actions run после последних правок и выполнить физические тесты владельца.
