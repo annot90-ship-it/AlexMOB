@@ -1,5 +1,6 @@
 package com.alexmob.assistant;
 
+import android.Manifest;
 import android.app.KeyguardManager;
 import android.app.PictureInPictureParams;
 import android.content.Context;
@@ -11,6 +12,7 @@ import android.os.Build;
 import android.os.Bundle;
 import android.util.Rational;
 import android.view.WindowManager;
+import androidx.core.app.ActivityCompat;
 import com.getcapacitor.BridgeActivity;
 import java.lang.ref.WeakReference;
 
@@ -25,6 +27,10 @@ public class MainActivity extends BridgeActivity {
     private volatile boolean callActive = false;
     private volatile boolean callIsVideo = false;
     private AlexNativeTtsBridge ttsBridge;
+    private static final int REQ_STARTUP_PERMISSIONS = 4210;
+    private String[][] startupPermissionGroups;
+    private int startupPermissionGroupIndex = 0;
+    private boolean startupPermissionFlowStarted = false;
 
     public static boolean isActivityAlive() {
         return activityAlive;
@@ -93,7 +99,9 @@ public class MainActivity extends BridgeActivity {
         activeInstanceRef = new WeakReference<>(this);
         AlexAccessibilityService.setTaskDismissed(false);
         AlexAccessibilityService.requestOverlaySync();
-        if (AlexWakeWordService.isEnabled(this) && !AlexWakeWordService.isRunning()) {
+        if (AlexWakeWordService.isEnabled(this)
+                && !AlexWakeWordService.isRunning()
+                && checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
             AlexWakeWordService.startServiceCompat(this);
         }
         if (this.bridge != null && this.bridge.getWebView() != null) {
@@ -117,6 +125,51 @@ public class MainActivity extends BridgeActivity {
             this.bridge.getWebView().addJavascriptInterface(wifiBridge, "AlexNativeWifi");
         }
         handleWakeIntent(getIntent());
+        getWindow().getDecorView().post(this::requestStartupPermissions);
+    }
+
+    private void requestStartupPermissions() {
+        if (startupPermissionFlowStarted) return;
+        startupPermissionFlowStarted = true;
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            startupPermissionGroups = new String[][]{
+                    {Manifest.permission.RECORD_AUDIO},
+                    {Manifest.permission.CAMERA},
+                    {Manifest.permission.POST_NOTIFICATIONS},
+                    {Manifest.permission.NEARBY_WIFI_DEVICES},
+                    {Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION}
+            };
+        } else {
+            startupPermissionGroups = new String[][]{
+                    {Manifest.permission.RECORD_AUDIO},
+                    {Manifest.permission.CAMERA},
+                    {Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION}
+            };
+        }
+        requestNextStartupPermission();
+    }
+
+    private void requestNextStartupPermission() {
+        while (startupPermissionGroupIndex < startupPermissionGroups.length) {
+            String[] group = startupPermissionGroups[startupPermissionGroupIndex];
+            boolean missing = false;
+            for (String permission : group) {
+                if (checkSelfPermission(permission) != PackageManager.PERMISSION_GRANTED) {
+                    missing = true;
+                    break;
+                }
+            }
+            if (missing) {
+                ActivityCompat.requestPermissions(this, group, REQ_STARTUP_PERMISSIONS);
+                return;
+            }
+            startupPermissionGroupIndex++;
+        }
+        if (AlexWakeWordService.isEnabled(this)
+                && !AlexWakeWordService.isRunning()
+                && checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+            AlexWakeWordService.startServiceCompat(this);
+        }
     }
 
     @Override
@@ -306,6 +359,10 @@ public class MainActivity extends BridgeActivity {
     @Override
     public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        if (requestCode == REQ_STARTUP_PERMISSIONS) {
+            startupPermissionGroupIndex++;
+            requestNextStartupPermission();
+        }
         if (speechBridge != null) {
             speechBridge.onPermissionResult(requestCode, grantResults);
         }
