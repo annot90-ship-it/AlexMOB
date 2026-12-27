@@ -312,6 +312,7 @@ export function App() {
   const videoRelayRef = useRef<WifiVideoRelay | null>(null);
   const rtcConnectionStateRef = useRef<RTCPeerConnectionState | null>(null);
   const nativeAudioConnectedRef = useRef<boolean>(false);
+  const nativeAudioStartRequestedRef = useRef<boolean>(false);
   const nativeVideoConnectedRef = useRef<boolean>(false);
   const nativeAudioFallbackTimerRef = useRef<number | null>(null);
   const nativeAudioRetryTimerRef = useRef<number | null>(null);
@@ -1686,6 +1687,7 @@ export function App() {
           setCallMediaError(null);
           nativeAudioConnectedRef.current = false;
           setNativeAudioConnected(false);
+          nativeAudioStartRequestedRef.current = false;
           nativeVideoConnectedRef.current = false;
           setRemoteVideoFrame(null);
           nativeAudioRetryCountRef.current = 0;
@@ -1734,22 +1736,25 @@ export function App() {
               const speakerOn = callNow.audioOutput !== 'earpiece';
 
               if (isNativeAudioCallAvailable()) {
-                // На Android APK используем прямой нативный TCP-канал ALEXCALL (без гонки с WebRTC-микрофоном)
-                // и лёгкий видеопоток ALEXVIDEO поверх того же рабочего порта 8089.
-                if (nativeAudioFallbackTimerRef.current !== null) {
-                  window.clearTimeout(nativeAudioFallbackTimerRef.current);
+                // Повторный call_answer не должен перезапускать уже запрошенный ALEXCALL:
+                // startNativeAudioCall останавливает предыдущую сессию перед новым запуском.
+                if (!nativeAudioStartRequestedRef.current) {
+                  nativeAudioStartRequestedRef.current = true;
+                  if (nativeAudioFallbackTimerRef.current !== null) {
+                    window.clearTimeout(nativeAudioFallbackTimerRef.current);
+                  }
+                  nativeAudioRetryCountRef.current = 0;
+                  nativeAudioFallbackTimerRef.current = window.setTimeout(() => {
+                    nativeAudioFallbackTimerRef.current = null;
+                    const current = activeCallRef.current;
+                    if (!current || current.id !== targetCallId || nativeAudioConnectedRef.current) return;
+                    const latestPeer = peersRef.current.find((d) => d.id === canonicalSenderId);
+                    const outIp = latestPeer?.ip || peerIp;
+                    const outPort = latestPeer?.port || peerPort;
+                    startNativeAudioCall(outIp, outPort, targetCallId, activeDevice.id, speakerOn);
+                  }, 180);
                 }
-                nativeAudioRetryCountRef.current = 0;
                 nativeVideoRetryCountRef.current = 0;
-                nativeAudioFallbackTimerRef.current = window.setTimeout(() => {
-                  nativeAudioFallbackTimerRef.current = null;
-                  const current = activeCallRef.current;
-                  if (!current || current.id !== targetCallId || nativeAudioConnectedRef.current) return;
-                  const latestPeer = peersRef.current.find((d) => d.id === canonicalSenderId);
-                  const outIp = latestPeer?.ip || peerIp;
-                  const outPort = latestPeer?.port || peerPort;
-                  startNativeAudioCall(outIp, outPort, targetCallId, activeDevice.id, speakerOn);
-                }, 180);
 
                 if (callNow.videoEnabled && isNativeVideoCallAvailable()) {
                   if (!videoRelayRef.current) {
@@ -1868,6 +1873,7 @@ export function App() {
             nativeVideoRetryTimerRef.current = null;
           }
           nativeAudioRetryCountRef.current = 0;
+          nativeAudioStartRequestedRef.current = false;
           nativeVideoRetryCountRef.current = 0;
           stopNativeAudioCall();
           stopNativeVideoCall();
@@ -2484,6 +2490,7 @@ export function App() {
       };
 
       nativeAudioConnectedRef.current = false;
+      nativeAudioStartRequestedRef.current = false;
       nativeVideoConnectedRef.current = false;
       setNativeAudioConnected(false);
       setRemoteVideoFrame(null);
@@ -2550,6 +2557,7 @@ export function App() {
     }));
     setCallMediaError(null);
     nativeAudioConnectedRef.current = false;
+    nativeAudioStartRequestedRef.current = false;
     nativeVideoConnectedRef.current = false;
     setNativeAudioConnected(false);
     setRemoteVideoFrame(null);
@@ -2663,6 +2671,7 @@ export function App() {
         nativeVideoRetryTimerRef.current = null;
       }
       nativeAudioRetryCountRef.current = 0;
+      nativeAudioStartRequestedRef.current = false;
       nativeVideoRetryCountRef.current = 0;
       stopNativeAudioCall();
       stopNativeVideoCall();
