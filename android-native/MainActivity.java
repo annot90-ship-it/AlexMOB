@@ -104,7 +104,8 @@ public class MainActivity extends BridgeActivity {
             llmBridge = new AlexNativeLlmBridge(this, this.bridge.getWebView());
             accessibilityBridge = new AlexNativeAccessibilityBridge(this);
             wakeBridge = new AlexNativeWakeBridge(this, this.bridge.getWebView());
-            wifiBridge = new AlexNativeWifiBridge(this, this.bridge.getWebView());
+            wifiBridge = AlexCallService.obtainBridge(this);
+            wifiBridge.attachActivity(this, this.bridge.getWebView());
 
             this.bridge.getWebView().getSettings().setMediaPlaybackRequiresUserGesture(false);
             this.bridge.getWebView().addJavascriptInterface(ttsBridge, "AlexNativeTTS");
@@ -355,8 +356,16 @@ public class MainActivity extends BridgeActivity {
         accessibilityBridge = null;
         wakeBridge = null;
         if (wifiBridge != null) {
-            wifiBridge.release();
+            if (AlexCallService.isRunning()) {
+                wifiBridge.detachActivity(this);
+            } else {
+                wifiBridge.release();
+                AlexCallService.clearBridge(wifiBridge);
+            }
             wifiBridge = null;
+        }
+        if (isFinishing()) {
+            AlexWakeWordService.stopServiceCompat(this);
         }
         if (llmBridge != null) {
             llmBridge.release();
