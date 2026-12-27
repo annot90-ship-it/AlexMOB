@@ -917,11 +917,32 @@ export function SettingsView({
               }
               className="rounded-lg border border-[#C9E0FF] bg-[#F5F9FF] px-2.5 py-1.5 font-semibold text-[#0B2242] focus:border-[#0E7BFF] focus:outline-none"
             >
-              <option value={60}>1 мин (для проверки)</option>
+              <option value={60}>1 мин</option>
+              <option value={120}>2 мин</option>
               <option value={180}>3 мин</option>
+              <option value={240}>4 мин</option>
               <option value={300}>5 мин (рекомендуется)</option>
             </select>
           </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-white px-3 py-2 text-xs text-[#31527A]">
+            <span>Продолжительность голосовых напоминаний:</span>
+            <select
+              aria-label="Продолжительность голосовых напоминаний таймера"
+              value={settings.timerRingDurationSec ?? 300}
+              onChange={(e) =>
+                onUpdateSettings({ timerRingDurationSec: Number(e.target.value) })
+              }
+              className="rounded-lg border border-[#C9E0FF] bg-[#F5F9FF] px-2.5 py-1.5 font-semibold text-[#0B2242] focus:border-[#0E7BFF] focus:outline-none"
+            >
+              <option value={60}>1 минута</option>
+              <option value={180}>3 минуты</option>
+              <option value={300}>5 минут (по умолчанию)</option>
+            </select>
+          </div>
+          <p className="text-[11px] leading-relaxed text-[#4A6B94]">
+            Повтор каждые 30 секунд прекращается по окончании выбранного времени. Настройка ожидания ответа выше управляет только пересылкой помощнику.
+          </p>
 
           {peers.length === 0 ? (
             <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-dashed border-[#B7D6FF] bg-white px-3 py-2.5 text-xs text-[#4A6B94]">
