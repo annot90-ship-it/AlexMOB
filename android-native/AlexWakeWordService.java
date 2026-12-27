@@ -362,12 +362,19 @@ public final class AlexWakeWordService extends Service {
             return START_NOT_STICKY;
         }
 
-        if (!isEnabled(this) || !hasMicPermission()) {
+        if (!isEnabled(this)) {
+            stopSelfCleanly();
+            return START_NOT_STICKY;
+        }
+        if (!hasMicPermission()) {
+            appendWakeLog(this, "", "Фоновая служба не получила разрешение Android RECORD_AUDIO.", "wake");
             stopSelfCleanly();
             return START_NOT_STICKY;
         }
 
-        startAsForeground(buildNotification(getStatusText()));
+        if (!startAsForeground(buildNotification(getStatusText()))) {
+            return START_NOT_STICKY;
+        }
         updateNotificationAndWakeLock();
         scheduleRestart(250L);
         return START_STICKY;
@@ -426,7 +433,7 @@ public final class AlexWakeWordService extends Service {
         stopSelf();
     }
 
-    private void startAsForeground(Notification notification) {
+    private boolean startAsForeground(Notification notification) {
         try {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 startForeground(
@@ -437,12 +444,11 @@ public final class AlexWakeWordService extends Service {
             } else {
                 startForeground(NOTIFICATION_ID, notification);
             }
+            return true;
         } catch (Throwable t) {
-            try {
-                startForeground(NOTIFICATION_ID, notification);
-            } catch (Throwable ignored) {
-                stopSelfCleanly();
-            }
+            appendWakeLog(this, "", "Не удалось запустить фоновую службу микрофона: " + t.getClass().getSimpleName(), "wake");
+            stopSelfCleanly();
+            return false;
         }
     }
 
@@ -902,6 +908,7 @@ public final class AlexWakeWordService extends Service {
                     isListening = false;
                     destroyRecognizer();
                     if (error == SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS) {
+                        appendWakeLog(AlexWakeWordService.this, "", "Android запретил фоновой службе доступ к микрофону (ERROR_INSUFFICIENT_PERMISSIONS).", "wake");
                         stopSelfCleanly();
                         return;
                     }
@@ -1024,9 +1031,14 @@ public final class AlexWakeWordService extends Service {
 
             isListening = true;
             recognizer.startListening(intent);
-        } catch (Throwable ignored) {
+        } catch (Throwable error) {
             isListening = false;
             destroyRecognizer();
+            if (error instanceof SecurityException) {
+                appendWakeLog(this, "", "Android отклонил запуск фонового микрофона: " + String.valueOf(error.getMessage()), "wake");
+                stopSelfCleanly();
+                return;
+            }
             scheduleRestart(RESTART_ERROR_MS);
         }
     }
