@@ -1563,6 +1563,7 @@ export function ChatView({
                                   {msg.attachment.transferState === 'receiving' &&
                                     ` · приём ${msg.attachment.transferProgress ?? 0}%`}
                                   {msg.attachment.transferState === 'error' && ' · ошибка'}
+                                  {msg.attachment.transferState === 'cancelled' && ' · отменено'}
                                 </p>
                               </div>
                               {msg.attachment.localPath && onOpenReceivedFile ? (
