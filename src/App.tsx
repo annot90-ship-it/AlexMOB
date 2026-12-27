@@ -1733,6 +1733,7 @@ export function App() {
             setActiveCall((prev) =>
               prev ? { ...prev, status: 'connected', connectedAt: prev.connectedAt ?? Date.now() } : null
             );
+            // Штатный звонок передаёт звук и видео вместе через WebRTC; ALEXCALL остаётся резервом.
             if (peerIp && peerPort && callNow && !rtcSessionRef.current) {
               const session = new LocalWifiRtcSession(callNow.id, {
                 onSignal: (signal) => {
