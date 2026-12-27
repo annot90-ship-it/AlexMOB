@@ -75,7 +75,7 @@ public final class AlexWakeWordService extends Service {
     private static final int NOTIFICATION_ID = 4208;
     private static final int LOCK_ALERT_NOTIFICATION_ID = 4209;
     private static final long PENDING_UNLOCK_TTL_MS = 90_000L;
-    private static final long RESTART_NORMAL_MS = 500L;
+    private static final long RESTART_NORMAL_MS = 1400L;
     private static final long RESTART_BUSY_MS = 1600L;
     private static final long RESTART_ERROR_MS = 2600L;
     private static final long YIELD_CHECK_MS = 1200L;
@@ -396,10 +396,10 @@ public final class AlexWakeWordService extends Service {
 
     @Override
     public void onTaskRemoved(Intent rootIntent) {
-        // Пользователь смахнул Алекс из списка недавних приложений —
-        // немедленно убираем синюю плавающую кнопку и останавливаем автопролистывание.
+        // Закрытие окна Алекса прекращает ожидание имени; сетевой приём звонков живёт отдельно.
         AlexAccessibilityService.setTaskDismissed(true);
         AlexAccessibilityService.stopAutoSwipeStatic();
+        stopSelfCleanly();
         super.onTaskRemoved(rootIntent);
     }
 
