@@ -608,13 +608,14 @@ public final class AlexNativeWifiBridge {
                 }
                 PendingIntent acceptPi = PendingIntent.getActivity(ctx, 50993, acceptIntent, flags);
 
-                // Тихий Broadcast для «Отклонить» — не открывает приложение и не прячет шторку раньше времени.
-                Intent declineIntent = new Intent(MainActivity.ACTION_DECLINE_CALL);
-                declineIntent.setPackage(ctx.getPackageName());
+                // Activity обрабатывает отказ и при закрытом интерфейсе, когда WebView ещё не подключён.
+                Intent declineIntent = new Intent(ctx, MainActivity.class);
+                declineIntent.setAction(MainActivity.ACTION_DECLINE_CALL);
+                declineIntent.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP);
                 if (peerId != null && !peerId.trim().isEmpty()) {
                     declineIntent.putExtra(MainActivity.EXTRA_OPEN_CHAT_PEER_ID, peerId.trim());
                 }
-                PendingIntent declinePi = PendingIntent.getBroadcast(ctx, 50994, declineIntent, flags);
+                PendingIntent declinePi = PendingIntent.getActivity(ctx, 50994, declineIntent, flags);
 
                 String safeStatus = (statusText != null && !statusText.trim().isEmpty())
                         ? statusText.trim()
@@ -2611,9 +2612,9 @@ public final class AlexNativeWifiBridge {
             String title = payload != null ? payload.optString("ownerName", "") : "";
             if (title == null || title.trim().isEmpty()) title = packet.optString("senderName", "Собеседник");
             String peerId = senderId;
-            updateCallNotificationState(true, title,
-                    video ? "Входящий видеозвонок" : "Входящий аудиозвонок",
-                    video, peerId, "incoming");
+            String status = video ? "Входящий видеозвонок" : "Входящий аудиозвонок";
+            updateCallNotificationState(true, title, status, video, peerId, "incoming");
+            AlexAccessibilityService.showIncomingCallBanner(title, status, video, peerId);
         } catch (Throwable t) {
             Log.w(TAG, "Не удалось подготовить фоновое уведомление входящего звонка", t);
         }
