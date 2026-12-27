@@ -17,8 +17,8 @@ import {
 } from './wifiProtocol';
 
 describe('wifiProtocol', () => {
-  it('sets version 0.20.15, non-ephemeral ports, and unlimited ALEXFILE framing', () => {
-    assert.equal(ALEX_APP_VERSION, '0.20.15');
+  it('sets version 0.20.16, non-ephemeral ports, and unlimited ALEXFILE framing', () => {
+    assert.equal(ALEX_APP_VERSION, '0.20.16');
     assert.equal(ALEX_WIFI_DEFAULT_PORT, 8089);
     assert.equal(ALEX_WIFI_FALLBACK_PORT, 21210);
     assert.equal(isWifiDirectIp('192.168.49.1'), true);
@@ -72,6 +72,16 @@ describe('wifiProtocol', () => {
     });
     const parsedSig = parseWifiPacket(JSON.stringify(sigPkt));
     assert.equal(parsedSig?.envelope.type, 'call_signal');
+  });
+
+  it('round-trips file transfer cancellation packets', () => {
+    const cancel = wrapWifiPacket('file_transfer_cancel', 'dev-a', 'Алекс', {
+      transferId: 'file-123',
+      reason: 'deleted_from_chat',
+    });
+    const parsed = parseWifiPacket(JSON.stringify(cancel));
+    assert.equal(parsed?.envelope.type, 'file_transfer_cancel');
+    assert.equal(parsed?.envelope.payload.transferId, 'file-123');
   });
 
   it('round-trips timer_escalation, timer_ack, sos_alert, and sos_followup packets', () => {
