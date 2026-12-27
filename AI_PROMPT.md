@@ -1256,3 +1256,17 @@ Workflow `.github/workflows/build-golden-dialogue-library.yml` скачивае�
 - Обязательный следующий шаг: проверить GitHub Actions; если тесты/сборка не прошли — исправить только выявленную причину. Затем тестировать на двух Redmi Note 8T: скорость файла по одному Wi-Fi против FTP-проводника; отмена на ранней/средней/поздней стадии; отсутствие готового файла и `.part`; звонки ALEXCALL/ALEXVIDEO. Пользователь ещё не подтвердил тест версии 0.20.15, а новые симптомы видео/аудио не считаются исправленными без живой проверки.
 
 - Release APK: `AlexMOB-v0.20.16-b257`, GitHub Actions run #257 success: `https://github.com/annot90-ship-it/AlexMOB/actions/runs/52139804839`. Build/test pipeline passed; physical two-phone transfer/call tests remain pending.
+
+
+## Текущая точка продолжения — версия 0.20.17 (2026-12-27)
+
+- Репозиторий: `annot90-ship-it/AlexMOB`, ветка `main`.
+- Точка отката до wake-service изменений: `backup/pre-0.20.17-wake-service` от commit `9ef4e5e12c69bb3cf796cde7c1e5cc9a69a751a3` (0.20.16).
+- Новая проблема от пользователя: на Redmi фоновый отклик по имени не работает/теряет микрофон при выданном разрешении; поведение службы нестабильно при переключении фонового режима и зарядки. На втором телефоне аналогично. Пользователь отдельно подтвердил, что аудио, видео и передача файлов 0.20.16 на двух телефонах теперь работают — не ломать эти функции.
+- Проверка выявила конкретное противоречие: в генерации AndroidManifest для `AlexWakeWordService` было `android:stopWithTask="true"`, что завершает сервис при удалении задачи из списка недавних. Исправлено на `false`; `onTaskRemoved()` по-прежнему скрывает плавающую кнопку через `taskDismissed`, не меняя её логику.
+- В `android-native/AlexWakeWordService.java` убран fallback к foreground start без типа microphone. Ошибки запуска foreground microphone service, отсутствующее `RECORD_AUDIO`, `ERROR_INSUFFICIENT_PERMISSIONS` и `SecurityException` теперь записываются в журнал и приводят к корректной остановке вместо скрытого цикла повторов.
+- Версия поднята до `0.20.17`: `package.json`, `src/utils/wifiProtocol.ts`, `src/utils/wifiProtocol.test.ts`.
+- Изменённые файлы: `.github/workflows/build.yml`, `android-native/AlexWakeWordService.java`, `package.json`, `src/utils/wifiProtocol.ts`, `src/utils/wifiProtocol.test.ts`, `HISTORY.md`, `AI_PROMPT.md`.
+- Не менять ALEXCALL/ALEXVIDEO, TCP передачу файлов, доверенные ID/IP, распознавание команд или алгоритм имени без отдельного подтверждения. Не отключать разрешения и не вводить обходные механизмы доступа к микрофону.
+- Важное ограничение: на Android 11 нет отдельного runtime-разрешения «микрофон всегда в фоне». Нужны обычный `RECORD_AUDIO` и запущенный foreground service с типом `microphone`; Xiaomi Autostart / Battery saver могут дополнительно ограничивать процесс.
+- **Следующий шаг:** проверить GitHub Actions для 0.20.17. После успешной сборки пользователь устанавливает APK поверх 0.20.16 и проверяет на Redmi и втором телефоне: фон при сворачивании и удалении из недавних, блокировку экрана, оба состояния «Только на зарядке», включение/отключение зарядки, ручной микрофон, чат и журнал фоновых ошибок. При отказе — разбирать точный код из журнала; не переписывать сервис целиком.
