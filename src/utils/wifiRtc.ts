@@ -16,6 +16,7 @@ export interface LocalWifiRtcCallbacks {
   onConnectionStateChange?: (state: RTCPeerConnectionState) => void;
   onError?: (message: string) => void;
   waitBeforeAudioCaptureMs?: number;
+  iceGatherTimeoutMs?: number;
   localIp?: string;
   getLocalIp?: () => string | undefined;
   remoteIp?: string;
@@ -38,8 +39,16 @@ export function shouldAcceptCallControlPacket(
 const IPV4_REGEX = /^(?:\d{1,3}\.){3}\d{1,3}$/;
 const MDNS_HOST_REGEX = /[a-z0-9-]+\.local\b/gi;
 
+/**
+ * Превращает IPv6-mapped IPv4 (`::ffff:192.168.0.100`) в обычный IPv4 (`192.168.0.100`).
+ */
+export function normalizeIpv4(ip?: string): string {
+  const clean = (ip ?? '').trim().replace(/^::ffff:/i, '');
+  return clean;
+}
+
 export function isValidIpv4(ip?: string): boolean {
-  const clean = (ip ?? '').trim();
+  const clean = normalizeIpv4(ip);
   if (!IPV4_REGEX.test(clean)) return false;
   return clean.split('.').every((part) => {
     const n = Number(part);
@@ -52,7 +61,7 @@ export function isValidIpv4(ip?: string): boolean {
  * чтобы два Android WebView находили друг друга напрямую без интернета и STUN.
  */
 export function replaceMdnsInCandidate(candidate: string, realIp?: string): string {
-  const ip = (realIp ?? '').trim();
+  const ip = normalizeIpv4(realIp);
   if (!candidate || !isValidIpv4(ip)) return candidate;
   return candidate.replace(MDNS_HOST_REGEX, ip);
 }
@@ -61,7 +70,7 @@ export function replaceMdnsInCandidate(candidate: string, realIp?: string): stri
  * Подменяет `*.local` в строках `a=candidate:` и `c=IN IP4` внутри SDP offer/answer.
  */
 export function replaceMdnsInSdp(sdp: string, realIp?: string): string {
-  const ip = (realIp ?? '').trim();
+  const ip = normalizeIpv4(realIp);
   if (!sdp || !isValidIpv4(ip)) return sdp;
   return sdp
     .split(/\r?\n/)
@@ -89,97 +98,40 @@ export function extractCandidateIp(candidateLine: string): string | null {
  * Проверяет, принадлежат ли два IPv4 одной локальной /24 подсети Wi-Fi.
  */
 export function isIpv4InSameSubnet24(a?: string, b?: string): boolean {
-  if (!isValidIpv4(a) || !isValidIpv4(b)) return false;
-  const pa = a!.trim().split('.');
-  const pb = b!.trim().split('.');
+  const na = normalizeIpv4(a);
+  const nb = normalizeIpv4(b);
+  if (!isValidIpv4(na) || !isValidIpv4(nb)) return false;
+  const pa = na.split('.');
+  const pb = nb.split('.');
   return pa[0] === pb[0] && pa[1] === pb[1] && pa[2] === pb[2];
 }
 
-function isTunnelLikeIpv4(ip: string): boolean {
-  const parts = ip.split('.').map(Number);
-  if (parts.length !== 4) return false;
-  const [a, b] = parts;
-  if (a === 10) return true;
-  if (a === 172 && b >= 16 && b <= 31) return true;
-  if (a === 100 && b >= 64 && b <= 127) return true; // CGNAT / Tailscale / VPN
-  if (a === 169 && b === 254) return true; // link-local
-  return false;
-}
-
 /**
- * Отсеивает очевидные VPN/туннельные IPv4-кандидаты, когда известна локальная
- * Wi-Fi/hotspot подсеть (`localIp` или `remoteIp`), чтобы WebRTC не тратил секунды
- * на попытки дозвониться через tun0.
+ * Подготавливает локальный SDP для прямой передачи по Wi-Fi:
+ * заменяет `*.local` на реальный локальный IPv4.
  */
-export function shouldKeepIceCandidate(
-  candidateLine: string,
-  localIp?: string,
-  remoteIp?: string
-): boolean {
-  const ip = extractCandidateIp(candidateLine);
-  if (!ip || !isValidIpv4(ip)) return true;
-
-  const cleanLocal = isValidIpv4(localIp) ? localIp!.trim() : '';
-  const cleanRemote = isValidIpv4(remoteIp) ? remoteIp!.trim() : '';
-  if (!cleanLocal && !cleanRemote) return true;
-
-  if (ip === cleanLocal || ip === cleanRemote) return true;
-  if (
-    (cleanLocal && isIpv4InSameSubnet24(ip, cleanLocal)) ||
-    (cleanRemote && isIpv4InSameSubnet24(ip, cleanRemote))
-  ) {
-    return true;
-  }
-
-  // Если известна домашняя/точка-доступа сеть (например 192.168.x.x), отбрасываем
-  // несовпадающие туннельные адреса (10.x / 172.16-31.x / 100.64-127.x / 169.254.x).
-  if (isTunnelLikeIpv4(ip)) return false;
-  return true;
+export function prepareLocalSdp(sdp: string, realIp?: string): string {
+  return replaceMdnsInSdp(sdp, realIp);
 }
 
 /**
- * Подменяет `*.local` и удаляет лишние VPN-кандидаты из SDP.
+ * Проверяет, содержит ли SDP хотя бы одного ICE-кандидата (собранного в режиме non-trickle).
  */
-export function prepareLocalSdp(
-  sdp: string,
-  realIp?: string,
-  remoteIp?: string
-): string {
-  const replaced = replaceMdnsInSdp(sdp, realIp);
-  return filterVpnCandidatesInSdp(replaced, realIp, remoteIp);
-}
-
-export function filterVpnCandidatesInSdp(
-  sdp: string,
-  localIp?: string,
-  remoteIp?: string
-): string {
-  if (!sdp) return sdp;
-  if (!isValidIpv4(localIp) && !isValidIpv4(remoteIp)) return sdp;
-  return sdp
-    .split(/\r?\n/)
-    .filter((line) => {
-      if (!line.startsWith('a=candidate:')) return true;
-      return shouldKeepIceCandidate(line, localIp, remoteIp);
-    })
-    .join('\r\n');
+export function sdpHasCandidates(sdp?: string): boolean {
+  if (!sdp) return false;
+  return /^a=candidate:/m.test(sdp);
 }
 
 /**
- * Возвращает понятное русское пояснение о состоянии аудио/видео связи с учётом VPN.
+ * Возвращает понятную короткую подпись состояния связи без лишних догадок про VPN.
  */
 export function buildCallConnectionHint(
   connectionState: RTCPeerConnectionState | null | undefined,
-  vpnActive?: boolean
+  nativeAudioConnected = false
 ): string | null {
-  if (connectionState === 'connected') return null;
+  if (nativeAudioConnected || connectionState === 'connected') return null;
   if (connectionState === 'failed' || connectionState === 'disconnected') {
-    return vpnActive
-      ? 'Связь звука/видео прервалась. Выключите VPN или добавьте Алекс в исключения.'
-      : 'Связь звука/видео прервалась';
-  }
-  if (vpnActive) {
-    return 'Соединяю звук… Включён VPN — он может блокировать звонок по Wi-Fi.';
+    return 'Связь звука/видео прервалась';
   }
   if (connectionState) {
     return 'Соединяю звук…';
@@ -280,10 +232,9 @@ export class LocalWifiRtcSession {
   private pendingCandidates: RTCIceCandidateInit[] = [];
   private closed = false;
   private micMuted = false;
-  private autoRestartTimer: number | null = null;
-  private autoRestartAttempted = false;
-  private lastIncludeVideo = false;
-  private lastFacingMode: 'user' | 'environment' = 'user';
+  private audioReleased = false;
+  private iceGatherWaiter: (() => void) | null = null;
+  private gatheringFullSdp = false;
 
   constructor(callId: string, callbacks: LocalWifiRtcCallbacks) {
     this.callId = callId;
@@ -298,9 +249,10 @@ export class LocalWifiRtcSession {
   }
 
   private resolveLocalIp(): string | undefined {
-    const dynamicIp = this.callbacks.getLocalIp?.();
+    const dynamicIp = normalizeIpv4(this.callbacks.getLocalIp?.());
     if (isValidIpv4(dynamicIp)) return dynamicIp;
-    if (isValidIpv4(this.callbacks.localIp)) return this.callbacks.localIp;
+    const staticIp = normalizeIpv4(this.callbacks.localIp);
+    if (isValidIpv4(staticIp)) return staticIp;
     return undefined;
   }
 
@@ -314,23 +266,27 @@ export class LocalWifiRtcSession {
     // Пустой iceServers — работаем напрямую по локальной Wi-Fi / hotspot сети без интернета.
     const pc = new RTCPeerConnection({ iceServers: [] });
     pc.onicecandidate = (ev) => {
-      if (ev.candidate && !this.closed) {
-        const raw = ev.candidate.toJSON();
-        const localIp = this.resolveLocalIp();
-        const patchedCandidate = raw.candidate
-          ? replaceMdnsInCandidate(raw.candidate, localIp)
-          : raw.candidate;
-        if (
-          patchedCandidate &&
-          !shouldKeepIceCandidate(patchedCandidate, localIp, this.callbacks.remoteIp)
-        ) {
-          return;
-        }
-        this.callbacks.onSignal({
-          callId: this.callId,
-          signalType: 'ice',
-          candidate: { ...raw, candidate: patchedCandidate },
-        });
+      if (this.closed) return;
+      if (!ev.candidate) {
+        this.iceGatherWaiter?.();
+        return;
+      }
+      // Когда ждём полный SDP (non-trickle), кандидаты уйдут внутри offer/answer одним пакетом.
+      if (this.gatheringFullSdp) return;
+      const raw = ev.candidate.toJSON();
+      const localIp = this.resolveLocalIp();
+      const patchedCandidate = raw.candidate
+        ? replaceMdnsInCandidate(raw.candidate, localIp)
+        : raw.candidate;
+      this.callbacks.onSignal({
+        callId: this.callId,
+        signalType: 'ice',
+        candidate: { ...raw, candidate: patchedCandidate },
+      });
+    };
+    pc.onicegatheringstatechange = () => {
+      if (pc.iceGatheringState === 'complete') {
+        this.iceGatherWaiter?.();
       }
     };
     pc.ontrack = (ev) => {
@@ -369,14 +325,6 @@ export class LocalWifiRtcSession {
         effectiveState = 'connecting';
       }
       if (!effectiveState) return;
-      if (effectiveState === 'connected') {
-        this.clearAutoRestartTimer();
-        this.autoRestartAttempted = false;
-      } else if (effectiveState === 'connecting' && !this.autoRestartAttempted) {
-        this.scheduleAutoIceRestart();
-      } else if (effectiveState === 'failed' || effectiveState === 'disconnected') {
-        this.clearAutoRestartTimer();
-      }
       this.callbacks.onConnectionStateChange?.(effectiveState);
     };
     pc.onconnectionstatechange = reportState;
@@ -385,25 +333,27 @@ export class LocalWifiRtcSession {
     return pc;
   }
 
-  private clearAutoRestartTimer(): void {
-    if (this.autoRestartTimer !== null && typeof window !== 'undefined') {
-      window.clearTimeout(this.autoRestartTimer);
-      this.autoRestartTimer = null;
-    }
-  }
-
-  private scheduleAutoIceRestart(): void {
-    if (this.autoRestartTimer !== null || this.autoRestartAttempted || this.closed) return;
-    if (typeof window === 'undefined') return;
-    this.autoRestartTimer = window.setTimeout(() => {
-      this.autoRestartTimer = null;
-      if (this.closed || this.autoRestartAttempted || !this.pc) return;
-      const ice = this.pc.iceConnectionState;
-      const conn = this.pc.connectionState;
-      if (conn === 'connected' || ice === 'connected' || ice === 'completed') return;
-      this.autoRestartAttempted = true;
-      void this.restartIce(this.lastIncludeVideo, this.lastFacingMode);
-    }, 4500);
+  /**
+   * Ждёт завершения сбора локальных ICE-кандидатов (до `iceGatherTimeoutMs`, по умолчанию 950 мс),
+   * чтобы отправить `offer`/`answer` одним готовым SDP-пакетом без гонки из 20 отдельных TCP-запросов.
+   */
+  private async waitForIceGathering(pc: RTCPeerConnection): Promise<void> {
+    if (pc.iceGatheringState === 'complete') return;
+    const timeoutMs = this.callbacks.iceGatherTimeoutMs ?? 950;
+    await new Promise<void>((resolve) => {
+      let settled = false;
+      const finish = () => {
+        if (settled) return;
+        settled = true;
+        window.clearTimeout(timer);
+        if (this.iceGatherWaiter === finish) {
+          this.iceGatherWaiter = null;
+        }
+        resolve();
+      };
+      const timer = window.setTimeout(finish, timeoutMs);
+      this.iceGatherWaiter = finish;
+    });
   }
 
   private async captureAudioWithRetry(): Promise<MediaStream | null> {
@@ -411,7 +361,7 @@ export class LocalWifiRtcSession {
     if (handoffMs > 0) {
       await sleep(handoffMs);
     }
-    if (this.closed) return null;
+    if (this.closed || this.audioReleased) return null;
 
     const attempts: MediaStreamConstraints[] = [
       {
@@ -428,7 +378,7 @@ export class LocalWifiRtcSession {
     for (let i = 0; i < attempts.length; i++) {
       try {
         const stream = await navigator.mediaDevices.getUserMedia(attempts[i]);
-        if (this.closed) {
+        if (this.closed || this.audioReleased) {
           stream.getTracks().forEach((t) => t.stop());
           return null;
         }
@@ -457,13 +407,15 @@ export class LocalWifiRtcSession {
     }
 
     // 1. Захватываем микрофон ОТДЕЛЬНО от камеры, чтобы сбой камеры не обрывал голос.
-    if (this.localStream.getAudioTracks().length === 0) {
+    if (!this.audioReleased && this.localStream.getAudioTracks().length === 0) {
       const audioMedia = await this.captureAudioWithRetry();
       if (this.closed) {
         audioMedia?.getTracks().forEach((t) => t.stop());
         return null;
       }
-      if (audioMedia) {
+      if (this.audioReleased) {
+        audioMedia?.getTracks().forEach((t) => t.stop());
+      } else if (audioMedia) {
         audioMedia.getAudioTracks().forEach((track) => {
           track.enabled = !this.micMuted;
           this.localStream?.addTrack(track);
@@ -500,35 +452,66 @@ export class LocalWifiRtcSession {
     return this.localStream;
   }
 
+  /**
+   * Освобождает WebRTC-аудиотрек (при переключении на прямой нативный голосовой канал ALEXCALL),
+   * чтобы Android `AudioRecord` мог эксклюзивно захватить микрофон без конфликта.
+   */
+  releaseAudioTrack(): void {
+    this.audioReleased = true;
+    if (this.localStream) {
+      const tracks = this.localStream.getAudioTracks();
+      tracks.forEach((t) => {
+        t.enabled = false;
+        t.stop();
+        this.localStream?.removeTrack(t);
+      });
+    }
+    if (this.pc) {
+      this.pc.getSenders().forEach((sender) => {
+        if (sender.track?.kind === 'audio') {
+          try {
+            sender.track.stop();
+            void sender.replaceTrack(null).catch(() => {});
+          } catch {
+            // Уже остановлен.
+          }
+        }
+      });
+    }
+  }
+
   async createOffer(
     includeVideo: boolean,
     facingMode: 'user' | 'environment' = 'user',
     iceRestart = false
   ): Promise<void> {
-    this.lastIncludeVideo = includeVideo;
-    this.lastFacingMode = facingMode;
     const pc = this.ensurePeerConnection();
-    if (!this.localStream || this.localStream.getAudioTracks().length === 0) {
+    if (!this.localStream || (!this.audioReleased && this.localStream.getAudioTracks().length === 0)) {
       await this.attachLocalMedia(includeVideo, facingMode);
     }
     if (this.closed) return;
     if (pc.signalingState !== 'stable') return;
     try {
+      this.gatheringFullSdp = true;
       const offer = await pc.createOffer({
-        offerToReceiveAudio: true,
+        offerToReceiveAudio: !this.audioReleased,
         offerToReceiveVideo: true,
         iceRestart,
       });
       await pc.setLocalDescription(offer);
-      if (offer.sdp && !this.closed) {
+      await this.waitForIceGathering(pc);
+      this.gatheringFullSdp = false;
+      const finalSdp = pc.localDescription?.sdp || offer.sdp;
+      if (finalSdp && !this.closed) {
         this.callbacks.onSignal({
           callId: this.callId,
           signalType: 'offer',
-          sdp: prepareLocalSdp(offer.sdp, this.resolveLocalIp(), this.callbacks.remoteIp),
+          sdp: prepareLocalSdp(finalSdp, this.resolveLocalIp()),
           hasVideo: includeVideo || (this.localStream?.getVideoTracks().length ?? 0) > 0,
         });
       }
     } catch {
+      this.gatheringFullSdp = false;
       this.callbacks.onError?.('Не удалось установить связь для звонка.');
     }
   }
@@ -548,37 +531,41 @@ export class LocalWifiRtcSession {
     fromIp?: string
   ): Promise<void> {
     if (this.closed) return;
-    const remoteIp = isValidIpv4(fromIp) ? fromIp : this.callbacks.remoteIp;
+    const rawRemote = normalizeIpv4(fromIp);
+    const remoteIp = isValidIpv4(rawRemote) ? rawRemote : normalizeIpv4(this.callbacks.remoteIp);
     const pc = this.ensurePeerConnection();
 
     if (signal.signalType === 'offer') {
       try {
-        this.lastIncludeVideo = Boolean(signal.hasVideo);
-        this.lastFacingMode = facingMode;
         if (pc.signalingState !== 'stable') {
           await pc.setLocalDescription({ type: 'rollback' });
         }
-        const safeSdp = prepareLocalSdp(signal.sdp, remoteIp, this.resolveLocalIp());
+        const safeSdp = prepareLocalSdp(signal.sdp, remoteIp);
         await pc.setRemoteDescription({ type: 'offer', sdp: safeSdp });
         await this.flushCandidates(remoteIp);
         if (
           !this.localStream ||
-          this.localStream.getAudioTracks().length === 0 ||
+          (!this.audioReleased && this.localStream.getAudioTracks().length === 0) ||
           (signal.hasVideo && this.localStream.getVideoTracks().length === 0)
         ) {
           await this.attachLocalMedia(signal.hasVideo, facingMode);
         }
         if (this.closed) return;
+        this.gatheringFullSdp = true;
         const answer = await pc.createAnswer();
         await pc.setLocalDescription(answer);
-        if (answer.sdp && !this.closed) {
+        await this.waitForIceGathering(pc);
+        this.gatheringFullSdp = false;
+        const finalSdp = pc.localDescription?.sdp || answer.sdp;
+        if (finalSdp && !this.closed) {
           this.callbacks.onSignal({
             callId: this.callId,
             signalType: 'answer',
-            sdp: prepareLocalSdp(answer.sdp, this.resolveLocalIp(), remoteIp),
+            sdp: prepareLocalSdp(finalSdp, this.resolveLocalIp()),
           });
         }
       } catch {
+        this.gatheringFullSdp = false;
         this.callbacks.onError?.('Ошибка согласования аудио/видео связи.');
       }
       return;
@@ -587,7 +574,7 @@ export class LocalWifiRtcSession {
     if (signal.signalType === 'answer') {
       try {
         if (pc.signalingState === 'have-local-offer') {
-          const safeSdp = prepareLocalSdp(signal.sdp, remoteIp, this.resolveLocalIp());
+          const safeSdp = prepareLocalSdp(signal.sdp, remoteIp);
           await pc.setRemoteDescription({ type: 'answer', sdp: safeSdp });
           await this.flushCandidates(remoteIp);
         }
@@ -604,12 +591,6 @@ export class LocalWifiRtcSession {
             candidate: replaceMdnsInCandidate(signal.candidate.candidate, remoteIp),
           }
         : signal.candidate;
-      if (
-        patched.candidate &&
-        !shouldKeepIceCandidate(patched.candidate, this.resolveLocalIp(), remoteIp)
-      ) {
-        return;
-      }
       if (pc.remoteDescription) {
         try {
           await pc.addIceCandidate(patched);
@@ -678,20 +659,25 @@ export class LocalWifiRtcSession {
 
     if (pc.signalingState === 'stable') {
       try {
+        this.gatheringFullSdp = true;
         const offer = await pc.createOffer({
-          offerToReceiveAudio: true,
+          offerToReceiveAudio: !this.audioReleased,
           offerToReceiveVideo: true,
         });
         await pc.setLocalDescription(offer);
-        if (offer.sdp && !this.closed) {
+        await this.waitForIceGathering(pc);
+        this.gatheringFullSdp = false;
+        const finalSdp = pc.localDescription?.sdp || offer.sdp;
+        if (finalSdp && !this.closed) {
           this.callbacks.onSignal({
             callId: this.callId,
             signalType: 'offer',
-            sdp: prepareLocalSdp(offer.sdp, this.resolveLocalIp(), this.callbacks.remoteIp),
+            sdp: prepareLocalSdp(finalSdp, this.resolveLocalIp()),
             hasVideo: true,
           });
         }
       } catch {
+        this.gatheringFullSdp = false;
         this.callbacks.onError?.('Не удалось передать видео собеседнику.');
       }
     }
@@ -714,7 +700,6 @@ export class LocalWifiRtcSession {
 
     let nextMedia = await openVideoStreamForFacing(facingMode);
     if (!nextMedia && oldTrack) {
-      // Если вторая камера недоступна, пробуем вернуть хотя бы предыдущую.
       const fallbackFacing = facingMode === 'environment' ? 'user' : 'environment';
       nextMedia = await openVideoStreamForFacing(fallbackFacing);
       this.callbacks.onError?.('Не удалось переключить камеру на выбранный модуль.');
@@ -742,7 +727,8 @@ export class LocalWifiRtcSession {
   close(): void {
     if (this.closed) return;
     this.closed = true;
-    this.clearAutoRestartTimer();
+    this.iceGatherWaiter?.();
+    this.iceGatherWaiter = null;
     this.pendingCandidates = [];
     if (this.localStream) {
       this.localStream.getTracks().forEach((t) => t.stop());

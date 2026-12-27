@@ -15,7 +15,14 @@ import android.content.IntentFilter;
 import android.content.pm.PackageManager;
 import android.database.Cursor;
 import android.media.AudioAttributes;
+import android.media.AudioFormat;
+import android.media.AudioManager;
+import android.media.AudioRecord;
+import android.media.AudioTrack;
+import android.media.MediaRecorder;
 import android.media.RingtoneManager;
+import android.media.audiofx.AcousticEchoCanceler;
+import android.media.audiofx.NoiseSuppressor;
 import android.net.ConnectivityManager;
 import android.net.Network;
 import android.net.NetworkCapabilities;
@@ -100,6 +107,9 @@ public final class AlexNativeWifiBridge {
     private static final String SERVICE_TYPE = "_alexmob._tcp.";
     private static final String SERVICE_PREFIX = "AlexMOB-";
     private static final String FILE_STREAM_MAGIC = "ALEXFILE";
+    private static final String CALL_AUDIO_MAGIC = "ALEXCALL";
+    private static final int CALL_AUDIO_SAMPLE_RATE = 16000;
+    private static final int CALL_AUDIO_FRAME_BYTES = 640;
     private static final String UDP_BEACON_PREFIX = "ALEXBEACON:";
     private static final String UDP_DISCOVER_MAGIC = "ALEXDISCOVER:";
     private static final int DEFAULT_PORT = 8089;
@@ -164,6 +174,22 @@ public final class AlexNativeWifiBridge {
     private volatile String registeredServiceName = "";
 
     private volatile PendingFileSend pendingFileSend;
+
+    // Состояние прямого нативного голосового канала ALEXCALL (резерв поверх TCP 8089, когда WebRTC не соединяется)
+    private final AtomicBoolean audioCallRunning = new AtomicBoolean(false);
+    private volatile boolean audioCallMicMuted = false;
+    private volatile boolean audioCallSpeakerMuted = false;
+    private volatile boolean audioCallSpeakerphone = true;
+    private volatile String audioCallId = "";
+    private volatile String activeTrustedAudioCallId = "";
+    private volatile Socket audioCallSocket = null;
+    private volatile AudioRecord audioCallRecord = null;
+    private volatile AudioTrack audioCallTrack = null;
+    private volatile AcousticEchoCanceler audioAec = null;
+    private volatile NoiseSuppressor audioNs = null;
+    private volatile int savedAudioMode = AudioManager.MODE_NORMAL;
+    private volatile boolean savedSpeakerphone = false;
+    private volatile boolean audioModeChanged = false;
 
     private static final class PendingFileSend {
         final String ip;
@@ -1273,6 +1299,7 @@ public final class AlexNativeWifiBridge {
     }
 
     public void release() {
+        stopNativeAudioCallInternal(false);
         stop();
         unregisterP2pReceiver();
         try {
@@ -1290,6 +1317,7 @@ public final class AlexNativeWifiBridge {
             InetAddress remote = socket.getInetAddress();
             if (remote != null) {
                 remoteIp = remote.getHostAddress() != null ? remote.getHostAddress() : "";
+                remoteIp = stripIpv6MappedPrefix(remoteIp);
             }
             // Важно: используем один BufferedInputStream и для первой строки, и для потока ALEXFILE,
             // чтобы не терять байты и не читать пакеты по одному байту за системный вызов.
@@ -1303,6 +1331,11 @@ public final class AlexNativeWifiBridge {
             if (FILE_STREAM_MAGIC.equals(trimmed)) {
                 socket.setSoTimeout(STREAM_IO_TIMEOUT_MS);
                 handleIncomingFileStream(socket, rawIn, remoteIp);
+                return;
+            }
+
+            if (CALL_AUDIO_MAGIC.equals(trimmed)) {
+                handleIncomingAudioCall(socket, rawIn, remoteIp);
                 return;
             }
 
@@ -2376,6 +2409,402 @@ public final class AlexNativeWifiBridge {
             } catch (Throwable ignored) {
             }
         });
+    }
+
+    private static String stripIpv6MappedPrefix(String ip) {
+        if (ip == null) return "";
+        String clean = ip.trim();
+        if (clean.length() > 7 && clean.regionMatches(true, 0, "::ffff:", 0, 7)) {
+            return clean.substring(7);
+        }
+        return clean;
+    }
+
+    @JavascriptInterface
+    public void setCallAudioRoute(boolean active, boolean speakerOn) {
+        Activity activity = activityRef.get();
+        if (activity == null) return;
+        audioCallSpeakerphone = speakerOn;
+        try {
+            AudioManager am = (AudioManager) activity.getApplicationContext()
+                    .getSystemService(Context.AUDIO_SERVICE);
+            if (am == null) return;
+            if (active) {
+                if (!audioModeChanged) {
+                    savedAudioMode = am.getMode();
+                    savedSpeakerphone = am.isSpeakerphoneOn();
+                    audioModeChanged = true;
+                }
+                am.setMode(AudioManager.MODE_IN_COMMUNICATION);
+                am.setSpeakerphoneOn(speakerOn);
+            } else if (!audioCallRunning.get() && audioModeChanged) {
+                am.setSpeakerphoneOn(savedSpeakerphone);
+                am.setMode(savedAudioMode);
+                audioModeChanged = false;
+            }
+        } catch (Throwable t) {
+            Log.w(TAG, "Не удалось переключить аудиомаршрут звонка", t);
+        }
+    }
+
+    @JavascriptInterface
+    public void setNativeAudioCallTarget(String callId) {
+        activeTrustedAudioCallId = callId != null ? callId.trim() : "";
+    }
+
+    @JavascriptInterface
+    public void setNativeCallMicMuted(boolean muted) {
+        audioCallMicMuted = muted;
+    }
+
+    @JavascriptInterface
+    public void setNativeCallSpeakerMuted(boolean muted) {
+        audioCallSpeakerMuted = muted;
+    }
+
+    @JavascriptInterface
+    public void setNativeCallSpeakerphone(boolean speakerOn) {
+        audioCallSpeakerphone = speakerOn;
+        setCallAudioRoute(true, speakerOn);
+    }
+
+    @JavascriptInterface
+    public boolean startNativeAudioCall(
+            String ip,
+            int port,
+            String callId,
+            String senderId,
+            boolean speakerOn
+    ) {
+        final String cleanIp = stripIpv6MappedPrefix(ip);
+        final String cleanCallId = callId != null ? callId.trim() : "";
+        final String cleanSenderId = senderId != null ? senderId.trim() : "";
+        if (cleanIp.isEmpty() || port <= 0 || cleanCallId.isEmpty()) {
+            return false;
+        }
+        Activity activity = activityRef.get();
+        if (activity == null) return false;
+        if (ContextCompat.checkSelfPermission(activity, Manifest.permission.RECORD_AUDIO)
+                != PackageManager.PERMISSION_GRANTED) {
+            dispatchNativeCallState("error", cleanCallId, "Нет разрешения на микрофон для прямого звонка.");
+            return false;
+        }
+        stopNativeAudioCallInternal(false);
+        activeTrustedAudioCallId = cleanCallId;
+        audioCallId = cleanCallId;
+        audioCallSpeakerphone = speakerOn;
+        audioCallRunning.set(true);
+
+        executor.execute(() -> {
+            Socket socket = null;
+            try {
+                socket = openConnectedSocket(cleanIp, port, 3000);
+                socket.setTcpNoDelay(true);
+                socket.setSoTimeout(12000);
+                JSONObject meta = new JSONObject();
+                meta.put("callId", cleanCallId);
+                meta.put("senderId", cleanSenderId);
+                meta.put("sampleRate", CALL_AUDIO_SAMPLE_RATE);
+
+                OutputStream out = socket.getOutputStream();
+                out.write((CALL_AUDIO_MAGIC + "\n" + meta.toString() + "\n").getBytes(StandardCharsets.UTF_8));
+                out.flush();
+
+                InputStream rawIn = new BufferedInputStream(socket.getInputStream(), 8192);
+                String ackLine = readRawLineUtf8(rawIn, 4096);
+                if (ackLine == null || ackLine.trim().isEmpty()) {
+                    throw new IllegalStateException("Собеседник не открыл голосовой канал");
+                }
+                JSONObject ack = new JSONObject(ackLine.trim());
+                if (!ack.optBoolean("ok", false)) {
+                    throw new IllegalStateException(ack.optString("error", "Отказ голосового канала"));
+                }
+
+                if (!audioCallRunning.get() || !cleanCallId.equals(audioCallId)) {
+                    closeQuietly(socket);
+                    return;
+                }
+                runNativeAudioDuplex(socket, rawIn, cleanCallId);
+            } catch (Throwable t) {
+                closeQuietly(socket);
+                if (cleanCallId.equals(audioCallId)) {
+                    stopNativeAudioCallInternal(false);
+                    dispatchNativeCallState("error", cleanCallId, "Не удалось открыть прямой звук: " + safeMsg(t));
+                }
+            }
+        });
+        return true;
+    }
+
+    @JavascriptInterface
+    public void stopNativeAudioCall() {
+        stopNativeAudioCallInternal(true);
+    }
+
+    private void handleIncomingAudioCall(Socket socket, InputStream rawIn, String remoteIp) {
+        String callId = "";
+        try {
+            socket.setTcpNoDelay(true);
+            socket.setSoTimeout(12000);
+            String metaLine = readRawLineUtf8(rawIn, 4096);
+            if (metaLine == null || metaLine.trim().isEmpty()) {
+                sendAudioCallAck(socket, false, "Пустой заголовок звонка");
+                closeQuietly(socket);
+                return;
+            }
+            JSONObject meta = new JSONObject(metaLine.trim());
+            callId = meta.optString("callId", "").trim();
+            String senderId = meta.optString("senderId", "").trim();
+
+            if (!trustedPeerIds.isEmpty() && !senderId.isEmpty() && !trustedPeerIds.contains(senderId)) {
+                sendAudioCallAck(socket, false, "Устройство не подтверждено");
+                closeQuietly(socket);
+                return;
+            }
+            String expectedCall = activeTrustedAudioCallId;
+            if (!expectedCall.isEmpty() && !callId.isEmpty() && !expectedCall.equals(callId)) {
+                sendAudioCallAck(socket, false, "Устаревший вызов");
+                closeQuietly(socket);
+                return;
+            }
+
+            Activity activity = activityRef.get();
+            if (activity == null || ContextCompat.checkSelfPermission(activity, Manifest.permission.RECORD_AUDIO)
+                    != PackageManager.PERMISSION_GRANTED) {
+                sendAudioCallAck(socket, false, "Нет разрешения на микрофон");
+                closeQuietly(socket);
+                return;
+            }
+
+            stopNativeAudioCallInternal(false);
+            audioCallId = callId;
+            activeTrustedAudioCallId = callId;
+            audioCallRunning.set(true);
+            sendAudioCallAck(socket, true, "");
+            runNativeAudioDuplex(socket, rawIn, callId);
+        } catch (Throwable t) {
+            try {
+                sendAudioCallAck(socket, false, safeMsg(t));
+            } catch (Throwable ignored) {
+            }
+            closeQuietly(socket);
+            if (!callId.isEmpty() && callId.equals(audioCallId)) {
+                stopNativeAudioCallInternal(false);
+                dispatchNativeCallState("error", callId, "Ошибка входящего звука: " + safeMsg(t));
+            }
+        }
+    }
+
+    private void sendAudioCallAck(Socket socket, boolean ok, String error) {
+        try {
+            JSONObject res = new JSONObject();
+            res.put("ok", ok);
+            if (!ok && error != null && !error.isEmpty()) {
+                res.put("error", error);
+            }
+            OutputStream out = socket.getOutputStream();
+            out.write((res.toString() + "\n").getBytes(StandardCharsets.UTF_8));
+            out.flush();
+        } catch (Throwable ignored) {
+        }
+    }
+
+    @SuppressWarnings("deprecation")
+    private void runNativeAudioDuplex(Socket socket, InputStream in, String callId) {
+        audioCallSocket = socket;
+        setCallAudioRoute(true, audioCallSpeakerphone);
+        int minRecBuf = AudioRecord.getMinBufferSize(
+                CALL_AUDIO_SAMPLE_RATE,
+                AudioFormat.CHANNEL_IN_MONO,
+                AudioFormat.ENCODING_PCM_16BIT
+        );
+        int recBufSize = Math.max(minRecBuf > 0 ? minRecBuf * 2 : 4096, CALL_AUDIO_FRAME_BYTES * 6);
+        int minPlayBuf = AudioTrack.getMinBufferSize(
+                CALL_AUDIO_SAMPLE_RATE,
+                AudioFormat.CHANNEL_OUT_MONO,
+                AudioFormat.ENCODING_PCM_16BIT
+        );
+        int playBufSize = Math.max(minPlayBuf > 0 ? minPlayBuf * 2 : 4096, CALL_AUDIO_FRAME_BYTES * 6);
+
+        AudioRecord recorder = null;
+        AudioTrack player = null;
+        try {
+            recorder = new AudioRecord(
+                    MediaRecorder.AudioSource.VOICE_COMMUNICATION,
+                    CALL_AUDIO_SAMPLE_RATE,
+                    AudioFormat.CHANNEL_IN_MONO,
+                    AudioFormat.ENCODING_PCM_16BIT,
+                    recBufSize
+            );
+            if (recorder.getState() != AudioRecord.STATE_INITIALIZED) {
+                recorder.release();
+                recorder = new AudioRecord(
+                        MediaRecorder.AudioSource.MIC,
+                        CALL_AUDIO_SAMPLE_RATE,
+                        AudioFormat.CHANNEL_IN_MONO,
+                        AudioFormat.ENCODING_PCM_16BIT,
+                        recBufSize
+                );
+            }
+            if (recorder.getState() != AudioRecord.STATE_INITIALIZED) {
+                throw new IllegalStateException("Не удалось открыть микрофон");
+            }
+            audioCallRecord = recorder;
+            try {
+                if (AcousticEchoCanceler.isAvailable()) {
+                    AcousticEchoCanceler aec = AcousticEchoCanceler.create(recorder.getAudioSessionId());
+                    if (aec != null) {
+                        aec.setEnabled(true);
+                        audioAec = aec;
+                    }
+                }
+                if (NoiseSuppressor.isAvailable()) {
+                    NoiseSuppressor ns = NoiseSuppressor.create(recorder.getAudioSessionId());
+                    if (ns != null) {
+                        ns.setEnabled(true);
+                        audioNs = ns;
+                    }
+                }
+            } catch (Throwable ignored) {
+            }
+
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                player = new AudioTrack.Builder()
+                        .setAudioAttributes(new AudioAttributes.Builder()
+                                .setUsage(AudioAttributes.USAGE_VOICE_COMMUNICATION)
+                                .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                                .build())
+                        .setAudioFormat(new AudioFormat.Builder()
+                                .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+                                .setSampleRate(CALL_AUDIO_SAMPLE_RATE)
+                                .setChannelMask(AudioFormat.CHANNEL_OUT_MONO)
+                                .build())
+                        .setBufferSizeInBytes(playBufSize)
+                        .setTransferMode(AudioTrack.MODE_STREAM)
+                        .build();
+            } else {
+                player = new AudioTrack(
+                        AudioManager.STREAM_VOICE_CALL,
+                        CALL_AUDIO_SAMPLE_RATE,
+                        AudioFormat.CHANNEL_OUT_MONO,
+                        AudioFormat.ENCODING_PCM_16BIT,
+                        playBufSize,
+                        AudioTrack.MODE_STREAM
+                );
+            }
+            if (player.getState() != AudioTrack.STATE_INITIALIZED) {
+                throw new IllegalStateException("Не удалось открыть динамик звонка");
+            }
+            audioCallTrack = player;
+            player.play();
+            recorder.startRecording();
+            dispatchNativeCallState("connected", callId, "");
+
+            final AudioRecord activeRec = recorder;
+            final OutputStream rawOut = socket.getOutputStream();
+            final Thread sendThread = new Thread(() -> {
+                byte[] buf = new byte[CALL_AUDIO_FRAME_BYTES];
+                byte[] silence = new byte[CALL_AUDIO_FRAME_BYTES];
+                try {
+                    while (audioCallRunning.get() && callId.equals(audioCallId) && !socket.isClosed()) {
+                        int read = activeRec.read(buf, 0, buf.length);
+                        if (read > 0) {
+                            if (audioCallMicMuted) {
+                                rawOut.write(silence, 0, read);
+                            } else {
+                                rawOut.write(buf, 0, read);
+                            }
+                            rawOut.flush();
+                        } else if (read < 0) {
+                            break;
+                        }
+                    }
+                } catch (Throwable ignored) {
+                } finally {
+                    closeQuietly(socket);
+                }
+            }, "AlexCallSend");
+            sendThread.start();
+
+            byte[] rxBuf = new byte[CALL_AUDIO_FRAME_BYTES * 2];
+            byte[] rxSilence = new byte[rxBuf.length];
+            while (audioCallRunning.get() && callId.equals(audioCallId) && !socket.isClosed()) {
+                int n = in.read(rxBuf);
+                if (n <= 0) break;
+                if (audioCallSpeakerMuted) {
+                    player.write(rxSilence, 0, n);
+                } else {
+                    player.write(rxBuf, 0, n);
+                }
+            }
+        } catch (Throwable t) {
+            if (callId.equals(audioCallId) && audioCallRunning.get()) {
+                dispatchNativeCallState("error", callId, safeMsg(t));
+            }
+        } finally {
+            if (callId.equals(audioCallId)) {
+                stopNativeAudioCallInternal(true);
+            } else {
+                closeQuietly(socket);
+                if (recorder != null) {
+                    try { recorder.stop(); } catch (Throwable ignored) {}
+                    try { recorder.release(); } catch (Throwable ignored) {}
+                }
+                if (player != null) {
+                    try { player.stop(); } catch (Throwable ignored) {}
+                    try { player.release(); } catch (Throwable ignored) {}
+                }
+            }
+        }
+    }
+
+    private void stopNativeAudioCallInternal(boolean notifyJs) {
+        String prevCallId = audioCallId;
+        boolean wasRunning = audioCallRunning.getAndSet(false);
+        audioCallId = "";
+        Socket sock = audioCallSocket;
+        audioCallSocket = null;
+        closeQuietly(sock);
+
+        AcousticEchoCanceler aec = audioAec;
+        audioAec = null;
+        if (aec != null) {
+            try { aec.release(); } catch (Throwable ignored) {}
+        }
+        NoiseSuppressor ns = audioNs;
+        audioNs = null;
+        if (ns != null) {
+            try { ns.release(); } catch (Throwable ignored) {}
+        }
+        AudioRecord rec = audioCallRecord;
+        audioCallRecord = null;
+        if (rec != null) {
+            try { rec.stop(); } catch (Throwable ignored) {}
+            try { rec.release(); } catch (Throwable ignored) {}
+        }
+        AudioTrack trk = audioCallTrack;
+        audioCallTrack = null;
+        if (trk != null) {
+            try { trk.stop(); } catch (Throwable ignored) {}
+            try { trk.release(); } catch (Throwable ignored) {}
+        }
+        setCallAudioRoute(false, savedSpeakerphone);
+        if (notifyJs && wasRunning) {
+            dispatchNativeCallState("stopped", prevCallId, "");
+        }
+    }
+
+    private void dispatchNativeCallState(String state, String callId, String error) {
+        try {
+            JSONObject obj = new JSONObject();
+            obj.put("state", state);
+            obj.put("callId", callId != null ? callId : "");
+            if (error != null && !error.isEmpty()) {
+                obj.put("error", error);
+            }
+            dispatchEvent("native_call_state", obj.toString(), "");
+        } catch (Throwable ignored) {
+        }
     }
 
     private static String safeMsg(Throwable t) {

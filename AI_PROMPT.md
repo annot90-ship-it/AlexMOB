@@ -1195,3 +1195,22 @@ Workflow `.github/workflows/build-golden-dialogue-library.yml` скачивае�
 - **Версия и тесты:** `0.20.12` (`package.json`, `src/utils/wifiProtocol.ts`, `src/utils/wifiProtocol.test.ts`), добавлены 4 новых теста в `src/utils/wifiRtc.test.ts`.
 - **Честные ограничения:** это изменение **не** обходит VPN для WebView WebRTC UDP (в Android WebView нет API для привязки UDP-сокетов к `wlan0` мимо VPN) — для гарантированного звука и видео нужно выключить VPN или добавить «Алекс» в исключения VPN (split tunneling). Нативный Java-стриминг звука/видео поверх `wifiNet` — отдельная крупная задача, если потребуется работа звонков поверх включённого VPN. Сборка APK (Gradle) и живой тест на двух Redmi Note 8T в этом контейнере недоступны — проверить после отправки `0.20.12` в GitHub.
 
+## Текущее состояние и точка продолжения — версия 0.20.13 (2026-12-27)
+
+- **Что выяснилось по новым скриншотам без VPN (`01:04` видео и `01:16` аудио, `0,0–0,1 КБ/с`):**
+  - Даже с полностью выключенным VPN оба телефона застревали на «Соединяю звук…» — значит проблема была не в VPN, а в самой связке WebView WebRTC + `trickle ICE` по TCP + отсутствие нативного резервного аудиоканала и отсутствие `AudioManager.MODE_IN_COMMUNICATION`.
+  - В `0.20.12` осталась ошибка с авто-перезапуском ICE каждые `4.5 с` (провоцировала `rollback`) и не закрывалось мини-окно PiP при завершении звонка (`setCallActive(false)` не вызывал `moveTaskToBack(true)`).
+- **Что исправлено в 0.20.13:**
+  1. **Полностью убраны все предупреждения и надписи о VPN на экране звонка** (`src/components/CallOverlay.tsx`, `src/utils/wifiRtc.ts`, `src/App.tsx`). Таймер разговора запускается только после реального соединения звука/видео (до этого отображается `Соединяю…` вместо ложных `01:16`).
+  2. **Исправлено закрытие мини-окна PiP после завершения/отклонения звонка (`android-native/MainActivity.java`):** в `setCallActive(false, ...)` и при `ACTION_END_CALL` / `ACTION_DECLINE_CALL` выполняется `moveTaskToBack(true)` и `dispatchPipMode(false)`, чтобы главное меню приложения больше не оставалось висеть на экране в миниатюре.
+  3. **Переход на надёжный сбор полного SDP + `::ffff:` нормализация (`src/utils/wifiRtc.ts`, `android-native/AlexNativeWifiBridge.java`):**
+     - Убраны агрессивная фильтрация кандидатов и авто-перезапуск ICE через `4.5 с` (приводивший к `rollback`).
+     - `createOffer()` / `createAnswer()` / `setVideoEnabled()` ждут завершения сбора ICE (`iceGatherTimeoutMs = 950 мс`) и отправляют **один полный SDP** вместо гонки из 20 мелких TCP-пакетов.
+     - Добавлены `stripIpv6MappedPrefix()` (Java) и `normalizeIpv4()` (TS) для адресов `::ffff:192.168.x.x`.
+  4. **Прямой нативный голосовой канал `ALEXCALL` поверх TCP-порта `8089` + `AudioManager` (`android-native/AlexNativeWifiBridge.java`, `src/utils/nativeWifi.ts`, `src/App.tsx`):**
+     - Добавлен полнодуплексный голосовой канал `ALEXCALL` (PCM 16-bit mono 16 кГц, фрейм 20 мс / 640 байт, `tcpNoDelay(true)`, `AcousticEchoCanceler` + `NoiseSuppressor`, переключение `MODE_IN_COMMUNICATION` и громкой/разговорного динамика через `AudioManager`).
+     - Если WebRTC не соединяется за **3 секунды** (или падает), инициатор автоматически запускает `ALEXCALL` поверх рабочего TCP `8089`; оба телефона освобождают WebRTC-аудиотрек (`releaseAudioTrack()`), чтобы не было эха и конфликта за микрофон на Android 11. Кнопки «Микр.», «Звук», «Громкая / Внутренний» и «Завершить» подключены напрямую к нативному каналу.
+- **Версия и тесты:** `0.20.13` (`package.json`, `src/utils/wifiProtocol.ts`, `src/utils/wifiProtocol.test.ts`), обновлены тесты в `src/utils/wifiRtc.test.ts`.
+- **Честные ограничения:** резервный канал `ALEXCALL` передаёт **гарантированный живой звук** поверх TCP `8089`; видеопоток по-прежнему идёт через WebView WebRTC (переведённый на non-trickle SDP). Если на конкретной прошивке/роутере WebView WebRTC всё же не поднимет видео — следующим шагом можно сделать нативную передачу JPEG/H.264 кадров поверх TCP. Компиляция APK через GitHub Actions и живой тест звука/видео/PiP на двух Redmi Note 8T в этом контейнере недоступны — проверить после отправки `0.20.13` в GitHub.
+
+

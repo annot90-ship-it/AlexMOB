@@ -45,6 +45,19 @@ public class MainActivity extends BridgeActivity {
     public void setCallActive(boolean active, boolean isVideo) {
         this.callActive = active;
         this.callIsVideo = isVideo;
+        if (!active) {
+            runOnUiThread(() -> {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N && isInPictureInPictureMode()) {
+                    try {
+                        moveTaskToBack(true);
+                    } catch (Throwable ignored) {
+                    }
+                    if (wifiBridge != null) {
+                        wifiBridge.dispatchPipMode(false);
+                    }
+                }
+            });
+        }
     }
     private AlexNativeSpeechBridge speechBridge;
     private AlexNativeAppsBridge appsBridge;
@@ -191,8 +204,17 @@ public class MainActivity extends BridgeActivity {
                         250L
                 );
             }
-            if (ACTION_DECLINE_CALL.equals(action) && !activityResumed) {
-                moveTaskToBack(true);
+            boolean inPip = Build.VERSION.SDK_INT >= Build.VERSION_CODES.N && isInPictureInPictureMode();
+            if ((ACTION_DECLINE_CALL.equals(action) || ACTION_END_CALL.equals(action))
+                    && (inPip || !activityResumed)) {
+                callActive = false;
+                try {
+                    moveTaskToBack(true);
+                } catch (Throwable ignored) {
+                }
+                if (wifiBridge != null && inPip) {
+                    wifiBridge.dispatchPipMode(false);
+                }
             }
             return;
         }

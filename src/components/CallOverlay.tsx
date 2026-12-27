@@ -23,8 +23,8 @@ interface CallOverlayProps {
   localStream?: MediaStream | null;
   remoteStream?: MediaStream | null;
   connectionState?: RTCPeerConnectionState | null;
+  nativeAudioConnected?: boolean;
   mediaError?: string | null;
-  vpnActive?: boolean;
   onAccept: () => void;
   onDecline: (reason: string) => void;
   onEnd: () => void;
@@ -57,8 +57,8 @@ export function CallOverlay({
   localStream = null,
   remoteStream = null,
   connectionState = null,
+  nativeAudioConnected = false,
   mediaError = null,
-  vpnActive = false,
   onAccept,
   onDecline,
   onEnd,
@@ -97,7 +97,11 @@ export function CallOverlay({
 
   const callerLabel = caller.ownerName.trim() || caller.assistantName;
   const calleeLabel = callee.ownerName.trim() || callee.assistantName;
-  const connectionHint = buildCallConnectionHint(connectionState, vpnActive);
+  const connectionHint = buildCallConnectionHint(connectionState, nativeAudioConnected);
+  const mediaLinked =
+    nativeAudioConnected ||
+    connectionState === 'connected' ||
+    connectionState === null;
 
   const isConnected = call.status === 'connected';
   const isOutgoing = call.status === 'outgoing';
@@ -112,17 +116,18 @@ export function CallOverlay({
   const isFrontCamera = call.cameraFacing === 'user';
 
   useEffect(() => {
-    if (call.status !== 'connected' || !call.connectedAt) {
+    if (call.status !== 'connected' || !mediaLinked) {
       setElapsedSec(0);
       return;
     }
+    const started = Date.now();
     const update = () => {
-      setElapsedSec(Math.floor((Date.now() - (call.connectedAt ?? Date.now())) / 1000));
+      setElapsedSec(Math.floor((Date.now() - started) / 1000));
     };
     update();
     const id = window.setInterval(update, 1000);
     return () => window.clearInterval(id);
-  }, [call.status, call.connectedAt]);
+  }, [call.status, mediaLinked]);
 
   useEffect(() => {
     const handleResize = () => {
@@ -230,7 +235,9 @@ export function CallOverlay({
   if (inPipMode) {
     const pipPeerLabel = call.fromDeviceId === caller.id ? calleeLabel : callerLabel;
     const pipStatus = isConnected
-      ? formatDuration(elapsedSec)
+      ? mediaLinked
+        ? formatDuration(elapsedSec)
+        : 'Соединяю…'
       : isOutgoing
         ? 'Звоню…'
         : 'Входящий…';
@@ -320,11 +327,6 @@ export function CallOverlay({
           <p className="mt-2 animate-pulse text-base font-medium text-white/95">
             Звоню… ожидаю ответа
           </p>
-          {vpnActive && (
-            <p className="mt-4 max-w-xs rounded-2xl bg-amber-500/25 px-3.5 py-2 text-xs font-medium leading-snug text-amber-50 ring-1 ring-amber-200/40">
-              Включён VPN — он может блокировать звук и видео звонка по Wi-Fi.
-            </p>
-          )}
         </div>
 
         <div className="w-full max-w-xs pb-4">
@@ -364,11 +366,6 @@ export function CallOverlay({
           <p className="mt-2 animate-pulse text-base font-medium text-white/95">
             Входящий вызов…
           </p>
-          {vpnActive && (
-            <p className="mt-4 max-w-xs rounded-2xl bg-amber-500/25 px-3.5 py-2 text-xs font-medium leading-snug text-amber-50 ring-1 ring-amber-200/40">
-              Включён VPN — он может блокировать звук и видео звонка по Wi-Fi.
-            </p>
-          )}
         </div>
 
         <div className="flex w-full max-w-md flex-col items-center gap-3 pb-2">
@@ -524,7 +521,7 @@ export function CallOverlay({
         <div className="w-11 shrink-0" />
 
         <div className="rounded-full bg-black/35 px-4 py-1.5 font-mono text-base font-semibold tracking-wider text-white tabular-nums backdrop-blur-md">
-          {formatDuration(elapsedSec)}
+          {mediaLinked ? formatDuration(elapsedSec) : 'Соединяю…'}
         </div>
 
         <button
@@ -574,20 +571,14 @@ export function CallOverlay({
         </div>
       )}
 
-      {/* Статус соединения и подсказка про VPN — вынесены над нижними кнопками,
-          чтобы мини-окно своей камеры никогда их не перекрывало. */}
+      {/* Статус соединения — вынесен над нижними кнопками,
+          чтобы мини-окно своей камеры никогда его не перекрывало. */}
       {connectionHint && (
         <div
           className="pointer-events-auto absolute right-4 bottom-32 left-4 z-30 flex justify-center"
           onClick={(e) => e.stopPropagation()}
         >
-          <div
-            className={`flex max-w-sm flex-wrap items-center justify-center gap-2 rounded-2xl px-3.5 py-2 text-center text-xs font-medium shadow-lg backdrop-blur-md ${
-              vpnActive
-                ? 'bg-amber-600/85 text-white ring-1 ring-amber-200/45'
-                : 'bg-black/60 text-white/95 ring-1 ring-white/15'
-            }`}
-          >
+          <div className="flex max-w-sm flex-wrap items-center justify-center gap-2 rounded-2xl bg-black/60 px-3.5 py-2 text-center text-xs font-medium text-white/95 shadow-lg ring-1 ring-white/15 backdrop-blur-md">
             <span className="leading-snug">{connectionHint}</span>
             {(connectionState === 'failed' || connectionState === 'disconnected') &&
               onRetryConnection && (

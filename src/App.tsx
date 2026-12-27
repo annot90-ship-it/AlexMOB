@@ -60,19 +60,26 @@ import {
   connectNativeWifiDirectPeer,
   disconnectNativeWifiDirect,
   discoverNativeWifiPeers,
-  getNativeWifiDiagnostics,
   getNativeWifiLocalAddress,
   isNativeAppInForeground,
+  isNativeAudioCallAvailable,
   isNativeFileStreamAvailable,
   isNativeWifiAvailable,
   openNativeReceivedFile,
   pickAndSendNativeWifiFile,
   probeNativeWifiPeer,
   sendNativeWifiPacket,
+  setNativeAudioCallTarget,
+  setNativeCallAudioRoute,
+  setNativeCallMicMuted,
+  setNativeCallSpeakerMuted,
+  setNativeCallSpeakerphone,
   setNativeMediaActive,
   showNativeChatNotification,
+  startNativeAudioCall,
   startNativeWifiDirectDiscovery,
   startNativeWifiServer,
+  stopNativeAudioCall,
   stopNativeWifiServer,
   subscribeNativeWifiEvents,
   updateNativeCallNotification,
@@ -292,9 +299,12 @@ export function App() {
   const [rtcConnectionState, setRtcConnectionState] =
     useState<RTCPeerConnectionState | null>(null);
   const [callMediaError, setCallMediaError] = useState<string | null>(null);
-  const [callVpnActive, setCallVpnActive] = useState<boolean>(false);
+  const [nativeAudioConnected, setNativeAudioConnected] = useState<boolean>(false);
   const [inPipMode, setInPipMode] = useState(false);
   const rtcSessionRef = useRef<LocalWifiRtcSession | null>(null);
+  const rtcConnectionStateRef = useRef<RTCPeerConnectionState | null>(null);
+  const nativeAudioConnectedRef = useRef<boolean>(false);
+  const nativeAudioFallbackTimerRef = useRef<number | null>(null);
   const activeCallRef = useRef<ActiveCall | null>(null);
   const localWifiAddressRef = useRef<{ ip: string; port: number } | null>(null);
   const handleAcceptCallRef = useRef<(() => void) | null>(null);
@@ -1025,6 +1035,34 @@ export function App() {
         handleEndCallRef.current?.();
         return;
       }
+      if (ev.type === 'native_call_state') {
+        const callNow = activeCallRef.current;
+        if (!callNow || (ev.callId && ev.callId !== callNow.id)) return;
+        if (ev.state === 'connected') {
+          if (nativeAudioFallbackTimerRef.current !== null) {
+            window.clearTimeout(nativeAudioFallbackTimerRef.current);
+            nativeAudioFallbackTimerRef.current = null;
+          }
+          // Освобождаем WebRTC-аудиотрек, чтобы не было эха и конфликта за микрофон.
+          rtcSessionRef.current?.releaseAudioTrack();
+          nativeAudioConnectedRef.current = true;
+          setNativeAudioConnected(true);
+          setCallMediaError(null);
+          setNativeCallMicMuted(callNow.micMuted);
+          setNativeCallSpeakerMuted(callNow.speakerMuted);
+          setNativeCallSpeakerphone(callNow.audioOutput !== 'earpiece');
+        } else if (ev.state === 'stopped') {
+          nativeAudioConnectedRef.current = false;
+          setNativeAudioConnected(false);
+        } else if (ev.state === 'error') {
+          nativeAudioConnectedRef.current = false;
+          setNativeAudioConnected(false);
+          if (rtcConnectionStateRef.current !== 'connected' && ev.error) {
+            setCallMediaError(ev.error);
+          }
+        }
+        return;
+      }
       if (ev.type === 'packet_result') {
         setState((prev) => ({
           ...prev,
@@ -1525,8 +1563,11 @@ export function App() {
             videoEnabled: callType === 'video',
           };
           setCallMediaError(null);
-          setCallVpnActive(Boolean(getNativeWifiDiagnostics()?.vpnActive));
+          nativeAudioConnectedRef.current = false;
+          setNativeAudioConnected(false);
+          rtcConnectionStateRef.current = null;
           setRtcConnectionState(null);
+          setNativeAudioCallTarget(callId);
           setInPipMode(false);
           activeCallRef.current = incomingCall;
           setActiveCall(incomingCall);
@@ -1551,9 +1592,13 @@ export function App() {
           if (accepted) {
             stopSpeaking();
             setCallMediaError(null);
-            setCallVpnActive(Boolean(getNativeWifiDiagnostics()?.vpnActive));
+            rtcConnectionStateRef.current = 'connecting';
             setRtcConnectionState('connecting');
             setNativeMediaActive(true);
+            if (callNow) {
+              setNativeAudioCallTarget(callNow.id);
+              setNativeCallAudioRoute(true, callNow.audioOutput !== 'earpiece');
+            }
             setActiveCall((prev) =>
               prev ? { ...prev, status: 'connected', connectedAt: prev.connectedAt ?? Date.now() } : null
             );
@@ -1573,9 +1618,17 @@ export function App() {
                 },
                 onLocalStream: (stream) => setLocalStream(stream),
                 onRemoteStream: (stream) => setRemoteStream(stream),
-                onConnectionStateChange: (st) => setRtcConnectionState(st),
+                onConnectionStateChange: (st) => {
+                  rtcConnectionStateRef.current = st;
+                  setRtcConnectionState(st);
+                  if (st === 'connected' && nativeAudioFallbackTimerRef.current !== null) {
+                    window.clearTimeout(nativeAudioFallbackTimerRef.current);
+                    nativeAudioFallbackTimerRef.current = null;
+                  }
+                },
                 onError: (err) => setCallMediaError(err),
                 waitBeforeAudioCaptureMs: 100,
+                iceGatherTimeoutMs: 950,
                 localIp: localWifiAddressRef.current?.ip,
                 getLocalIp: () => getNativeWifiLocalAddress()?.ip || localWifiAddressRef.current?.ip,
                 remoteIp: peerIp,
@@ -1583,16 +1636,51 @@ export function App() {
               rtcSessionRef.current = session;
               session.setMicMuted(callNow.micMuted);
               void session.createOffer(callNow.videoEnabled, callNow.cameraFacing);
+
+              // Если WebRTC не успеет соединиться за 3 секунды — автоматически включаем
+              // прямой нативный голосовой канал ALEXCALL поверх рабочего TCP-порта 8089.
+              if (isNativeAudioCallAvailable()) {
+                if (nativeAudioFallbackTimerRef.current !== null) {
+                  window.clearTimeout(nativeAudioFallbackTimerRef.current);
+                }
+                const targetCallId = callNow.id;
+                const speakerOn = callNow.audioOutput !== 'earpiece';
+                nativeAudioFallbackTimerRef.current = window.setTimeout(() => {
+                  nativeAudioFallbackTimerRef.current = null;
+                  const current = activeCallRef.current;
+                  if (!current || current.id !== targetCallId) return;
+                  if (
+                    rtcConnectionStateRef.current === 'connected' ||
+                    nativeAudioConnectedRef.current
+                  ) {
+                    return;
+                  }
+                  const latestPeer = peersRef.current.find((d) => d.id === canonicalSenderId);
+                  const outIp = latestPeer?.ip || peerIp;
+                  const outPort = latestPeer?.port || peerPort;
+                  rtcSessionRef.current?.releaseAudioTrack();
+                  startNativeAudioCall(outIp, outPort, targetCallId, activeDevice.id, speakerOn);
+                }, 3000);
+              }
             }
           } else {
             const reason = String(p.reason || 'вызов отклонён');
+            if (nativeAudioFallbackTimerRef.current !== null) {
+              window.clearTimeout(nativeAudioFallbackTimerRef.current);
+              nativeAudioFallbackTimerRef.current = null;
+            }
+            stopNativeAudioCall();
+            setNativeAudioCallTarget('');
+            setNativeCallAudioRoute(false, false);
+            nativeAudioConnectedRef.current = false;
+            setNativeAudioConnected(false);
             rtcSessionRef.current?.close();
             rtcSessionRef.current = null;
             setLocalStream(null);
             setRemoteStream(null);
             setNativeMediaActive(false);
             setCallMediaError(null);
-            setCallVpnActive(false);
+            rtcConnectionStateRef.current = null;
             setRtcConnectionState(null);
             setInPipMode(false);
             activeCallRef.current = null;
@@ -1606,13 +1694,22 @@ export function App() {
 
         if (envelope.type === 'call_end') {
           if (!shouldAcceptCallControlPacket(activeCallRef.current?.id, p.callId)) return;
+          if (nativeAudioFallbackTimerRef.current !== null) {
+            window.clearTimeout(nativeAudioFallbackTimerRef.current);
+            nativeAudioFallbackTimerRef.current = null;
+          }
+          stopNativeAudioCall();
+          setNativeAudioCallTarget('');
+          setNativeCallAudioRoute(false, false);
+          nativeAudioConnectedRef.current = false;
+          setNativeAudioConnected(false);
           rtcSessionRef.current?.close();
           rtcSessionRef.current = null;
           setLocalStream(null);
           setRemoteStream(null);
+          rtcConnectionStateRef.current = null;
           setRtcConnectionState(null);
           setCallMediaError(null);
-          setCallVpnActive(false);
           setInPipMode(false);
           setNativeMediaActive(false);
           activeCallRef.current = null;
@@ -1632,7 +1729,9 @@ export function App() {
           if (!rtcSessionRef.current && peerIp && peerPort && signal.callId) {
             stopSpeaking();
             setNativeMediaActive(true);
-            setCallVpnActive(Boolean(getNativeWifiDiagnostics()?.vpnActive));
+            setNativeAudioCallTarget(signal.callId);
+            setNativeCallAudioRoute(true, (callNow?.audioOutput ?? 'speaker') !== 'earpiece');
+            rtcConnectionStateRef.current = 'connecting';
             setRtcConnectionState('connecting');
             rtcSessionRef.current = new LocalWifiRtcSession(signal.callId, {
               onSignal: (outSignal) => {
@@ -1649,9 +1748,13 @@ export function App() {
               },
               onLocalStream: (stream) => setLocalStream(stream),
               onRemoteStream: (stream) => setRemoteStream(stream),
-              onConnectionStateChange: (st) => setRtcConnectionState(st),
+              onConnectionStateChange: (st) => {
+                rtcConnectionStateRef.current = st;
+                setRtcConnectionState(st);
+              },
               onError: (err) => setCallMediaError(err),
               waitBeforeAudioCaptureMs: 100,
+              iceGatherTimeoutMs: 950,
               localIp: localWifiAddressRef.current?.ip,
               getLocalIp: () => getNativeWifiLocalAddress()?.ip || localWifiAddressRef.current?.ip,
               remoteIp: peerIp,
@@ -2203,7 +2306,10 @@ export function App() {
         videoEnabled: type === 'video',
       };
 
-      setCallVpnActive(Boolean(getNativeWifiDiagnostics()?.vpnActive));
+      nativeAudioConnectedRef.current = false;
+      setNativeAudioConnected(false);
+      rtcConnectionStateRef.current = null;
+      setNativeAudioCallTarget(callId);
       activeCallRef.current = call;
       setActiveCall(call);
 
@@ -2261,7 +2367,11 @@ export function App() {
       settings: { ...prev.settings, nightReplied: true },
     }));
     setCallMediaError(null);
-    setCallVpnActive(Boolean(getNativeWifiDiagnostics()?.vpnActive));
+    nativeAudioConnectedRef.current = false;
+    setNativeAudioConnected(false);
+    setNativeAudioCallTarget(callNow.id);
+    setNativeCallAudioRoute(true, callNow.audioOutput !== 'earpiece');
+    rtcConnectionStateRef.current = 'connecting';
     setRtcConnectionState('connecting');
     setNativeMediaActive(true);
     const peerId =
@@ -2340,13 +2450,22 @@ export function App() {
           ],
         }));
       }
+      if (nativeAudioFallbackTimerRef.current !== null) {
+        window.clearTimeout(nativeAudioFallbackTimerRef.current);
+        nativeAudioFallbackTimerRef.current = null;
+      }
+      stopNativeAudioCall();
+      setNativeAudioCallTarget('');
+      setNativeCallAudioRoute(false, false);
+      nativeAudioConnectedRef.current = false;
+      setNativeAudioConnected(false);
       rtcSessionRef.current?.close();
       rtcSessionRef.current = null;
       setLocalStream(null);
       setRemoteStream(null);
+      rtcConnectionStateRef.current = null;
       setRtcConnectionState(null);
       setCallMediaError(null);
-      setCallVpnActive(false);
       setInPipMode(false);
       setNativeMediaActive(false);
       setActiveCall(null);
@@ -2398,13 +2517,22 @@ export function App() {
         ],
       }));
     }
+    if (nativeAudioFallbackTimerRef.current !== null) {
+      window.clearTimeout(nativeAudioFallbackTimerRef.current);
+      nativeAudioFallbackTimerRef.current = null;
+    }
+    stopNativeAudioCall();
+    setNativeAudioCallTarget('');
+    setNativeCallAudioRoute(false, false);
+    nativeAudioConnectedRef.current = false;
+    setNativeAudioConnected(false);
     rtcSessionRef.current?.close();
     rtcSessionRef.current = null;
     setLocalStream(null);
     setRemoteStream(null);
+    rtcConnectionStateRef.current = null;
     setRtcConnectionState(null);
     setCallMediaError(null);
-    setCallVpnActive(false);
     setInPipMode(false);
     setNativeMediaActive(false);
     setActiveCall(null);
@@ -4322,8 +4450,8 @@ export function App() {
           localStream={localStream}
           remoteStream={remoteStream}
           connectionState={rtcConnectionState}
+          nativeAudioConnected={nativeAudioConnected}
           mediaError={callMediaError}
-          vpnActive={callVpnActive}
           onAccept={handleAcceptCall}
           onDecline={handleDeclineCall}
           onEnd={handleEndCall}
@@ -4332,23 +4460,25 @@ export function App() {
               if (!p) return null;
               const nextMuted = !p.micMuted;
               rtcSessionRef.current?.setMicMuted(nextMuted);
+              setNativeCallMicMuted(nextMuted);
               return { ...p, micMuted: nextMuted };
             })
           }
           onToggleSpeakerMute={() =>
-            setActiveCall((p) =>
-              p ? { ...p, speakerMuted: !p.speakerMuted } : null
-            )
+            setActiveCall((p) => {
+              if (!p) return null;
+              const nextMuted = !p.speakerMuted;
+              setNativeCallSpeakerMuted(nextMuted);
+              return { ...p, speakerMuted: nextMuted };
+            })
           }
           onToggleAudioOutput={() =>
-            setActiveCall((p) =>
-              p
-                ? {
-                    ...p,
-                    audioOutput: p.audioOutput === 'earpiece' ? 'speaker' : 'earpiece',
-                  }
-                : null
-            )
+            setActiveCall((p) => {
+              if (!p) return null;
+              const nextOutput = p.audioOutput === 'earpiece' ? 'speaker' : 'earpiece';
+              setNativeCallSpeakerphone(nextOutput === 'speaker');
+              return { ...p, audioOutput: nextOutput };
+            })
           }
           onToggleCameraFacing={() =>
             setActiveCall((p) => {
@@ -4368,12 +4498,29 @@ export function App() {
           }
           onRetryConnection={() => {
             const callNow = activeCallRef.current;
-            if (!callNow || !rtcSessionRef.current) return;
+            if (!callNow) return;
             setCallMediaError(null);
-            void rtcSessionRef.current.restartIce(
-              callNow.videoEnabled,
-              callNow.cameraFacing
-            );
+            if (rtcSessionRef.current) {
+              void rtcSessionRef.current.restartIce(
+                callNow.videoEnabled,
+                callNow.cameraFacing
+              );
+            }
+            const peerId =
+              callNow.fromDeviceId === activeDevice.id
+                ? callNow.toDeviceId
+                : callNow.fromDeviceId;
+            const peer = peersRef.current.find((d) => d.id === peerId);
+            if (peer?.ip && peer?.port && isNativeAudioCallAvailable() && !nativeAudioConnectedRef.current) {
+              rtcSessionRef.current?.releaseAudioTrack();
+              startNativeAudioCall(
+                peer.ip,
+                peer.port,
+                callNow.id,
+                activeDevice.id,
+                callNow.audioOutput !== 'earpiece'
+              );
+            }
           }}
           inPipMode={inPipMode}
         />

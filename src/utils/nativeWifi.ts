@@ -59,6 +59,12 @@ export type NativeWifiEvent =
   | { type: 'accept_call'; peerId?: string }
   | { type: 'decline_call'; peerId?: string }
   | { type: 'end_call' }
+  | {
+      type: 'native_call_state';
+      state: 'connected' | 'stopped' | 'error';
+      callId: string;
+      error?: string;
+    }
   | { type: 'file_send_start'; info: WifiFileTransferInfo }
   | { type: 'file_progress'; progress: WifiFileProgressInfo }
   | { type: 'file_sent'; info: WifiFileTransferInfo }
@@ -103,6 +109,19 @@ interface NativeWifiBridge {
   sendPacket?: (ip: string, port: number, packetJson: string) => boolean;
   setTrustedPeerIds?: (peerIdsJson: string) => void;
   setTrustedPeerMap?: (peersJson: string) => void;
+  setCallAudioRoute?: (active: boolean, speakerOn: boolean) => void;
+  setNativeAudioCallTarget?: (callId: string) => void;
+  setNativeCallMicMuted?: (muted: boolean) => void;
+  setNativeCallSpeakerMuted?: (muted: boolean) => void;
+  setNativeCallSpeakerphone?: (speakerOn: boolean) => void;
+  startNativeAudioCall?: (
+    ip: string,
+    port: number,
+    callId: string,
+    senderId: string,
+    speakerOn: boolean
+  ) => boolean;
+  stopNativeAudioCall?: () => void;
   pickAndSendFile?: (ip: string, port: number, senderId: string, senderName: string) => boolean;
   openReceivedFile?: (localPath: string, mimeType: string) => boolean;
 }
@@ -418,6 +437,85 @@ export function openNativeReceivedFile(localPath: string, mimeType: string): boo
   }
 }
 
+export function isNativeAudioCallAvailable(): boolean {
+  const bridge = getNativeWifiBridge();
+  return Boolean(bridge && typeof bridge.startNativeAudioCall === 'function');
+}
+
+export function setNativeCallAudioRoute(active: boolean, speakerOn: boolean): void {
+  try {
+    getNativeWifiBridge()?.setCallAudioRoute?.(active, speakerOn);
+  } catch {
+    // В браузере аппаратный AudioManager недоступен.
+  }
+}
+
+export function setNativeAudioCallTarget(callId: string): void {
+  try {
+    getNativeWifiBridge()?.setNativeAudioCallTarget?.(callId);
+  } catch {
+    // В браузере недоступно.
+  }
+}
+
+export function startNativeAudioCall(
+  ip: string,
+  port: number,
+  callId: string,
+  senderId: string,
+  speakerOn: boolean
+): boolean {
+  const bridge = getNativeWifiBridge();
+  if (!bridge?.startNativeAudioCall || !ip.trim() || port <= 0 || !callId.trim()) {
+    return false;
+  }
+  try {
+    return Boolean(
+      bridge.startNativeAudioCall(
+        ip.trim(),
+        Math.round(port),
+        callId.trim(),
+        senderId.trim(),
+        speakerOn
+      )
+    );
+  } catch {
+    return false;
+  }
+}
+
+export function stopNativeAudioCall(): void {
+  try {
+    getNativeWifiBridge()?.stopNativeAudioCall?.();
+  } catch {
+    // В браузере недоступно.
+  }
+}
+
+export function setNativeCallMicMuted(muted: boolean): void {
+  try {
+    getNativeWifiBridge()?.setNativeCallMicMuted?.(muted);
+  } catch {
+    // В браузере недоступно.
+  }
+}
+
+export function setNativeCallSpeakerMuted(muted: boolean): void {
+  try {
+    getNativeWifiBridge()?.setNativeCallSpeakerMuted?.(muted);
+  } catch {
+    // В браузере недоступно.
+  }
+}
+
+export function setNativeCallSpeakerphone(speakerOn: boolean): void {
+  try {
+    getNativeWifiBridge()?.setNativeCallSpeakerphone?.(speakerOn);
+  } catch {
+    // В браузере недоступно.
+  }
+}
+
 export function subscribeNativeWifiEvents(
   listener: (event: NativeWifiEvent) => void
 ): () => void {
@@ -502,6 +600,24 @@ export function subscribeNativeWifiEvents(
         listener({ type: 'decline_call', peerId: payloadJson || undefined });
       } else if (type === 'end_call') {
         listener({ type: 'end_call' });
+      } else if (type === 'native_call_state' && payloadJson) {
+        const parsed = JSON.parse(payloadJson) as {
+          state?: string;
+          callId?: string;
+          error?: string;
+        };
+        if (
+          parsed.state === 'connected' ||
+          parsed.state === 'stopped' ||
+          parsed.state === 'error'
+        ) {
+          listener({
+            type: 'native_call_state',
+            state: parsed.state,
+            callId: String(parsed.callId || ''),
+            error: parsed.error ? String(parsed.error) : undefined,
+          });
+        }
       } else if (
         (type === 'file_send_start' || type === 'file_sent' || type === 'file_received') &&
         payloadJson

@@ -1061,3 +1061,15 @@
   4. **Полировка словаря и версия:** сокращён плейсхолдер поиска в `KnowledgeLibrarySection.tsx` (для `390px`); версия обновлена до **`0.20.12`** (`package.json`, `src/utils/wifiProtocol.ts`, `src/utils/wifiProtocol.test.ts`), добавлены 4 теста в `src/utils/wifiRtc.test.ts`.
 - **Честные ограничения:** WebView WebRTC не позволяет привязать UDP-сокеты в обход системного VPN — для работы звука/видео VPN нужно выключить или добавить «Алекс» в исключения VPN. Сборка APK и живой тест на двух Redmi Note 8T требуют отправки `0.20.12` в GitHub.
 
+## Версия 0.20.13 — без предупреждений про VPN, закрытие мини-окна PiP и прямой нативный голосовой канал ALEXCALL (2026-12-27)
+
+- **Что выяснилось:** на новых скриншотах с выключенным VPN (`01:04` видео и `01:16` аудио, `0,0–0,1 КБ/с`) WebView WebRTC по-прежнему не соединялся — проблема оказалась не в VPN, а в гонке `trickle ICE`, отсутствии `AudioManager` и нерабочем UDP/WebRTC на связке телефонов; также мини-окно PiP не закрывалось после завершения звонка.
+- **Что исправлено:**
+  1. **Убраны все надписи и предупреждения про VPN** (`CallOverlay.tsx`, `wifiRtc.ts`, `App.tsx`); таймер звонка стартует только после реального соединения (до этого показывается `Соединяю…`).
+  2. **Закрытие мини-окна PiP при завершении/отклонении звонка (`MainActivity.java`):** `setCallActive(false, ...)` и `ACTION_END_CALL` / `ACTION_DECLINE_CALL` выводят приложение из PiP через `moveTaskToBack(true)` и сбрасывают `dispatchPipMode(false)`.
+  3. **Надёжный сбор полного SDP и `::ffff:` нормализация (`wifiRtc.ts`, `AlexNativeWifiBridge.java`):** убран агрессивный авто-перезапуск ICE (`4.5 с`) и фильтрация кандидатов; `offer`/`answer` ждут сбор ICE до `950 мс` и уходят одним полным пакетом; добавлена очистка IPv6-mapped адресов `::ffff:`.
+  4. **Прямой нативный голосовой канал `ALEXCALL` поверх TCP `8089` (`AlexNativeWifiBridge.java`, `nativeWifi.ts`, `App.tsx`):** полнодуплексный PCM 16 кГц (фрейм 20 мс, `tcpNoDelay(true)`, `AcousticEchoCanceler` + `NoiseSuppressor`, `AudioManager.MODE_IN_COMMUNICATION`). Автоматически включается через `3 с`, если WebRTC не соединился; WebRTC-микрофон освобождается (`releaseAudioTrack()`), кнопки «Микр.», «Звук», «Громкая / Внутренний» и «Завершить» полностью подключены.
+  5. **Версия и тесты:** **`0.20.13`** (`package.json`, `src/utils/wifiProtocol.ts`, `src/utils/wifiProtocol.test.ts`), обновлены `src/utils/wifiRtc.test.ts`.
+- **Честные ограничения:** `ALEXCALL` гарантирует прямой звук по TCP `8089`; видео продолжает работать через WebView WebRTC (уже на полном SDP). Сборка APK и живой тест на двух Redmi Note 8T требуют отправки `0.20.13` в GitHub.
+
+
