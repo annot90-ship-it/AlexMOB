@@ -3169,7 +3169,7 @@ export function App() {
               repeatIntervalSec: timer.repeatIntervalSec ?? 30,
               ringDurationSec: timer.ringDurationSec ?? defaultRingDuration,
               forwardDelaySec: timer.forwardDelaySec ?? defaultForwardDelay,
-              ringStartedAt: now;
+              ringStartedAt: now,
               nextRepeatInSec: timer.repeatIntervalSec ?? 30,
             };
           }
