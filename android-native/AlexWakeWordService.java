@@ -400,6 +400,7 @@ public final class AlexWakeWordService extends Service {
         // немедленно убираем синюю плавающую кнопку и останавливаем автопролистывание.
         AlexAccessibilityService.setTaskDismissed(true);
         AlexAccessibilityService.stopAutoSwipeStatic();
+        stopSelfCleanly();
         super.onTaskRemoved(rootIntent);
     }
 

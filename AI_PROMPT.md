@@ -1382,3 +1382,15 @@ HEAD main перед новой записью: 54ca51bec1a15b408212e745e8d17337
 
 ### Текущий статус
 Пользователь явно разрешил редактирование AlexMOB для этой задачи. На момент добавления этой записи исходники ещё не изменены, версия приложения остаётся 0.20.24. Резервная ветка сохранена. Следующий шаг — применить минимальную правку onTaskRemoved(), поднять версию до 0.20.25, проверить тесты/сборку и предоставить точный diff.
+
+
+## Выполненная правка — версия 0.20.25 (2026-12-28)
+
+- В android-native/AlexWakeWordService.java, метод onTaskRemoved(): после setTaskDismissed(true) и stopAutoSwipeStatic() добавлен вызов stopSelfCleanly(); затем выполняется super.onTaskRemoved(rootIntent). Это останавливает wake foreground service при полном удалении задачи, снимает уведомление, освобождает аудиофокус/wake locks, останавливает SpeechRecognizer и запускает обычную очистку onDestroy().
+- Не менялось поведение Home/сворачивания. Сохранено android:stopWithTask=false, чтобы callback onTaskRemoved() выполнял явную очистку.
+- MainActivity.onDestroy() уже освобождает wifiBridge (TCP/UDP/NSD/call-action receiver), speechBridge и llmBridge. Сетевой приёмник не переносился в отдельную службу: после полного закрытия звонки не принимаются, это ожидаемое требование владельца.
+- AccessibilityService не отключается из Android Settings программно; при taskDismissed его syncOverlayVisibility() останавливает overlay listening и удаляет плавающие окна. Сам специальный доступ сохраняется для следующего запуска.
+- Версия 0.20.25 установлена в package.json, src/utils/wifiProtocol.ts, src/utils/wifiProtocol.test.ts.
+- Изменённые функциональные файлы: android-native/AlexWakeWordService.java, package.json, src/utils/wifiProtocol.ts, src/utils/wifiProtocol.test.ts. Документация обновлена в HISTORY.md и AI_PROMPT.md.
+- Предварительный коммит уточнения требований: 4aab700293984cfc0842c1badd014e57a647485d.
+- CI, APK artifact и физический тест пока не подтверждены. Следующий шаг: проверить Actions, тесты, web build, Android APK; затем физически проверить Home vs swipe-close vs relaunch на Redmi Note 8T и втором устройстве.
