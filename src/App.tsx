@@ -60,6 +60,7 @@ import {
   connectNativeWifiDirectPeer,
   disconnectNativeWifiDirect,
   discoverNativeWifiPeers,
+  getNativeWifiDiagnostics,
   getNativeWifiLocalAddress,
   isNativeAppInForeground,
   isNativeFileStreamAvailable,
@@ -291,6 +292,7 @@ export function App() {
   const [rtcConnectionState, setRtcConnectionState] =
     useState<RTCPeerConnectionState | null>(null);
   const [callMediaError, setCallMediaError] = useState<string | null>(null);
+  const [callVpnActive, setCallVpnActive] = useState<boolean>(false);
   const [inPipMode, setInPipMode] = useState(false);
   const rtcSessionRef = useRef<LocalWifiRtcSession | null>(null);
   const activeCallRef = useRef<ActiveCall | null>(null);
@@ -1523,6 +1525,7 @@ export function App() {
             videoEnabled: callType === 'video',
           };
           setCallMediaError(null);
+          setCallVpnActive(Boolean(getNativeWifiDiagnostics()?.vpnActive));
           setRtcConnectionState(null);
           setInPipMode(false);
           activeCallRef.current = incomingCall;
@@ -1548,6 +1551,7 @@ export function App() {
           if (accepted) {
             stopSpeaking();
             setCallMediaError(null);
+            setCallVpnActive(Boolean(getNativeWifiDiagnostics()?.vpnActive));
             setRtcConnectionState('connecting');
             setNativeMediaActive(true);
             setActiveCall((prev) =>
@@ -1571,7 +1575,7 @@ export function App() {
                 onRemoteStream: (stream) => setRemoteStream(stream),
                 onConnectionStateChange: (st) => setRtcConnectionState(st),
                 onError: (err) => setCallMediaError(err),
-                waitBeforeAudioCaptureMs: 260,
+                waitBeforeAudioCaptureMs: 100,
                 localIp: localWifiAddressRef.current?.ip,
                 getLocalIp: () => getNativeWifiLocalAddress()?.ip || localWifiAddressRef.current?.ip,
                 remoteIp: peerIp,
@@ -1588,6 +1592,7 @@ export function App() {
             setRemoteStream(null);
             setNativeMediaActive(false);
             setCallMediaError(null);
+            setCallVpnActive(false);
             setRtcConnectionState(null);
             setInPipMode(false);
             activeCallRef.current = null;
@@ -1607,6 +1612,7 @@ export function App() {
           setRemoteStream(null);
           setRtcConnectionState(null);
           setCallMediaError(null);
+          setCallVpnActive(false);
           setInPipMode(false);
           setNativeMediaActive(false);
           activeCallRef.current = null;
@@ -1626,6 +1632,7 @@ export function App() {
           if (!rtcSessionRef.current && peerIp && peerPort && signal.callId) {
             stopSpeaking();
             setNativeMediaActive(true);
+            setCallVpnActive(Boolean(getNativeWifiDiagnostics()?.vpnActive));
             setRtcConnectionState('connecting');
             rtcSessionRef.current = new LocalWifiRtcSession(signal.callId, {
               onSignal: (outSignal) => {
@@ -1644,7 +1651,7 @@ export function App() {
               onRemoteStream: (stream) => setRemoteStream(stream),
               onConnectionStateChange: (st) => setRtcConnectionState(st),
               onError: (err) => setCallMediaError(err),
-              waitBeforeAudioCaptureMs: 260,
+              waitBeforeAudioCaptureMs: 100,
               localIp: localWifiAddressRef.current?.ip,
               getLocalIp: () => getNativeWifiLocalAddress()?.ip || localWifiAddressRef.current?.ip,
               remoteIp: peerIp,
@@ -2196,6 +2203,7 @@ export function App() {
         videoEnabled: type === 'video',
       };
 
+      setCallVpnActive(Boolean(getNativeWifiDiagnostics()?.vpnActive));
       activeCallRef.current = call;
       setActiveCall(call);
 
@@ -2253,6 +2261,7 @@ export function App() {
       settings: { ...prev.settings, nightReplied: true },
     }));
     setCallMediaError(null);
+    setCallVpnActive(Boolean(getNativeWifiDiagnostics()?.vpnActive));
     setRtcConnectionState('connecting');
     setNativeMediaActive(true);
     const peerId =
@@ -2337,6 +2346,7 @@ export function App() {
       setRemoteStream(null);
       setRtcConnectionState(null);
       setCallMediaError(null);
+      setCallVpnActive(false);
       setInPipMode(false);
       setNativeMediaActive(false);
       setActiveCall(null);
@@ -2394,6 +2404,7 @@ export function App() {
     setRemoteStream(null);
     setRtcConnectionState(null);
     setCallMediaError(null);
+    setCallVpnActive(false);
     setInPipMode(false);
     setNativeMediaActive(false);
     setActiveCall(null);
@@ -4312,6 +4323,7 @@ export function App() {
           remoteStream={remoteStream}
           connectionState={rtcConnectionState}
           mediaError={callMediaError}
+          vpnActive={callVpnActive}
           onAccept={handleAcceptCall}
           onDecline={handleDeclineCall}
           onEnd={handleEndCall}

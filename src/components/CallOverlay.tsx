@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import type { ActiveCall, DeviceProfile } from '../types';
 import { formatDuration } from '../utils/storage';
+import { buildCallConnectionHint } from '../utils/wifiRtc';
 import { RobotMascot } from './RobotMascot';
 
 interface CallOverlayProps {
@@ -23,6 +24,7 @@ interface CallOverlayProps {
   remoteStream?: MediaStream | null;
   connectionState?: RTCPeerConnectionState | null;
   mediaError?: string | null;
+  vpnActive?: boolean;
   onAccept: () => void;
   onDecline: (reason: string) => void;
   onEnd: () => void;
@@ -56,6 +58,7 @@ export function CallOverlay({
   remoteStream = null,
   connectionState = null,
   mediaError = null,
+  vpnActive = false,
   onAccept,
   onDecline,
   onEnd,
@@ -69,13 +72,14 @@ export function CallOverlay({
 }: CallOverlayProps) {
   const [elapsedSec, setElapsedSec] = useState(0);
   const [reason, setReason] = useState(DECLINE_REASONS[0]);
+  const [showDeclineReasons, setShowDeclineReasons] = useState(false);
   const [controlsVisible, setControlsVisible] = useState(true);
   const [remoteVideoReady, setRemoteVideoReady] = useState(false);
   const [pipPos, setPipPos] = useState<{ x: number; y: number }>(() => {
     const w = typeof window !== 'undefined' ? window.innerWidth : 390;
     return {
       x: Math.max(PIP_MARGIN, w - PIP_WIDTH - PIP_MARGIN),
-      y: 74,
+      y: 84,
     };
   });
 
@@ -93,9 +97,7 @@ export function CallOverlay({
 
   const callerLabel = caller.ownerName.trim() || caller.assistantName;
   const calleeLabel = callee.ownerName.trim() || callee.assistantName;
-  const greetingPrefix = callee.ownerGreeting.trim()
-    ? `${callee.ownerGreeting.trim()}, `
-    : '';
+  const connectionHint = buildCallConnectionHint(connectionState, vpnActive);
 
   const isConnected = call.status === 'connected';
   const isOutgoing = call.status === 'outgoing';
@@ -318,6 +320,11 @@ export function CallOverlay({
           <p className="mt-2 animate-pulse text-base font-medium text-white/95">
             Звоню… ожидаю ответа
           </p>
+          {vpnActive && (
+            <p className="mt-4 max-w-xs rounded-2xl bg-amber-500/25 px-3.5 py-2 text-xs font-medium leading-snug text-amber-50 ring-1 ring-amber-200/40">
+              Включён VPN — он может блокировать звук и видео звонка по Wi-Fi.
+            </p>
+          )}
         </div>
 
         <div className="w-full max-w-xs pb-4">
@@ -346,57 +353,70 @@ export function CallOverlay({
         aria-modal="true"
         aria-label={`${callTypeLabel} между помощниками`}
       >
-        <div className="flex flex-col items-center pt-4">
+        <div className="flex flex-col items-center pt-6">
           <p className="text-xs font-semibold text-white/85">
             Входящий {callTypeLabel.toLowerCase()}
           </p>
-          <div className="mt-5 rounded-full bg-white/20 p-2.5">
+          <div className="mt-6 rounded-full bg-white/20 p-3">
             <RobotMascot size="lg" />
           </div>
-          <h2 className="mt-5 text-3xl font-bold tracking-tight">{callerLabel}</h2>
-          <p className="mt-2 text-base font-medium text-white/95">Входящий вызов…</p>
-        </div>
-
-        <div className="w-full max-w-md rounded-3xl bg-white/15 p-5 backdrop-blur-xs">
-          <p className="text-sm leading-relaxed text-white">
-            «{greetingPrefix}{callerLabel} звонит вам
-            {call.type === 'video' ? ' по видеосвязи' : ''}. Ответить?»
+          <h2 className="mt-6 text-3xl font-bold tracking-tight">{callerLabel}</h2>
+          <p className="mt-2 animate-pulse text-base font-medium text-white/95">
+            Входящий вызов…
           </p>
-          <div className="mt-4 text-left">
-            <label className="text-xs font-medium text-white/85">
-              Если отклонить — что передать:
-            </label>
-            <select
-              value={reason}
-              onChange={(e) => setReason(e.target.value)}
-              className="mt-1.5 min-h-[44px] w-full rounded-2xl border border-white/30 bg-white px-3 text-sm text-[#0B2242]"
-            >
-              {DECLINE_REASONS.map((item) => (
-                <option key={item} value={item}>
-                  {item}
-                </option>
-              ))}
-            </select>
-          </div>
+          {vpnActive && (
+            <p className="mt-4 max-w-xs rounded-2xl bg-amber-500/25 px-3.5 py-2 text-xs font-medium leading-snug text-amber-50 ring-1 ring-amber-200/40">
+              Включён VPN — он может блокировать звук и видео звонка по Wi-Fi.
+            </p>
+          )}
         </div>
 
-        <div className="grid w-full max-w-md grid-cols-2 gap-4 pb-2">
-          <button
-            type="button"
-            onClick={() => onDecline(reason)}
-            className="flex min-h-[58px] items-center justify-center gap-2 rounded-full bg-[#EF4444] px-5 text-base font-semibold text-white shadow-lg hover:bg-[#DC2626]"
-          >
-            <PhoneOff className="h-5 w-5" />
-            Отклонить
-          </button>
-          <button
-            type="button"
-            onClick={onAccept}
-            className="flex min-h-[58px] items-center justify-center gap-2 rounded-full bg-[#10B981] px-5 text-base font-semibold text-white shadow-lg hover:bg-[#059669]"
-          >
-            <Phone className="h-5 w-5" />
-            Ответить
-          </button>
+        <div className="flex w-full max-w-md flex-col items-center gap-3 pb-2">
+          {showDeclineReasons ? (
+            <div className="w-full rounded-2xl bg-black/25 p-3 text-left backdrop-blur-xs">
+              <label className="text-xs font-medium text-white/90">
+                Что передать, если отклонить:
+              </label>
+              <select
+                value={reason}
+                onChange={(e) => setReason(e.target.value)}
+                className="mt-1.5 min-h-[42px] w-full rounded-xl border border-white/30 bg-white px-3 text-sm text-[#0B2242]"
+              >
+                {DECLINE_REASONS.map((item) => (
+                  <option key={item} value={item}>
+                    {item}
+                  </option>
+                ))}
+              </select>
+            </div>
+          ) : (
+            <button
+              type="button"
+              onClick={() => setShowDeclineReasons(true)}
+              className="rounded-full bg-white/15 px-3.5 py-1.5 text-xs font-medium text-white/90 hover:bg-white/25"
+            >
+              Выбрать причину отклонения
+            </button>
+          )}
+
+          <div className="grid w-full grid-cols-2 gap-4">
+            <button
+              type="button"
+              onClick={() => onDecline(reason)}
+              className="flex min-h-[58px] items-center justify-center gap-2 rounded-full bg-[#EF4444] px-5 text-base font-semibold text-white shadow-lg hover:bg-[#DC2626]"
+            >
+              <PhoneOff className="h-5 w-5" />
+              Отклонить
+            </button>
+            <button
+              type="button"
+              onClick={onAccept}
+              className="flex min-h-[58px] items-center justify-center gap-2 rounded-full bg-[#10B981] px-5 text-base font-semibold text-white shadow-lg hover:bg-[#059669]"
+            >
+              <Phone className="h-5 w-5" />
+              Ответить
+            </button>
+          </div>
         </div>
       </div>
     );
@@ -503,29 +523,8 @@ export function CallOverlay({
       >
         <div className="w-11 shrink-0" />
 
-        <div className="flex flex-col items-center gap-1">
-          <div className="rounded-full bg-black/35 px-4 py-1.5 font-mono text-base font-semibold tracking-wider text-white tabular-nums backdrop-blur-md">
-            {formatDuration(elapsedSec)}
-          </div>
-          {connectionState && connectionState !== 'connected' && (
-            <div className="flex items-center gap-1.5 rounded-full bg-black/45 px-2.5 py-0.5 text-[11px] font-medium text-white/95 backdrop-blur-md">
-              <span>
-                {connectionState === 'failed' || connectionState === 'disconnected'
-                  ? 'Связь звука/видео прервалась'
-                  : 'Соединяю звук…'}
-              </span>
-              {(connectionState === 'failed' || connectionState === 'disconnected') &&
-                onRetryConnection && (
-                  <button
-                    type="button"
-                    onClick={onRetryConnection}
-                    className="rounded-full bg-white/20 px-2 py-0.5 font-semibold text-white hover:bg-white/30"
-                  >
-                    Повторить
-                  </button>
-                )}
-            </div>
-          )}
+        <div className="rounded-full bg-black/35 px-4 py-1.5 font-mono text-base font-semibold tracking-wider text-white tabular-nums backdrop-blur-md">
+          {formatDuration(elapsedSec)}
         </div>
 
         <button
@@ -572,6 +571,35 @@ export function CallOverlay({
             disablePictureInPicture
             className={`h-full w-full object-cover ${isFrontCamera ? 'scale-x-[-1]' : ''}`}
           />
+        </div>
+      )}
+
+      {/* Статус соединения и подсказка про VPN — вынесены над нижними кнопками,
+          чтобы мини-окно своей камеры никогда их не перекрывало. */}
+      {connectionHint && (
+        <div
+          className="pointer-events-auto absolute right-4 bottom-32 left-4 z-30 flex justify-center"
+          onClick={(e) => e.stopPropagation()}
+        >
+          <div
+            className={`flex max-w-sm flex-wrap items-center justify-center gap-2 rounded-2xl px-3.5 py-2 text-center text-xs font-medium shadow-lg backdrop-blur-md ${
+              vpnActive
+                ? 'bg-amber-600/85 text-white ring-1 ring-amber-200/45'
+                : 'bg-black/60 text-white/95 ring-1 ring-white/15'
+            }`}
+          >
+            <span className="leading-snug">{connectionHint}</span>
+            {(connectionState === 'failed' || connectionState === 'disconnected') &&
+              onRetryConnection && (
+                <button
+                  type="button"
+                  onClick={onRetryConnection}
+                  className="shrink-0 rounded-full bg-white/25 px-3 py-1 font-semibold text-white hover:bg-white/35"
+                >
+                  Повторить
+                </button>
+              )}
+          </div>
         </div>
       )}
 

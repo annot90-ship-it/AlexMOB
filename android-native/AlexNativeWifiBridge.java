@@ -2,6 +2,7 @@ package com.alexmob.assistant;
 
 import android.Manifest;
 import android.app.Activity;
+import android.app.KeyguardManager;
 import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
@@ -105,8 +106,10 @@ public final class AlexNativeWifiBridge {
     private static final int FALLBACK_PORT = 21210;
     private static final int UDP_DISCOVERY_PORT = 8090;
     private static final int CONNECT_TIMEOUT_MS = 4500;
+    private static final int SIGNAL_CONNECT_TIMEOUT_MS = 2000;
     private static final int SWEEP_TIMEOUT_MS = 380;
     private static final int READ_TIMEOUT_MS = 18000;
+    private static final int SIGNAL_READ_TIMEOUT_MS = 3500;
     private static final int STREAM_IO_TIMEOUT_MS = 60000;
     private static final int STREAM_BUFFER_BYTES = 64 * 1024;
     private static final int MAX_LINE_BYTES = 10 * 1024 * 1024;
@@ -117,6 +120,7 @@ public final class AlexNativeWifiBridge {
     private static final String CHAT_NOTIFICATION_CHANNEL_ID = "alex_chat_messages";
     private static final String CALL_NOTIFICATION_CHANNEL_ID = "alex_ongoing_call";
     private static final String INCOMING_CALL_CHANNEL_ID = "alex_incoming_call";
+    private static final String INCOMING_CALL_SILENT_CHANNEL_ID = "alex_incoming_call_silent";
     private static final int CALL_NOTIFICATION_ID = 50999;
     private static final int INCOMING_CALL_NOTIFICATION_ID = 50998;
     private volatile String pendingCallAction = "";
@@ -126,8 +130,10 @@ public final class AlexNativeWifiBridge {
     private final WeakReference<WebView> webViewRef;
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private final ExecutorService executor = Executors.newCachedThreadPool();
-    // Отдельная очередь гарантирует строгий порядок offer -> answer -> ice -> call_end.
+    // Отдельная очередь гарантирует строгий порядок offer -> answer -> call_end.
     private final ExecutorService signalExecutor = Executors.newSingleThreadExecutor();
+    // Параллельный пул для ICE-кандидатов, чтобы задержка одного кандидата не стопорила весь звонок.
+    private final ExecutorService iceSignalExecutor = Executors.newFixedThreadPool(3);
     private final AtomicBoolean serverRunning = new AtomicBoolean(false);
     private final AtomicBoolean discoveryRunning = new AtomicBoolean(false);
     private final AtomicBoolean activeDiscovery = new AtomicBoolean(false);
@@ -345,6 +351,29 @@ public final class AlexNativeWifiBridge {
         }
     }
 
+    public void cancelIncomingCallNotification() {
+        AlexAccessibilityService.hideIncomingCallBanner();
+        Activity activity = activityRef.get();
+        if (activity == null) return;
+        try {
+            NotificationManager nm = (NotificationManager) activity.getApplicationContext()
+                    .getSystemService(Context.NOTIFICATION_SERVICE);
+            if (nm != null) {
+                nm.cancel(INCOMING_CALL_NOTIFICATION_ID);
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private boolean isDeviceLocked(Context ctx) {
+        try {
+            KeyguardManager km = (KeyguardManager) ctx.getSystemService(Context.KEYGUARD_SERVICE);
+            return km != null && km.isKeyguardLocked();
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
     @JavascriptInterface
     public void updateCallNotification(boolean active, String peerTitle, String statusText, boolean isVideo, String peerId) {
         updateCallNotificationState(active, peerTitle, statusText, isVideo, peerId, active ? "connected" : "none");
@@ -375,11 +404,20 @@ public final class AlexNativeWifiBridge {
                 return;
             }
             boolean isIncoming = "incoming".equals(callState);
+            boolean appResumed = MainActivity.isActivityResumed();
+            boolean deviceLocked = isDeviceLocked(ctx);
+            boolean bannerShown = false;
             if (!isIncoming) {
                 nm.cancel(INCOMING_CALL_NOTIFICATION_ID);
                 AlexAccessibilityService.hideIncomingCallBanner();
-            } else if (!MainActivity.isActivityResumed()) {
-                AlexAccessibilityService.showIncomingCallBanner(peerTitle, statusText, isVideo, peerId);
+            } else if (appResumed) {
+                // При открытом приложении показывается только основной полноэкранный экран звонка —
+                // без дублирующего системного уведомления и без баннера поверх него.
+                nm.cancel(INCOMING_CALL_NOTIFICATION_ID);
+                AlexAccessibilityService.hideIncomingCallBanner();
+                return;
+            } else if (!deviceLocked) {
+                bannerShown = AlexAccessibilityService.showIncomingCallBanner(peerTitle, statusText, isVideo, peerId);
             } else {
                 AlexAccessibilityService.hideIncomingCallBanner();
             }
@@ -411,28 +449,44 @@ public final class AlexNativeWifiBridge {
             if (isIncoming) {
                 nm.cancel(CALL_NOTIFICATION_ID);
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                    NotificationChannel existing = nm.getNotificationChannel(INCOMING_CALL_CHANNEL_ID);
-                    if (existing == null) {
-                        NotificationChannel ch = new NotificationChannel(
-                                INCOMING_CALL_CHANNEL_ID,
-                                "Входящие звонки",
-                                NotificationManager.IMPORTANCE_HIGH
-                        );
-                        ch.setDescription("Всплывающие уведомления входящих аудио- и видеозвонков");
-                        Uri ringtoneUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE);
-                        if (ringtoneUri != null) {
-                            ch.setSound(
-                                    ringtoneUri,
-                                    new AudioAttributes.Builder()
-                                            .setUsage(AudioAttributes.USAGE_NOTIFICATION_RINGTONE)
-                                            .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
-                                            .build()
+                    if (bannerShown) {
+                        NotificationChannel existingSilent = nm.getNotificationChannel(INCOMING_CALL_SILENT_CHANNEL_ID);
+                        if (existingSilent == null) {
+                            NotificationChannel silentCh = new NotificationChannel(
+                                    INCOMING_CALL_SILENT_CHANNEL_ID,
+                                    "Входящий вызов (в шторке)",
+                                    NotificationManager.IMPORTANCE_LOW
                             );
+                            silentCh.setDescription("Тихое уведомление в шторке, пока открыт верхний баннер звонка");
+                            silentCh.setSound(null, null);
+                            silentCh.enableVibration(false);
+                            silentCh.setLockscreenVisibility(Notification.VISIBILITY_PUBLIC);
+                            nm.createNotificationChannel(silentCh);
                         }
-                        ch.enableVibration(true);
-                        ch.setVibrationPattern(new long[]{0L, 600L, 400L, 600L});
-                        ch.setLockscreenVisibility(Notification.VISIBILITY_PUBLIC);
-                        nm.createNotificationChannel(ch);
+                    } else {
+                        NotificationChannel existing = nm.getNotificationChannel(INCOMING_CALL_CHANNEL_ID);
+                        if (existing == null) {
+                            NotificationChannel ch = new NotificationChannel(
+                                    INCOMING_CALL_CHANNEL_ID,
+                                    "Входящие звонки",
+                                    NotificationManager.IMPORTANCE_HIGH
+                            );
+                            ch.setDescription("Всплывающие уведомления входящих аудио- и видеозвонков");
+                            Uri ringtoneUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE);
+                            if (ringtoneUri != null) {
+                                ch.setSound(
+                                        ringtoneUri,
+                                        new AudioAttributes.Builder()
+                                                .setUsage(AudioAttributes.USAGE_NOTIFICATION_RINGTONE)
+                                                .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                                                .build()
+                                );
+                            }
+                            ch.enableVibration(true);
+                            ch.setVibrationPattern(new long[]{0L, 600L, 400L, 600L});
+                            ch.setLockscreenVisibility(Notification.VISIBILITY_PUBLIC);
+                            nm.createNotificationChannel(ch);
+                        }
                     }
                 }
 
@@ -456,22 +510,32 @@ public final class AlexNativeWifiBridge {
                         ? statusText.trim()
                         : (isVideo ? "Входящий видеозвонок" : "Входящий аудиозвонок");
 
-                Notification incomingNotification = new NotificationCompat.Builder(ctx, INCOMING_CALL_CHANNEL_ID)
+                NotificationCompat.Builder builder = new NotificationCompat.Builder(
+                        ctx,
+                        bannerShown ? INCOMING_CALL_SILENT_CHANNEL_ID : INCOMING_CALL_CHANNEL_ID
+                )
                         .setSmallIcon(icon)
                         .setContentTitle(safeTitle)
                         .setContentText(safeStatus)
-                        .setPriority(NotificationCompat.PRIORITY_MAX)
+                        .setPriority(bannerShown ? NotificationCompat.PRIORITY_LOW : NotificationCompat.PRIORITY_MAX)
                         .setCategory(NotificationCompat.CATEGORY_CALL)
                         .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
                         .setOngoing(true)
                         .setAutoCancel(false)
                         .setOnlyAlertOnce(true)
                         .setContentIntent(openPi)
-                        .setFullScreenIntent(openPi, true)
                         .addAction(android.R.drawable.ic_menu_close_clear_cancel, "Отклонить", declinePi)
-                        .addAction(android.R.drawable.sym_call_incoming, "Ответить", acceptPi)
-                        .build();
-                incomingNotification.flags |= Notification.FLAG_INSISTENT;
+                        .addAction(android.R.drawable.sym_call_incoming, "Ответить", acceptPi);
+
+                // Если баннер поверх экрана уже показан, не дублируем всплывающее fullScreen-окно позади него.
+                if (!bannerShown) {
+                    builder.setFullScreenIntent(openPi, true);
+                }
+
+                Notification incomingNotification = builder.build();
+                if (!bannerShown) {
+                    incomingNotification.flags |= Notification.FLAG_INSISTENT;
+                }
 
                 nm.notify(INCOMING_CALL_NOTIFICATION_ID, incomingNotification);
                 return;
@@ -873,23 +937,37 @@ public final class AlexNativeWifiBridge {
         final String line = packetJson.replace("\r", "").replace("\n", "");
         String extractedPacketId = "";
         String extractedType = "";
+        String extractedSignalType = "";
         try {
             JSONObject meta = new JSONObject(line);
             extractedPacketId = meta.optString("packetId", "");
             extractedType = meta.optString("type", "");
+            if ("call_signal".equals(extractedType)) {
+                JSONObject payload = meta.optJSONObject("payload");
+                if (payload != null) {
+                    extractedSignalType = payload.optString("signalType", "");
+                }
+            }
         } catch (Throwable ignored) {
         }
         final String trackingId = extractedPacketId;
-        final ExecutorService targetPool =
-                (extractedType.startsWith("call_") || extractedType.equals("call_signal"))
+        final boolean isCallPacket = extractedType.startsWith("call_");
+        final boolean isIceCandidate = "call_signal".equals(extractedType) && "ice".equals(extractedSignalType);
+        final ExecutorService targetPool = isIceCandidate
+                ? iceSignalExecutor
+                : isCallPacket
                         ? signalExecutor
                         : executor;
+        final int connectTimeout = isCallPacket ? SIGNAL_CONNECT_TIMEOUT_MS : CONNECT_TIMEOUT_MS;
+        final int readTimeout = isCallPacket
+                ? SIGNAL_READ_TIMEOUT_MS
+                : (line.length() > 65536 ? STREAM_IO_TIMEOUT_MS : READ_TIMEOUT_MS);
         targetPool.execute(() -> {
             Socket socket = null;
             boolean vpn = isVpnActive();
             try {
-                socket = openConnectedSocket(cleanIp, port, CONNECT_TIMEOUT_MS);
-                socket.setSoTimeout(line.length() > 65536 ? STREAM_IO_TIMEOUT_MS : READ_TIMEOUT_MS);
+                socket = openConnectedSocket(cleanIp, port, connectTimeout);
+                socket.setSoTimeout(readTimeout);
                 BufferedWriter writer = new BufferedWriter(new OutputStreamWriter(socket.getOutputStream(), StandardCharsets.UTF_8));
                 writer.write(line);
                 writer.write('\n');
@@ -918,7 +996,9 @@ public final class AlexNativeWifiBridge {
                     } catch (Throwable ignored) {
                     }
                 }
-                dispatchEvent("error", "Ошибка отправки по Wi-Fi (" + cleanIp + "): " + errMsg, cleanIp);
+                if (!isIceCandidate) {
+                    dispatchEvent("error", "Ошибка отправки по Wi-Fi (" + cleanIp + "): " + errMsg, cleanIp);
+                }
             } finally {
                 closeQuietly(socket);
             }
@@ -1198,6 +1278,7 @@ public final class AlexNativeWifiBridge {
         try {
             executor.shutdownNow();
             signalExecutor.shutdownNow();
+            iceSignalExecutor.shutdownNow();
         } catch (Throwable ignored) {
         }
     }

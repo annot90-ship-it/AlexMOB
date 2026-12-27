@@ -93,6 +93,9 @@ public class MainActivity extends BridgeActivity {
         activityAlive = true;
         activityResumed = true;
         AlexAccessibilityService.hideIncomingCallBanner();
+        if (wifiBridge != null) {
+            wifiBridge.cancelIncomingCallNotification();
+        }
         AlexAccessibilityService.setTaskDismissed(false);
         AlexAccessibilityService.requestOverlaySync();
     }

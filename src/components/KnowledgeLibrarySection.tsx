@@ -668,7 +668,7 @@ export function KnowledgeLibrarySection({
               setSearchQuery(ev.target.value);
               setVisibleLimit(PAGE_STEP);
             }}
-            placeholder="Поиск по вопросу, синонимам, ответу или теме…"
+            placeholder="Поиск по вопросу, ответу, теме…"
             className="min-h-[42px] w-full rounded-xl border border-[#DCEBFF] bg-[#F8FBFF] py-2 pr-10 pl-10 text-xs text-[#0B2242] outline-none focus:border-[#0E7BFF] focus:bg-white"
           />
           {searchQuery && (

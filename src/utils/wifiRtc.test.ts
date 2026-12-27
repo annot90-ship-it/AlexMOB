@@ -1,11 +1,16 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  buildCallConnectionHint,
   buildCameraConstraintCandidates,
+  extractCandidateIp,
+  filterVpnCandidatesInSdp,
+  isIpv4InSameSubnet24,
   isValidIpv4,
   replaceMdnsInCandidate,
   replaceMdnsInSdp,
   shouldAcceptCallControlPacket,
+  shouldKeepIceCandidate,
 } from './wifiRtc';
 
 describe('wifiRtc mDNS rewriting', () => {
@@ -72,5 +77,48 @@ describe('wifiRtc call control & camera selection', () => {
     ]);
     assert.deepEqual(list[0], { deviceId: { exact: 'cam-front' } });
     assert.deepEqual(list[1], { facingMode: { exact: 'user' } });
+  });
+});
+
+describe('wifiRtc VPN candidate filtering & connection hints', () => {
+  it('extracts candidate IP and compares /24 subnets', () => {
+    assert.equal(
+      extractCandidateIp('a=candidate:1 1 udp 2122260223 10.8.0.2 54321 typ host'),
+      '10.8.0.2'
+    );
+    assert.equal(extractCandidateIp('invalid line'), null);
+    assert.equal(isIpv4InSameSubnet24('192.168.0.100', '192.168.0.102'), true);
+    assert.equal(isIpv4InSameSubnet24('192.168.0.100', '10.8.0.2'), false);
+  });
+
+  it('drops mismatched VPN/tunnel candidates when LAN IP is known, while keeping LAN & direct peer candidates', () => {
+    const lan = 'candidate:1 1 udp 2122260223 192.168.0.100 50000 typ host';
+    const vpn = 'candidate:2 1 udp 2122194687 10.8.0.2 50001 typ host';
+    const tailscale = 'candidate:3 1 udp 2122129151 100.64.1.9 50002 typ host';
+    assert.equal(shouldKeepIceCandidate(lan, '192.168.0.100', '192.168.0.102'), true);
+    assert.equal(shouldKeepIceCandidate(vpn, '192.168.0.100', '192.168.0.102'), false);
+    assert.equal(shouldKeepIceCandidate(tailscale, '192.168.0.100', '192.168.0.102'), false);
+    // Если локальная сеть сама 10.x.x.x — оставляем её кандидаты.
+    assert.equal(shouldKeepIceCandidate(vpn, '10.8.0.1', '10.8.0.2'), true);
+  });
+
+  it('filters VPN candidates out of SDP without touching non-candidate lines', () => {
+    const sdp = [
+      'v=0',
+      'a=candidate:1 1 udp 2122260223 192.168.0.100 40000 typ host',
+      'a=candidate:2 1 udp 2122194687 172.16.0.5 40001 typ host',
+      'm=audio 40000 UDP/TLS/RTP/SAVPF 111',
+    ].join('\r\n');
+    const filtered = filterVpnCandidatesInSdp(sdp, '192.168.0.100', '192.168.0.102');
+    assert.ok(filtered.includes('192.168.0.100'));
+    assert.ok(!filtered.includes('172.16.0.5'));
+    assert.ok(filtered.includes('m=audio 40000'));
+  });
+
+  it('builds actionable Russian hints when VPN is active', () => {
+    assert.equal(buildCallConnectionHint('connected', true), null);
+    assert.match(buildCallConnectionHint('connecting', true) ?? '', /VPN/);
+    assert.match(buildCallConnectionHint('failed', true) ?? '', /Выключите VPN/);
+    assert.equal(buildCallConnectionHint('connecting', false), 'Соединяю звук…');
   });
 });

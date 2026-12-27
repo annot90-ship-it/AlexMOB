@@ -265,10 +265,11 @@ public final class AlexAccessibilityService extends AccessibilityService {
      * Показывает верхний всплывающий баннер входящего звонка (как в Telegram)
      * поверх любого открытого приложения на MIUI без отдельного разрешения оверлея.
      */
-    public static void showIncomingCallBanner(String peerTitle, String statusText, boolean isVideo, String peerId) {
+    public static boolean showIncomingCallBanner(String peerTitle, String statusText, boolean isVideo, String peerId) {
         AlexAccessibilityService service = instance;
-        if (service == null) return;
+        if (service == null || service.windowManager == null) return false;
         service.handler.post(() -> service.showIncomingCallBannerInternal(peerTitle, statusText, isVideo, peerId));
+        return true;
     }
 
     public static void hideIncomingCallBanner() {
