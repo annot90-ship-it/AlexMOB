@@ -198,9 +198,14 @@ public class AlexNativeSpeechBridge {
                 @Override
                 public void onError(int error) {
                     if (sessionSeq.get() != mySession) return;
+                    boolean permissionError = error == SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS;
+                    boolean permissionGranted = hasPermission();
                     boolean isBusy = (error == SpeechRecognizer.ERROR_RECOGNIZER_BUSY
                             || error == SpeechRecognizer.ERROR_AUDIO);
-                    if (isBusy && !retriedAfterBusy) {
+                    // Некоторые прошивки возвращают INSUFFICIENT_PERMISSIONS, когда фоновой
+                    // SpeechRecognizer ещё не освободил микрофон. При реально выданном
+                    // RECORD_AUDIO делаем один повтор после полного освобождения микрофона.
+                    if ((isBusy || (permissionError && permissionGranted)) && !retriedAfterBusy) {
                         retriedAfterBusy = true;
                         destroyRecognizerOnly();
                         foregroundListening = true;
@@ -212,7 +217,16 @@ public class AlexNativeSpeechBridge {
                             startInternal(mode, mySession);
                         };
                         pendingStartRunnable = retry;
-                        mainHandler.postDelayed(retry, BUSY_RETRY_DELAY_MS);
+                        mainHandler.postDelayed(retry, permissionError ? 900L : BUSY_RETRY_DELAY_MS);
+                        return;
+                    }
+                    if (permissionError) {
+                        dispatch("error", permissionGranted
+                                ? "Android SpeechRecognizer отказал в микрофоне при выданном RECORD_AUDIO. Проверьте системный переключатель доступа к микрофону и журнал Alex."
+                                : "Нет разрешения RECORD_AUDIO. Разрешите микрофон в настройках Android.", mySession);
+                        appendSpeechLog("SpeechRecognizer ERROR_INSUFFICIENT_PERMISSIONS; RECORD_AUDIO=" + permissionGranted);
+                        dispatch("end", "", mySession);
+                        destroyRecognizer();
                         return;
                     }
                     String msg = mapError(error);
