@@ -511,6 +511,7 @@ export function createInitialState(): PersistedState {
       timerForwardEnabled: false,
       timerForwardPeerIds: [],
       timerForwardDelaySec: 300,
+      timerRingDurationSec: 300,
       sosEnabled: true,
       sosPeerIds: [],
     },
