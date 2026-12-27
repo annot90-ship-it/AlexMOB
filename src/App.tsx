@@ -3150,7 +3150,8 @@ export function App() {
       const greet = activeDevice.ownerGreeting.trim()
         ? `${activeDevice.ownerGreeting.trim()}, `
         : '';
-      const defaultDelay = settingsRef.current.timerForwardDelaySec ?? 300;
+      const defaultForwardDelay = settingsRef.current.timerForwardDelaySec ?? 300;
+      const defaultRingDuration = settingsRef.current.timerRingDurationSec ?? 300;
       const now = Date.now();
 
       const nextTimers = currentTimers.map((timer): TimerItem => {
@@ -3166,8 +3167,9 @@ export function App() {
               status: 'ringing',
               repeatStep: 0,
               repeatIntervalSec: timer.repeatIntervalSec ?? 30,
-              ringDurationSec: timer.ringDurationSec ?? defaultDelay,
-              ringStartedAt: now,
+              ringDurationSec: timer.ringDurationSec ?? defaultRingDuration,
+              forwardDelaySec: timer.forwardDelaySec ?? defaultForwardDelay,
+              ringStartedAt: now;
               nextRepeatInSec: timer.repeatIntervalSec ?? 30,
             };
           }
@@ -3177,6 +3179,7 @@ export function App() {
           changed = true;
           const startedAt = timer.ringStartedAt ?? now;
           const maxDuration = timer.ringDurationSec ?? 300;
+          const forwardDelay = timer.forwardDelaySec ?? defaultForwardDelay;
           const intervalSec = timer.repeatIntervalSec ?? 30;
           const elapsedSec = Math.floor((now - startedAt) / 1000);
 
@@ -3191,18 +3194,27 @@ export function App() {
             timer.alertType !== 'sos' &&
             hasTarget &&
             !timer.fallbackSent &&
-            elapsedSec >= maxDuration
+            elapsedSec >= forwardDelay
           ) {
             timersToEscalate.push(timer);
             return {
               ...timer,
               fallbackSent: true,
+              status: elapsedSec >= maxDuration ? 'done' : 'ringing',
+              remainingSec: 0,
               nextRepeatInSec: intervalSec,
               ringStartedAt: startedAt,
             };
           }
 
           if (timer.source === 'remote' && elapsedSec >= maxDuration) {
+            return { ...timer, status: 'done', remainingSec: 0 };
+          }
+
+          if (timer.source !== 'remote' && timer.alertType !== 'sos' && elapsedSec >= maxDuration) {
+            if (hasTarget && !timer.fallbackSent && elapsedSec < forwardDelay) {
+              return timer;
+            }
             return { ...timer, status: 'done', remainingSec: 0 };
           }
 
@@ -3587,6 +3599,7 @@ export function App() {
           ? state.settings.timerForwardPeerIds ?? []
           : [];
         const delaySec = state.settings.timerForwardDelaySec ?? 300;
+        const ringDurationSec = state.settings.timerRingDurationSec ?? 300;
         const timer: TimerItem = {
           id: `timer-${Date.now()}`,
           label: parsedTimer.label,
@@ -3595,7 +3608,8 @@ export function App() {
           status: 'running',
           repeatStep: 0,
           repeatIntervalSec: 30,
-          ringDurationSec: delaySec,
+          ringDurationSec,
+          forwardDelaySec: delaySec,
           nextRepeatInSec: 30,
           createdAt: Date.now(),
           ...(parsedTimer.fallbackTargetName
@@ -4102,6 +4116,7 @@ export function App() {
       state.settings.timerForwardEnabled,
       state.settings.timerForwardPeerIds,
       state.settings.timerForwardDelaySec,
+      state.settings.timerRingDurationSec,
       state.timers,
       state.peers,
       state.messages,
