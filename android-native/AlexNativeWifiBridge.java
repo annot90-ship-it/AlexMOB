@@ -125,6 +125,8 @@ public final class AlexNativeWifiBridge {
     private static final int SIGNAL_READ_TIMEOUT_MS = 3500;
     private static final int STREAM_IO_TIMEOUT_MS = 60000;
     private static final int STREAM_BUFFER_BYTES = 64 * 1024;
+    private static final int FILE_STREAM_BUFFER_BYTES = 256 * 1024;
+    private static final int FILE_SOCKET_BUFFER_BYTES = 512 * 1024;
     private static final int MAX_LINE_BYTES = 10 * 1024 * 1024;
     private static final int MAX_META_LINE_BYTES = 256 * 1024;
     private static final long PROGRESS_THROTTLE_MS = 350L;
@@ -176,6 +178,8 @@ public final class AlexNativeWifiBridge {
     private volatile String registeredServiceName = "";
 
     private volatile PendingFileSend pendingFileSend;
+    private final Map<String, Socket> activeFileSockets = new ConcurrentHashMap<>();
+    private final Set<String> cancelledFileTransfers = ConcurrentHashMap.newKeySet();
 
     // Состояние прямого нативного голосового канала ALEXCALL (резерв поверх TCP 8089, когда WebRTC не соединяется)
     private final AtomicBoolean audioCallRunning = new AtomicBoolean(false);
@@ -708,6 +712,28 @@ public final class AlexNativeWifiBridge {
         }
     }
 
+    private boolean isTrustedPeer(String senderId, String remoteIp) {
+        String cleanId = senderId != null ? senderId.trim() : "";
+        String cleanIp = stripIpv6MappedPrefix(remoteIp != null ? remoteIp.trim() : "");
+        if (cleanId.isEmpty() && cleanIp.isEmpty()) return false;
+        if (!cleanId.isEmpty() && trustedPeerIds.contains(cleanId)) {
+            String expectedIp = trustedPeerIps.get(cleanId);
+            return expectedIp == null || expectedIp.trim().isEmpty()
+                    || stripIpv6MappedPrefix(expectedIp.trim()).equalsIgnoreCase(cleanIp);
+        }
+        if (cleanIp.isEmpty()) return false;
+        String matchedId = null;
+        for (Map.Entry<String, String> entry : trustedPeerIps.entrySet()) {
+            String allowedIp = stripIpv6MappedPrefix(entry.getValue() != null ? entry.getValue().trim() : "");
+            if (trustedPeerIds.contains(entry.getKey()) && !allowedIp.isEmpty()
+                    && allowedIp.equalsIgnoreCase(cleanIp)) {
+                if (matchedId != null && !matchedId.equals(entry.getKey())) return false;
+                matchedId = entry.getKey();
+            }
+        }
+        return matchedId != null;
+    }
+
     @JavascriptInterface
     public String getLocalIp() {
         try {
@@ -1189,13 +1215,18 @@ public final class AlexNativeWifiBridge {
             meta.put("senderId", target.senderId);
             meta.put("senderName", target.senderName);
             meta.put("timestamp", timestamp);
-            dispatchEvent("file_send_start", meta.toString(), target.ip);
-
             socket = openConnectedSocket(target.ip, target.port, CONNECT_TIMEOUT_MS);
             socket.setSoTimeout(STREAM_IO_TIMEOUT_MS);
+            socket.setSendBufferSize(FILE_SOCKET_BUFFER_BYTES);
+            socket.setReceiveBufferSize(FILE_SOCKET_BUFFER_BYTES);
+            activeFileSockets.put(transferId, socket);
+            if (cancelledFileTransfers.contains(transferId)) {
+                throw new IllegalStateException("Передача отменена");
+            }
+            dispatchEvent("file_send_start", meta.toString(), target.ip);
 
             OutputStream rawOut = socket.getOutputStream();
-            BufferedOutputStream out = new BufferedOutputStream(rawOut, STREAM_BUFFER_BYTES);
+            BufferedOutputStream out = new BufferedOutputStream(rawOut, FILE_STREAM_BUFFER_BYTES);
             String header = FILE_STREAM_MAGIC + "\n" + meta.toString() + "\n";
             out.write(header.getBytes(StandardCharsets.UTF_8));
             out.flush();
@@ -1204,10 +1235,11 @@ public final class AlexNativeWifiBridge {
                 if (in == null) {
                     throw new IllegalStateException("Не удалось открыть выбранный файл");
                 }
-                byte[] buffer = new byte[STREAM_BUFFER_BYTES];
+                byte[] buffer = new byte[FILE_STREAM_BUFFER_BYTES];
                 long lastEmit = 0L;
                 int read;
-                while ((read = in.read(buffer)) != -1) {
+                while (!cancelledFileTransfers.contains(transferId) && (read = in.read(buffer)) != -1) {
+                    if (cancelledFileTransfers.contains(transferId)) break;
                     out.write(buffer, 0, read);
                     transferred += read;
                     long now = System.currentTimeMillis();
@@ -1217,6 +1249,9 @@ public final class AlexNativeWifiBridge {
                     }
                 }
                 out.flush();
+            }
+            if (cancelledFileTransfers.contains(transferId)) {
+                throw new IllegalStateException("Передача отменена");
             }
 
             try {
@@ -1253,12 +1288,33 @@ public final class AlexNativeWifiBridge {
             meta.put("size", totalSize >= 0 ? totalSize : transferred);
             dispatchEvent("file_sent", meta.toString(), target.ip);
         } catch (Throwable t) {
-            String err = "Ошибка отправки файла: " + safeMsg(t);
-            emitFileProgress(transferId, "send", transferred, totalSize, "error", err, target.ip);
-            dispatchEvent("error", err, target.ip);
+            if (cancelledFileTransfers.remove(transferId)) {
+                emitFileProgress(transferId, "send", transferred, totalSize, "cancelled", "Передача отменена", target.ip);
+            } else {
+                String err = "Ошибка отправки файла: " + safeMsg(t);
+                emitFileProgress(transferId, "send", transferred, totalSize, "error", err, target.ip);
+                dispatchEvent("error", err, target.ip);
+            }
         } finally {
+            if (socket != null) activeFileSockets.remove(transferId, socket);
+            cancelledFileTransfers.remove(transferId);
             closeQuietly(socket);
         }
+    }
+
+    @JavascriptInterface
+    public void cancelFileTransfer(String transferId) {
+        String id = transferId != null ? transferId.trim() : "";
+        if (!id.isEmpty()) cancelFileTransferInternal(id);
+    }
+
+    private void cancelFileTransferInternal(String transferId) {
+        if (transferId == null || transferId.trim().isEmpty()) return;
+        activeFileSockets.computeIfPresent(transferId, (id, active) -> {
+            cancelledFileTransfers.add(id);
+            closeQuietly(active);
+            return active;
+        });
     }
 
     /**
@@ -1393,6 +1449,8 @@ public final class AlexNativeWifiBridge {
 
             if (FILE_STREAM_MAGIC.equals(trimmed)) {
                 socket.setSoTimeout(STREAM_IO_TIMEOUT_MS);
+                socket.setReceiveBufferSize(FILE_SOCKET_BUFFER_BYTES);
+                socket.setSendBufferSize(FILE_SOCKET_BUFFER_BYTES);
                 handleIncomingFileStream(socket, rawIn, remoteIp);
                 return;
             }
@@ -1418,7 +1476,16 @@ public final class AlexNativeWifiBridge {
             try {
                 JSONObject obj = new JSONObject(trimmed);
                 String type = obj.optString("type", "");
-                if ("hello".equals(type)) {
+                if ("file_transfer_cancel".equals(type)) {
+                    JSONObject payload = obj.optJSONObject("payload");
+                    String transferId = payload != null ? payload.optString("transferId", "").trim() : "";
+                    String senderId = obj.optString("senderId", "").trim();
+                    if (transferId.isEmpty() || !isTrustedPeer(senderId, remoteIp)) {
+                        response = "{\"ok\":false,\"error\":\"Устройство не подтверждено\"}\n";
+                    } else {
+                        cancelFileTransferInternal(transferId);
+                    }
+                } else if ("hello".equals(type)) {
                     if (!obj.has("ip") || obj.optString("ip", "").isEmpty()) {
                         obj.put("ip", remoteIp);
                     }
@@ -1452,6 +1519,7 @@ public final class AlexNativeWifiBridge {
 
     private void handleIncomingFileStream(Socket socket, InputStream rawIn, String remoteIp) {
         File partFile = null;
+        File finalFile = null;
         String transferId = "in-" + System.currentTimeMillis();
         long expectedSize = -1L;
         long received = 0L;
@@ -1468,9 +1536,7 @@ public final class AlexNativeWifiBridge {
             String mimeType = meta.optString("mimeType", "application/octet-stream");
             expectedSize = meta.optLong("size", -1L);
             String senderId = meta.optString("senderId", "peer-" + remoteIp);
-            String expectedIp = trustedPeerIps.get(senderId);
-            boolean ipMatches = expectedIp == null || expectedIp.isEmpty() || expectedIp.equals(remoteIp);
-            if (!trustedPeerIds.contains(senderId) || !ipMatches) {
+            if (!isTrustedPeer(senderId, remoteIp)) {
                 throw new IllegalStateException("Файл отклонён: устройство не подтверждено владельцем.");
             }
             String senderName = meta.optString("senderName", "Устройство");
@@ -1494,8 +1560,12 @@ public final class AlexNativeWifiBridge {
                 }
             }
 
-            File finalFile = allocateUniqueFile(dir, safeName);
+            finalFile = allocateUniqueFile(dir, safeName);
             partFile = new File(finalFile.getParentFile(), finalFile.getName() + ".part");
+            activeFileSockets.put(transferId, socket);
+            if (cancelledFileTransfers.contains(transferId)) {
+                throw new IllegalStateException("Передача отменена");
+            }
 
             JSONObject startPayload = new JSONObject();
             startPayload.put("transferId", transferId);
@@ -1508,10 +1578,10 @@ public final class AlexNativeWifiBridge {
             startPayload.put("timestamp", timestamp);
             dispatchEvent("file_received", startPayload.toString(), remoteIp);
 
-            byte[] buffer = new byte[STREAM_BUFFER_BYTES];
+            byte[] buffer = new byte[FILE_STREAM_BUFFER_BYTES];
             long lastEmit = 0L;
             try (FileOutputStream fos = new FileOutputStream(partFile)) {
-                while (expectedSize < 0 || received < expectedSize) {
+                while (!cancelledFileTransfers.contains(transferId) && (expectedSize < 0 || received < expectedSize)) {
                     int maxRead = buffer.length;
                     if (expectedSize >= 0) {
                         long remain = expectedSize - received;
@@ -1530,6 +1600,9 @@ public final class AlexNativeWifiBridge {
                 fos.flush();
             }
 
+            if (cancelledFileTransfers.contains(transferId)) {
+                throw new IllegalStateException("Передача отменена");
+            }
             if (expectedSize >= 0 && received < expectedSize) {
                 throw new IllegalStateException("Передача прервалась (" + received + " из " + expectedSize + " байт)");
             }
@@ -1560,18 +1633,30 @@ public final class AlexNativeWifiBridge {
                 //noinspection ResultOfMethodCallIgnored
                 partFile.delete();
             }
-            String err = "Ошибка приёма файла: " + safeMsg(t);
-            emitFileProgress(transferId, "receive", received, expectedSize, "error", err, remoteIp);
-            dispatchEvent("error", err, remoteIp);
-            try {
-                OutputStream out = socket.getOutputStream();
-                JSONObject errObj = new JSONObject();
-                errObj.put("ok", false);
-                errObj.put("error", err);
-                out.write((errObj.toString() + "\n").getBytes(StandardCharsets.UTF_8));
-                out.flush();
-            } catch (Throwable ignored) {
+            boolean cancelled = cancelledFileTransfers.remove(transferId);
+            if (cancelled) {
+                if (finalFile != null && finalFile.exists()) {
+                    //noinspection ResultOfMethodCallIgnored
+                    finalFile.delete();
+                }
+                emitFileProgress(transferId, "receive", received, expectedSize, "cancelled", "Передача отменена", remoteIp);
+            } else {
+                String err = "Ошибка приёма файла: " + safeMsg(t);
+                emitFileProgress(transferId, "receive", received, expectedSize, "error", err, remoteIp);
+                dispatchEvent("error", err, remoteIp);
+                try {
+                    OutputStream out = socket.getOutputStream();
+                    JSONObject errObj = new JSONObject();
+                    errObj.put("ok", false);
+                    errObj.put("error", err);
+                    out.write((errObj.toString() + "\n").getBytes(StandardCharsets.UTF_8));
+                    out.flush();
+                } catch (Throwable ignored) {
+                }
             }
+        } finally {
+            activeFileSockets.remove(transferId, socket);
+            cancelledFileTransfers.remove(transferId);
         }
     }
 
@@ -1815,6 +1900,15 @@ public final class AlexNativeWifiBridge {
             ConnectivityManager cm = (ConnectivityManager) activity.getApplicationContext()
                     .getSystemService(Context.CONNECTIVITY_SERVICE);
             if (cm == null) return null;
+            Network active = cm.getActiveNetwork();
+            if (active != null) {
+                NetworkCapabilities activeCaps = cm.getNetworkCapabilities(active);
+                if (activeCaps != null
+                        && activeCaps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)
+                        && !activeCaps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) {
+                    return active;
+                }
+            }
             Network[] networks = cm.getAllNetworks();
             if (networks == null) return null;
             for (Network net : networks) {
@@ -2640,7 +2734,7 @@ public final class AlexNativeWifiBridge {
             callId = meta.optString("callId", "").trim();
             String senderId = meta.optString("senderId", "").trim();
 
-            if (!trustedPeerIds.isEmpty() && !senderId.isEmpty() && !trustedPeerIds.contains(senderId)) {
+            if (!trustedPeerIds.isEmpty() && !isTrustedPeer(senderId, remoteIp)) {
                 sendAudioCallAck(socket, false, "Устройство не подтверждено");
                 closeQuietly(socket);
                 return;
@@ -3018,7 +3112,7 @@ public final class AlexNativeWifiBridge {
             callId = meta.optString("callId", "").trim();
             String senderId = meta.optString("senderId", "").trim();
 
-            if (!trustedPeerIds.isEmpty() && !senderId.isEmpty() && !trustedPeerIds.contains(senderId)) {
+            if (!trustedPeerIds.isEmpty() && !isTrustedPeer(senderId, remoteIp)) {
                 sendAudioCallAck(socket, false, "Устройство не подтверждено");
                 closeQuietly(socket);
                 return;
