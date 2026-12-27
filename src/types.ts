@@ -80,7 +80,7 @@ export interface MediaAttachment {
   localPath?: string;
   transferId?: string;
   transferProgress?: number; // 0..100
-  transferState?: 'sending' | 'receiving' | 'done' | 'error';
+  transferState?: 'sending' | 'receiving' | 'done' | 'error' | 'cancelled';
   transferError?: string;
 }
 
