@@ -224,7 +224,6 @@ public class AlexNativeSpeechBridge {
                         dispatch("error", permissionGranted
                                 ? "Android SpeechRecognizer отказал в микрофоне при выданном RECORD_AUDIO. Проверьте системный переключатель доступа к микрофону и журнал Alex."
                                 : "Нет разрешения RECORD_AUDIO. Разрешите микрофон в настройках Android.", mySession);
-                        appendSpeechLog("SpeechRecognizer ERROR_INSUFFICIENT_PERMISSIONS; RECORD_AUDIO=" + permissionGranted);
                         dispatch("end", "", mySession);
                         destroyRecognizer();
                         return;
