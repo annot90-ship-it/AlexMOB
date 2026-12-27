@@ -44,7 +44,9 @@ import {
 import {
   applyPairResponseToPeers,
   canSendPairRequest,
+  ensureUniqueDeviceIds,
   findMatchingPendingRequest,
+  resolveRemotePeerId,
   type PendingPairRequest,
 } from './utils/wifiPairing';
 import {
@@ -151,7 +153,7 @@ const NAV_ITEMS: { id: TabId; label: string; icon: typeof Home }[] = [
 
 export function App() {
   const [state, setState] = useState<PersistedState>(() => {
-    const loaded = loadAppState();
+    const loaded = ensureUniqueDeviceIds(loadAppState());
     const migrationKey = 'alexmob-wifi-pairing-consent-v1';
     let migrateNativePeers = true;
     try {
@@ -585,25 +587,38 @@ export function App() {
 
   const upsertDiscoveredPeer = useCallback(
     (peer: WifiPeerDiscovered, paired = false) => {
-      if (peer.deviceId === activeDevice.id) return;
+      const ownAddr = getNativeWifiLocalAddress();
+      const resolvedId = resolveRemotePeerId({
+        peerId: peer.deviceId,
+        peerIp: peer.ip,
+        peerPort: peer.port,
+        ownDeviceId: activeDevice.id,
+        ownIp: ownAddr?.ip,
+        ownPort: ownAddr?.port,
+      });
+      if (!resolvedId) return;
       const connectionKind: 'lan' | 'wifi_direct' =
         peer.connectionKind === 'wifi_direct' || isWifiDirectIp(peer.ip)
           ? 'wifi_direct'
           : 'lan';
       setState((prev) => {
         const idx = prev.peers.findIndex(
-          (p) => p.id === peer.deviceId || (p.ip === peer.ip && p.port === peer.port)
+          (p) => p.id === resolvedId || (p.ip === peer.ip && p.port === peer.port)
         );
         if (idx >= 0) {
           const updated = prev.peers.slice();
+          const current = updated[idx];
+          const shouldUpgradeId =
+            current.id.startsWith('peer-') && !resolvedId.startsWith('peer-');
           updated[idx] = {
-            ...updated[idx],
-            assistantName: peer.assistantName || updated[idx].assistantName,
-            ownerName: peer.ownerName || updated[idx].ownerName,
-            ownerGreeting: peer.ownerGreeting ?? updated[idx].ownerGreeting,
+            ...current,
+            id: shouldUpgradeId ? resolvedId : current.id,
+            assistantName: peer.assistantName || current.assistantName,
+            ownerName: peer.ownerName || current.ownerName,
+            ownerGreeting: peer.ownerGreeting ?? current.ownerGreeting,
             online: true,
-            allowed: paired ? true : updated[idx].allowed,
-            pairStatus: paired ? 'paired' : updated[idx].pairStatus,
+            allowed: paired ? true : current.allowed,
+            pairStatus: paired ? 'paired' : current.pairStatus,
             ip: peer.ip,
             port: peer.port,
             isNativePeer: true,
@@ -612,7 +627,7 @@ export function App() {
           return { ...prev, peers: updated };
         }
         const created: DeviceProfile = {
-          id: peer.deviceId,
+          id: resolvedId,
           assistantName: peer.assistantName || 'Алекс',
           ownerName: peer.ownerName || '',
           ownerGreeting: peer.ownerGreeting || '',
@@ -647,14 +662,16 @@ export function App() {
     const unsubscribe = subscribeNativeWifiEvents((ev) => {
       if (ev.type === 'peer_found') {
         upsertDiscoveredPeer(ev.peer);
-        setScanStatusText(
-          `Найден помощник: ${ev.peer.assistantName} (${ev.peer.connectionKind === 'wifi_direct' ? 'Wi-Fi Direct' : ev.peer.ip})`
-        );
+        if (showWifiStatusRef.current) {
+          setScanStatusText(
+            `Найден помощник: ${ev.peer.assistantName} (${ev.peer.connectionKind === 'wifi_direct' ? 'Wi-Fi Direct' : ev.peer.ip})`
+          );
+        }
         return;
       }
       if (ev.type === 'p2p_peers') {
         setP2pPeers(ev.peers);
-        if (ev.peers.length > 0) {
+        if (ev.peers.length > 0 && showWifiStatusRef.current) {
           setScanStatusText(
             `Рядом найдено устройств по Wi-Fi Direct: ${ev.peers.length}. Нажмите «Подключиться».`
           );
@@ -847,10 +864,19 @@ export function App() {
         const parsed = parseWifiPacket(ev.rawJson);
         if (!parsed || !parsed.compatible) return;
         const { envelope } = parsed;
-        if (envelope.senderId === activeDevice.id) return;
+        const ownAddr = getNativeWifiLocalAddress();
+        const resolvedSenderId = resolveRemotePeerId({
+          peerId: envelope.senderId,
+          peerIp: String(envelope.payload.ip || ev.fromIp || ''),
+          peerPort: Number(envelope.payload.port) || undefined,
+          ownDeviceId: activeDevice.id,
+          ownIp: ownAddr?.ip,
+          ownPort: ownAddr?.port,
+        });
+        if (!resolvedSenderId) return;
         const controlPacket = ['hello', 'pair_request', 'pair_response', 'ping'].includes(envelope.type);
         if (!controlPacket) {
-          const sender = peersRef.current.find((peer) => peer.id === envelope.senderId);
+          const sender = peersRef.current.find((peer) => peer.id === resolvedSenderId);
           if (!sender || !sender.allowed || (sender.isNativePeer && sender.pairStatus !== 'paired')) return;
         }
         const p = envelope.payload;
@@ -858,7 +884,7 @@ export function App() {
         if (envelope.type === 'hello') {
           const peerIp = String(p.ip || ev.fromIp);
           upsertDiscoveredPeer({
-            deviceId: String(p.deviceId || envelope.senderId),
+            deviceId: String(p.deviceId || resolvedSenderId),
             assistantName: String(p.assistantName || envelope.senderName || 'Алекс'),
             ownerName: String(p.ownerName || ''),
             ownerGreeting: String(p.ownerGreeting || ''),
@@ -873,7 +899,7 @@ export function App() {
         }
 
         if (envelope.type === 'pair_request') {
-          const existingPeer = peersRef.current.find((peer) => peer.id === envelope.senderId);
+          const existingPeer = peersRef.current.find((peer) => peer.id === resolvedSenderId);
           if (existingPeer?.allowed && existingPeer.pairStatus === 'paired') return;
           const peerIp = String(p.ip || ev.fromIp || '').trim() || ev.fromIp;
           const rawPort = Number(p.port);
@@ -884,7 +910,7 @@ export function App() {
               ? 'wifi_direct'
               : 'lan';
           const req = {
-            deviceId: envelope.senderId,
+            deviceId: resolvedSenderId,
             assistantName: envelope.senderName || 'Алекс',
             ownerName: String(p.ownerName || ''),
             ip: peerIp,
@@ -906,7 +932,7 @@ export function App() {
 
         if (envelope.type === 'pair_response') {
           const matched = findMatchingPendingRequest(pendingPairRequestsRef.current, {
-            senderId: envelope.senderId,
+            senderId: resolvedSenderId,
             requestId: String(p.requestId || ''),
             senderIp: ev.fromIp,
           });
@@ -925,7 +951,7 @@ export function App() {
           setState((prev) => ({
             ...prev,
             peers: applyPairResponseToPeers(prev.peers, matched, {
-              senderId: envelope.senderId,
+              senderId: resolvedSenderId,
               assistantName: envelope.senderName || 'Алекс',
               ownerName: String(p.ownerName || ''),
               accepted,
@@ -936,7 +962,7 @@ export function App() {
             }),
           }));
           if (accepted) {
-            setChatOpenPeerId(envelope.senderId);
+            setChatOpenPeerId(resolvedSenderId);
             setActiveTab('chat');
           }
           showWifiStatusRef.current = true;
@@ -958,7 +984,7 @@ export function App() {
         if (envelope.type === 'chat_message') {
           const msg: ChatMessage = {
             id: envelope.packetId,
-            fromDeviceId: envelope.senderId,
+            fromDeviceId: resolvedSenderId,
             toDeviceId: activeDevice.id,
             kind: 'text',
             rawText: String(p.rawText || p.spokenText || ''),
@@ -1002,13 +1028,13 @@ export function App() {
             repeatIntervalSec,
             source: 'remote',
             alertType: 'timer',
-            fromDeviceId: envelope.senderId,
+            fromDeviceId: resolvedSenderId,
             fromOwnerName: senderOwner,
           };
           const chatText = `Таймер от ${senderOwner}: «${label}» (ответа нет). Пожалуйста, подтвердите — нажмите «Услышал».`;
           const chatMsg: ChatMessage = {
             id: `esc-msg-${escalationId}`,
-            fromDeviceId: envelope.senderId,
+            fromDeviceId: resolvedSenderId,
             toDeviceId: activeDevice.id,
             kind: 'text',
             rawText: chatText,
@@ -1088,13 +1114,13 @@ export function App() {
             repeatIntervalSec: 30,
             source: 'remote',
             alertType: 'sos',
-            fromDeviceId: envelope.senderId,
+            fromDeviceId: resolvedSenderId,
             fromOwnerName: senderOwner,
           };
           const sosText = `ТРЕВОГА SOS от ${senderOwner}: ${initialText}`;
           const chatMsg: ChatMessage = {
             id: `sos-msg-${sosId}`,
-            fromDeviceId: envelope.senderId,
+            fromDeviceId: resolvedSenderId,
             toDeviceId: activeDevice.id,
             kind: 'text',
             rawText: sosText,
@@ -1132,7 +1158,7 @@ export function App() {
           if (!fullText) return;
           const chatMsg: ChatMessage = {
             id: `sos-follow-${sosId}-${Date.now()}`,
-            fromDeviceId: envelope.senderId,
+            fromDeviceId: resolvedSenderId,
             toDeviceId: activeDevice.id,
             kind: 'text',
             rawText: `Продолжение SOS от ${senderOwner}: ${fullText}`,
@@ -1178,7 +1204,7 @@ export function App() {
           const kind = (p.kind as ChatMessage['kind']) || 'file';
           const msg: ChatMessage = {
             id: envelope.packetId,
-            fromDeviceId: envelope.senderId,
+            fromDeviceId: resolvedSenderId,
             toDeviceId: activeDevice.id,
             kind,
             rawText: String(p.rawText || p.name || 'Файл'),
@@ -1210,7 +1236,7 @@ export function App() {
           if (!bundleJson) return;
           const msg: ChatMessage = {
             id: envelope.packetId,
-            fromDeviceId: envelope.senderId,
+            fromDeviceId: resolvedSenderId,
             toDeviceId: activeDevice.id,
             kind: 'library_share',
             rawText: `Общая библиотека знаний (${entryCount} записей)`,
@@ -1240,7 +1266,7 @@ export function App() {
           const callType: CallType = p.callType === 'video' ? 'video' : 'audio';
           const incomingCall: ActiveCall = {
             id: callId,
-            fromDeviceId: envelope.senderId,
+            fromDeviceId: resolvedSenderId,
             toDeviceId: activeDevice.id,
             type: callType,
             status: 'ringing_incoming',
@@ -1266,7 +1292,7 @@ export function App() {
             setActiveCall((prev) =>
               prev ? { ...prev, status: 'connected', connectedAt: Date.now() } : null
             );
-            const peer = peersRef.current.find((d) => d.id === envelope.senderId);
+            const peer = peersRef.current.find((d) => d.id === resolvedSenderId);
             const callNow = activeCallRef.current;
             if (peer?.ip && peer?.port && callNow) {
               rtcSessionRef.current?.close();
@@ -1304,7 +1330,7 @@ export function App() {
 
         if (envelope.type === 'call_signal') {
           const signal = p as unknown as RtcSignalPayload;
-          const peer = peersRef.current.find((d) => d.id === envelope.senderId);
+          const peer = peersRef.current.find((d) => d.id === resolvedSenderId);
           if (!rtcSessionRef.current && peer?.ip && peer?.port && signal.callId) {
             rtcSessionRef.current = new LocalWifiRtcSession(signal.callId, {
               onSignal: (outSignal) => {

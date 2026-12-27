@@ -469,7 +469,7 @@ public final class AlexNativeWifiBridge {
                         }
                         if (peer.has("deviceId") || peer.has("assistantName")) {
                             dispatchEvent("peer_found", peer.toString(), cleanIp);
-                            dispatchEvent("status", "Канал Wi-Fi доступен: " + cleanIp + ":" + targetPort + ". Сопряжение подтвердите отдельно в чате.", cleanIp);
+                            dispatchEvent("status", "Канал Wi-Fi открыт: " + cleanIp + ":" + targetPort + ". Нажмите «Запросить» у помощника ниже.", cleanIp);
                             return;
                         }
                     } catch (Throwable ignored) {
@@ -483,7 +483,7 @@ public final class AlexNativeWifiBridge {
                 fallback.put("port", targetPort);
                 fallback.put("connectionKind", isWifiDirectIp(cleanIp) ? "wifi_direct" : "lan");
                 dispatchEvent("peer_found", fallback.toString(), cleanIp);
-                dispatchEvent("status", "Канал Wi-Fi доступен: " + cleanIp + ":" + targetPort + ". Сопряжение подтвердите отдельно в чате.", cleanIp);
+                dispatchEvent("status", "Канал Wi-Fi открыт: " + cleanIp + ":" + targetPort + ". Нажмите «Запросить» у помощника ниже.", cleanIp);
             } catch (Throwable t) {
                 dispatchEvent("error", "Не удалось подключиться к " + cleanIp + ":" + targetPort + ". " + describeNetworkError(t, vpn), cleanIp);
             } finally {

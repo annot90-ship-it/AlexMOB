@@ -933,6 +933,12 @@
   3. Версия обновлена до **`0.20.4`** (`package.json`, `src/utils/wifiProtocol.ts`, `src/utils/wifiProtocol.test.ts`).
 - **Проверки:** 15/15 unit-тестов, `vite build`, `tsc --noEmit`, браузерная проверка (`1440×900`): корзина и «Очистить список» отсутствуют, «Покинуть чат» отображается в троеточии, окно подтверждения открывается и удаляет собеседника с 0 ошибок консоли.
 
-
-
-
+## Версия 0.20.5 — уникальный ID каждого телефона и исправление «Помощники не найдены» (2026-12-27)
+- **Причина дефекта:** у всех установок был жёстко зашит один и тот же ID `device-alex` (`src/data/defaults.ts`). Из-за фильтра самообнаружения (`if (peer.deviceId === activeDevice.id) return;`) два телефона принимали друг друга за «самого себя» и молча отбрасывали найденное устройство, запросы на сопряжение и сообщения — поэтому канал `IP:8089` отвечал, а список оставался пустым («Помощники не найдены»).
+- **Что сделано:**
+  1. **`src/utils/wifiPairing.ts` и `src/utils/wifiPairing.test.ts`:** добавлены `generateUniqueDeviceId()`, `ensureUniqueDeviceIds()` (разовая миграция с `device-alex` на уникальный постоянный ID с сохранением своих сообщений) и `resolveRemotePeerId()` (защита от ложного отбрасывания другого телефона с отличающимся IP при совпадении ID — присваивается временный `peer-IP-порт`). Добавлены 2 новых unit-теста.
+  2. **`src/data/defaults.ts`:** `createInitialState()` сразу выдаёт уникальный ID для новых установок.
+  3. **`src/App.tsx`:** миграция `ensureUniqueDeviceIds` запускается при загрузке приложения; `upsertDiscoveredPeer` и все входящие обработчики пакетов (`hello`, `pair_request`, `pair_response`, `chat_message`, `timer_escalation`, `sos_alert`, `sos_followup`, `file_transfer`, `library_share`, `call_invite`, `call_answer`, `call_signal`) используют `resolveRemotePeerId`; временный ID `peer-IP-порт` обновляется до реального `deviceId`; фоновые статусы `peer_found`/`p2p_peers` прикрыты флагом `showWifiStatusRef.current`.
+  4. **`android-native/AlexNativeWifiBridge.java`:** текст статуса в `connectManual()` уточнён на «Канал Wi-Fi открыт: IP:порт. Нажмите «Запросить» у помощника ниже.», чтобы не путать открытый порт с уже подтверждённым подключением.
+  5. Версия обновлена до **`0.20.5`** (`package.json`, `src/utils/wifiProtocol.ts`, `src/utils/wifiProtocol.test.ts`).
+- **Проверки и честные ограничения:** пройдены 17/17 unit-тестов (`npx tsx --test src/utils/*.test.ts`), `vite build`, `tsc --noEmit` и лексер Java-скобок `AlexNativeWifiBridge.java` (`0/0/0`). Живой обмен между двумя телефонами (в том числе при активном VPN на одном из устройств) нужно проверить после пересборки Android APK `0.20.5`.

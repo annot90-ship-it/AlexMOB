@@ -1088,6 +1088,11 @@ Workflow `.github/workflows/build-golden-dialogue-library.yml` скачивае�
 - **Версия:** `0.20.4` (`package.json`, `src/utils/wifiProtocol.ts`, `src/utils/wifiProtocol.test.ts`).
 - **Проверки:** 15/15 unit-тестов, `vite build`, `tsc --noEmit`, браузерная проверка (`1440×900`, 0 ошибок).
 
-
-
-
+## Текущее состояние и точка продолжения — версия 0.20.5 (2026-12-27)
+- **Исправление пустого списка Wi-Fi (`src/utils/wifiPairing.ts`, `src/data/defaults.ts`, `src/App.tsx`):**
+  - Убран общий зашитый ID `device-alex`: новые установки получают уникальный ID в `createInitialState()`, старые автоматически мигрируют через `ensureUniqueDeviceIds()` при запуске (сообщения сохраняются, повторный запуск не меняет уже уникальный ID).
+  - `resolveRemotePeerId()` игнорирует только реально свой телефон (совпадение IP:порт или своего ID без конфликта IP), а при совпадении ID с другого IP оставляет устройство под временным `peer-IP-порт`, чтобы оно не пропадало даже если второй телефон ещё на старой сборке.
+  - Входящие обработчики пакетов переведены на `resolvedSenderId`; временный ID обновляется до реального в `upsertDiscoveredPeer`; тексты `peer_found` / `p2p_peers` скрываются до явного действия (`showWifiStatusRef.current`).
+- **Нативный мост (`android-native/AlexNativeWifiBridge.java`):** в `connectManual()` уточнён статус: «Канал Wi-Fi открыт: IP:порт. Нажмите «Запросить» у помощника ниже.».
+- **Версия:** `0.20.5` (`package.json`, `src/utils/wifiProtocol.ts`, `src/utils/wifiProtocol.test.ts`).
+- **Проверки:** 17/17 unit-тестов, `vite build`, `tsc --noEmit`, лексер Java-скобок (`0/0/0`). Проверить вживую на двух Android-телефонах после сборки APK `0.20.5`.

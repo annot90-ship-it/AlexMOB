@@ -4,6 +4,7 @@ import type {
   PersistedState,
   VoicePreset,
 } from '../types';
+import { generateUniqueDeviceId } from '../utils/wifiPairing';
 
 export const TRUSTED_DOMAINS = [
   'support.google.com',
@@ -483,15 +484,18 @@ export const OFFLINE_GUIDES: OfflineGuide[] = [
 ];
 
 export function createInitialState(): PersistedState {
+  const uniqueDeviceId = generateUniqueDeviceId();
   return {
-    devices: DEFAULT_DEVICES,
+    devices: DEFAULT_DEVICES.map((device, index) =>
+      index === 0 ? { ...device, id: uniqueDeviceId } : device
+    ),
     peers: [], // Без фейковых контактов по умолчанию
     messages: [],
     timers: [],
     notes: [],
     history: [],
     settings: {
-      activeDeviceId: 'device-alex',
+      activeDeviceId: uniqueDeviceId,
       activationMode: 'manual',
       listeningEnabled: true,
       speakerEnabled: true,

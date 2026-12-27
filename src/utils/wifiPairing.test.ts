@@ -1,12 +1,15 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import type { DeviceProfile } from '../types';
+import type { DeviceProfile, PersistedState } from '../types';
 import {
+  LEGACY_DEFAULT_DEVICE_ID,
   PAIR_REQUEST_RETRY_MS,
   applyPairResponseToPeers,
   canSendPairRequest,
+  ensureUniqueDeviceIds,
   findMatchingPendingRequest,
   partitionChatPeers,
+  resolveRemotePeerId,
   type PendingPairRequest,
 } from './wifiPairing';
 
@@ -139,5 +142,77 @@ describe('wifiPairing', () => {
     });
     assert.equal(rejected[0].allowed, false);
     assert.equal(rejected[0].pairStatus, undefined);
+  });
+
+  it('migrates legacy device-alex ID to a unique persistent ID without losing own messages', () => {
+    const legacyState = {
+      devices: [makePeer({ id: LEGACY_DEFAULT_DEVICE_ID, isNativePeer: false, allowed: true })],
+      peers: [makePeer({ id: 'peer-2', ip: '192.168.0.100', port: 8089, allowed: true })],
+      messages: [
+        {
+          id: 'm-1',
+          fromDeviceId: LEGACY_DEFAULT_DEVICE_ID,
+          toDeviceId: 'peer-2',
+          kind: 'text',
+          rawText: 'Привет',
+          spokenText: 'Привет',
+          politeness: 'polite',
+          timestamp: 1,
+          delivered: true,
+          announced: true,
+        },
+      ],
+      timers: [],
+      notes: [],
+      history: [],
+      settings: { activeDeviceId: LEGACY_DEFAULT_DEVICE_ID },
+    } as unknown as PersistedState;
+
+    const migrated = ensureUniqueDeviceIds(legacyState, 'device-unique-abc');
+    assert.equal(migrated.devices[0].id, 'device-unique-abc');
+    assert.equal(migrated.settings.activeDeviceId, 'device-unique-abc');
+    assert.equal(migrated.messages[0].fromDeviceId, 'device-unique-abc');
+    assert.equal(migrated.messages[0].toDeviceId, 'peer-2');
+
+    // Повторный запуск не должен менять уже уникальный ID.
+    const secondRun = ensureUniqueDeviceIds(migrated, 'device-other-xyz');
+    assert.equal(secondRun.devices[0].id, 'device-unique-abc');
+    assert.equal(secondRun.settings.activeDeviceId, 'device-unique-abc');
+  });
+
+  it('keeps remote phone with colliding deviceId when IP differs, while ignoring own phone', () => {
+    assert.equal(
+      resolveRemotePeerId({
+        peerId: 'device-alex',
+        peerIp: '192.168.0.101',
+        peerPort: 8089,
+        ownDeviceId: 'device-alex',
+        ownIp: '192.168.0.101',
+        ownPort: 8089,
+      }),
+      null
+    );
+    assert.equal(
+      resolveRemotePeerId({
+        peerId: 'device-alex',
+        peerIp: '192.168.0.100',
+        peerPort: 8089,
+        ownDeviceId: 'device-alex',
+        ownIp: '192.168.0.101',
+        ownPort: 8089,
+      }),
+      'peer-192.168.0.100-8089'
+    );
+    assert.equal(
+      resolveRemotePeerId({
+        peerId: 'device-phone-b',
+        peerIp: '192.168.0.100',
+        peerPort: 8089,
+        ownDeviceId: 'device-phone-a',
+        ownIp: '192.168.0.101',
+        ownPort: 8089,
+      }),
+      'device-phone-b'
+    );
   });
 });

@@ -1,4 +1,6 @@
-import type { DeviceProfile } from '../types';
+import type { DeviceProfile, PersistedState } from '../types';
+
+export const LEGACY_DEFAULT_DEVICE_ID = 'device-alex';
 
 export interface PendingPairRequest {
   requestId: string;
@@ -9,6 +11,109 @@ export interface PendingPairRequest {
 }
 
 export const PAIR_REQUEST_RETRY_MS = 8000;
+
+export function generateUniqueDeviceId(now: number = Date.now(), suffix?: string): string {
+  if (suffix && suffix.trim()) {
+    return `device-${now.toString(36)}-${suffix.trim()}`;
+  }
+  if (typeof globalThis.crypto !== 'undefined' && typeof globalThis.crypto.randomUUID === 'function') {
+    return `device-${globalThis.crypto.randomUUID()}`;
+  }
+  const rand = Math.random().toString(36).slice(2, 10);
+  return `device-${now.toString(36)}-${rand}`;
+}
+
+/**
+ * Миграция со старого зашитого ID `device-alex`, из-за которого два телефона
+ * принимали друг друга за «самого себя» и скрывались из списка «Найден помощник».
+ */
+export function ensureUniqueDeviceIds(
+  state: PersistedState,
+  replacementId?: string
+): PersistedState {
+  const hasLegacyOwnDevice =
+    state.settings.activeDeviceId === LEGACY_DEFAULT_DEVICE_ID ||
+    state.devices.some((d) => d.id === LEGACY_DEFAULT_DEVICE_ID);
+  if (!hasLegacyOwnDevice) return state;
+
+  const candidate = (replacementId ?? '').trim();
+  const nextId =
+    candidate && candidate !== LEGACY_DEFAULT_DEVICE_ID
+      ? candidate
+      : generateUniqueDeviceId();
+
+  const peerUsesLegacyId = state.peers.some((p) => p.id === LEGACY_DEFAULT_DEVICE_ID);
+
+  return {
+    ...state,
+    devices: state.devices.map((d) =>
+      d.id === LEGACY_DEFAULT_DEVICE_ID ? { ...d, id: nextId } : d
+    ),
+    messages: peerUsesLegacyId
+      ? state.messages
+      : state.messages.map((m) =>
+          m.fromDeviceId === LEGACY_DEFAULT_DEVICE_ID || m.toDeviceId === LEGACY_DEFAULT_DEVICE_ID
+            ? {
+                ...m,
+                fromDeviceId:
+                  m.fromDeviceId === LEGACY_DEFAULT_DEVICE_ID ? nextId : m.fromDeviceId,
+                toDeviceId:
+                  m.toDeviceId === LEGACY_DEFAULT_DEVICE_ID ? nextId : m.toDeviceId,
+              }
+            : m
+        ),
+    settings: {
+      ...state.settings,
+      activeDeviceId:
+        state.settings.activeDeviceId === LEGACY_DEFAULT_DEVICE_ID
+          ? nextId
+          : state.settings.activeDeviceId,
+    },
+  };
+}
+
+/**
+ * Возвращает `null`, если событие действительно пришло с этого же телефона.
+ * Если совпал `deviceId`, но IP явно другой (например, второй телефон ещё на старой сборке),
+ * не отбрасываем его, а даём временный ID `peer-IP-порт`, чтобы он отобразился в чате.
+ */
+export function resolveRemotePeerId(params: {
+  peerId: string;
+  peerIp?: string;
+  peerPort?: number;
+  ownDeviceId: string;
+  ownIp?: string;
+  ownPort?: number;
+}): string | null {
+  const cleanPeerId = params.peerId.trim();
+  const cleanPeerIp = (params.peerIp ?? '').trim();
+  const cleanOwnIp = (params.ownIp ?? '').trim();
+  const hasOwnIp = Boolean(cleanOwnIp);
+  const hasPeerIp = Boolean(cleanPeerIp);
+  const isSameIp = hasOwnIp && hasPeerIp && cleanPeerIp === cleanOwnIp;
+  const isDifferentIp = hasOwnIp && hasPeerIp && cleanPeerIp !== cleanOwnIp;
+  const isSamePort =
+    !params.ownPort || !params.peerPort || params.peerPort === params.ownPort;
+
+  if (isSameIp && isSamePort) {
+    return null;
+  }
+
+  if (cleanPeerId === params.ownDeviceId) {
+    if (isDifferentIp) {
+      const safePort = params.peerPort && params.peerPort > 0 ? params.peerPort : 8089;
+      return `peer-${cleanPeerIp}-${safePort}`;
+    }
+    return null;
+  }
+
+  if (cleanPeerId) return cleanPeerId;
+  if (hasPeerIp) {
+    const safePort = params.peerPort && params.peerPort > 0 ? params.peerPort : 8089;
+    return `peer-${cleanPeerIp}-${safePort}`;
+  }
+  return null;
+}
 
 export function isPairedOrContactPeer(peer: DeviceProfile): boolean {
   return !peer.isNativePeer || peer.allowed || peer.pairStatus === 'paired';
