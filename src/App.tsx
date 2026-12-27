@@ -55,6 +55,7 @@ import {
 } from './utils/wifiPairing';
 import {
   connectManualNativeWifiPeer,
+  cancelNativeWifiFileTransfer,
   consumePendingNativeCallAction,
   setNativeWifiTrustedPeerMap,
   connectNativeWifiDirectPeer,
@@ -1008,11 +1009,13 @@ export function App() {
                         transferState:
                           progress.state === 'done'
                             ? 'done'
-                            : progress.state === 'error'
-                              ? 'error'
-                              : progress.direction === 'receive'
-                                ? 'receiving'
-                                : 'sending',
+                            : progress.state === 'cancelled'
+                              ? 'cancelled'
+                              : progress.state === 'error'
+                                ? 'error'
+                                : progress.direction === 'receive'
+                                  ? 'receiving'
+                                  : 'sending',
                         transferError: progress.error,
                       }
                     : m.attachment,
@@ -4569,6 +4572,23 @@ export function App() {
             onDeleteMessages={(peerId, messageIds, forEveryone) => {
               if (messageIds.length === 0) return;
               const targetPeer = state.peers.find((p) => p.id === peerId);
+              const activeTransfers = state.messages.filter(
+                (m) => messageIds.includes(m.id) &&
+                  (m.attachment?.transferState === 'sending' || m.attachment?.transferState === 'receiving')
+              );
+              activeTransfers.forEach((message) => {
+                const transferId = message.attachment?.transferId || message.id;
+                cancelNativeWifiFileTransfer(transferId);
+                if (targetPeer?.ip && targetPeer.port && isNativeWifiAvailable()) {
+                  const cancelPacket = wrapWifiPacket(
+                    'file_transfer_cancel',
+                    activeDevice.id,
+                    activeDevice.ownerName.trim() || activeDevice.assistantName,
+                    { transferId, reason: 'deleted_from_chat' }
+                  );
+                  sendNativeWifiPacket(targetPeer.ip, targetPeer.port, JSON.stringify(cancelPacket));
+                }
+              });
               const eligibleForEveryone = forEveryone
                 ? state.messages
                     .filter((m) => messageIds.includes(m.id) && m.fromDeviceId === activeDevice.id)
