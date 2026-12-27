@@ -140,11 +140,8 @@ public final class AlexNativeWifiBridge {
     private volatile String pendingCallAction = "";
     private volatile String pendingCallPeerId = "";
 
-    private volatile WeakReference<Activity> activityRef = new WeakReference<>(null);
-    private volatile WeakReference<WebView> webViewRef = new WeakReference<>(null);
-    private final Context appContext;
-    private static final String PENDING_CALL_PREFS = "alex_pending_call";
-    private static final String PENDING_CALL_PACKET = "packet";
+    private final WeakReference<Activity> activityRef;
+    private final WeakReference<WebView> webViewRef;
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private final ExecutorService executor = Executors.newCachedThreadPool();
     // Отдельная очередь гарантирует строгий порядок offer -> answer -> call_end.
@@ -230,50 +227,23 @@ public final class AlexNativeWifiBridge {
     }
 
     public AlexNativeWifiBridge(Activity activity, WebView webView) {
-        this(activity.getApplicationContext());
-        attachActivity(activity, webView);
-    }
-
-    public AlexNativeWifiBridge(Context context) {
-        this.appContext = context.getApplicationContext();
+        this.activityRef = new WeakReference<>(activity);
+        this.webViewRef = new WeakReference<>(webView);
         try {
-            this.nsdManager = (NsdManager) appContext.getSystemService(Context.NSD_SERVICE);
+            this.nsdManager = (NsdManager) activity.getApplicationContext()
+                    .getSystemService(Context.NSD_SERVICE);
         } catch (Throwable t) {
             Log.w(TAG, "NsdManager недоступен", t);
             this.nsdManager = null;
         }
-        initWifiP2p(appContext);
-        registerCallActionReceiver();
+        initWifiP2p(activity);
+        registerCallActionReceiver(activity);
+    }
+
+    private void registerCallActionReceiver(Activity activity) {
+        if (activity == null || callActionReceiverRegistered.get()) return;
         try {
-            String trusted = appContext.getSharedPreferences("alex_call_service", Context.MODE_PRIVATE)
-                    .getString("trusted_peers", "[]");
-            JSONArray savedPeers = new JSONArray(trusted);
-            if (savedPeers.length() > 0 && savedPeers.optJSONObject(0) != null) {
-                setTrustedPeerMap(trusted);
-            } else {
-                setTrustedPeerIds(trusted);
-            }
-        } catch (Throwable ignored) {
-        }
-    }
-
-    public void attachActivity(Activity activity, WebView webView) {
-        if (activity == null) return;
-        activityRef = new WeakReference<>(activity);
-        webViewRef = new WeakReference<>(webView);
-    }
-
-    public void detachActivity(Activity activity) {
-        if (activityRef.get() == activity) {
-            activityRef = new WeakReference<>(null);
-            webViewRef = new WeakReference<>(null);
-        }
-    }
-
-    private void registerCallActionReceiver() {
-        if (callActionReceiverRegistered.get()) return;
-        try {
-            Context appCtx = appContext;
+            Context appCtx = activity.getApplicationContext();
             callActionReceiver = new BroadcastReceiver() {
                 @Override
                 public void onReceive(Context context, Intent intent) {
@@ -317,9 +287,10 @@ public final class AlexNativeWifiBridge {
 
     private void unregisterCallActionReceiver() {
         if (!callActionReceiverRegistered.compareAndSet(true, false)) return;
-        if (callActionReceiver == null) return;
+        Activity activity = activityRef.get();
+        if (activity == null || callActionReceiver == null) return;
         try {
-            appContext.unregisterReceiver(callActionReceiver);
+            activity.getApplicationContext().unregisterReceiver(callActionReceiver);
         } catch (Throwable ignored) {
         }
         callActionReceiver = null;
@@ -342,8 +313,10 @@ public final class AlexNativeWifiBridge {
 
     @JavascriptInterface
     public void showIncomingNotification(String title, String body, String peerId) {
+        Activity activity = activityRef.get();
+        if (activity == null) return;
         try {
-            Context ctx = appContext;
+            Context ctx = activity.getApplicationContext();
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
                     && ContextCompat.checkSelfPermission(ctx, Manifest.permission.POST_NOTIFICATIONS)
                     != PackageManager.PERMISSION_GRANTED) {
@@ -469,8 +442,11 @@ public final class AlexNativeWifiBridge {
 
     public void cancelCallNotifications() {
         AlexAccessibilityService.hideIncomingCallBanner();
+        Activity activity = activityRef.get();
+        if (activity == null) return;
         try {
-            NotificationManager nm = (NotificationManager) appContext.getSystemService(Context.NOTIFICATION_SERVICE);
+            NotificationManager nm = (NotificationManager) activity.getApplicationContext()
+                    .getSystemService(Context.NOTIFICATION_SERVICE);
             if (nm != null) {
                 nm.cancel(INCOMING_CALL_NOTIFICATION_ID);
                 nm.cancel(CALL_NOTIFICATION_ID);
@@ -481,8 +457,11 @@ public final class AlexNativeWifiBridge {
 
     public void cancelIncomingCallNotification() {
         AlexAccessibilityService.hideIncomingCallBanner();
+        Activity activity = activityRef.get();
+        if (activity == null) return;
         try {
-            NotificationManager nm = (NotificationManager) appContext.getSystemService(Context.NOTIFICATION_SERVICE);
+            NotificationManager nm = (NotificationManager) activity.getApplicationContext()
+                    .getSystemService(Context.NOTIFICATION_SERVICE);
             if (nm != null) {
                 nm.cancel(INCOMING_CALL_NOTIFICATION_ID);
             }
@@ -514,11 +493,12 @@ public final class AlexNativeWifiBridge {
             String callState
     ) {
         Activity activity = activityRef.get();
+        if (activity == null) return;
         if (activity instanceof MainActivity) {
             ((MainActivity) activity).setCallActive(active, isVideo);
         }
         try {
-            Context ctx = appContext;
+            Context ctx = activity.getApplicationContext();
             NotificationManager nm = (NotificationManager) ctx.getSystemService(Context.NOTIFICATION_SERVICE);
             if (nm == null) return;
             if (!active) {
@@ -540,8 +520,6 @@ public final class AlexNativeWifiBridge {
                     nm.cancel(CALL_NOTIFICATION_ID);
                     return;
                 }
-                AlexAccessibilityService.showIncomingCallBanner(
-                        peerTitle, statusText, isVideo, peerId);
             } else {
                 nm.cancel(INCOMING_CALL_NOTIFICATION_ID);
                 AlexAccessibilityService.hideIncomingCallBanner();
@@ -610,14 +588,13 @@ public final class AlexNativeWifiBridge {
                 }
                 PendingIntent acceptPi = PendingIntent.getActivity(ctx, 50993, acceptIntent, flags);
 
-                // Activity обрабатывает отказ и при закрытом интерфейсе, когда WebView ещё не подключён.
-                Intent declineIntent = new Intent(ctx, MainActivity.class);
-                declineIntent.setAction(MainActivity.ACTION_DECLINE_CALL);
-                declineIntent.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+                // Тихий Broadcast для «Отклонить» — не открывает приложение и не прячет шторку раньше времени.
+                Intent declineIntent = new Intent(MainActivity.ACTION_DECLINE_CALL);
+                declineIntent.setPackage(ctx.getPackageName());
                 if (peerId != null && !peerId.trim().isEmpty()) {
                     declineIntent.putExtra(MainActivity.EXTRA_OPEN_CHAT_PEER_ID, peerId.trim());
                 }
-                PendingIntent declinePi = PendingIntent.getActivity(ctx, 50994, declineIntent, flags);
+                PendingIntent declinePi = PendingIntent.getBroadcast(ctx, 50994, declineIntent, flags);
 
                 String safeStatus = (statusText != null && !statusText.trim().isEmpty())
                         ? statusText.trim()
@@ -700,11 +677,6 @@ public final class AlexNativeWifiBridge {
 
     @JavascriptInterface
     public void setTrustedPeerIds(String peerIdsJson) {
-        try {
-            appContext.getSharedPreferences("alex_call_service", Context.MODE_PRIVATE)
-                    .edit().putString("trusted_peers", peerIdsJson != null ? peerIdsJson : "[]").apply();
-        } catch (Throwable ignored) {
-        }
         trustedPeerIds.clear();
         try {
             JSONArray ids = new JSONArray(peerIdsJson);
@@ -719,11 +691,6 @@ public final class AlexNativeWifiBridge {
 
     @JavascriptInterface
     public void setTrustedPeerMap(String peersJson) {
-        try {
-            appContext.getSharedPreferences("alex_call_service", Context.MODE_PRIVATE)
-                    .edit().putString("trusted_peers", peersJson != null ? peersJson : "[]").apply();
-        } catch (Throwable ignored) {
-        }
         trustedPeerIds.clear();
         trustedPeerIps.clear();
         try {
@@ -806,10 +773,6 @@ public final class AlexNativeWifiBridge {
         return serverPort;
     }
 
-    public boolean isServerRunning() {
-        return serverRunning.get() && serverSocket != null && !serverSocket.isClosed();
-    }
-
     @JavascriptInterface
     public String getNetworkDiagnostics() {
         try {
@@ -846,8 +809,6 @@ public final class AlexNativeWifiBridge {
         if (deviceJson != null && !deviceJson.trim().isEmpty()) {
             ownDeviceJson = deviceJson.trim();
         }
-        AlexCallService.saveServerConfig(appContext, ownDeviceJson, true);
-        if (!AlexCallService.isRunning()) AlexCallService.startServiceCompat(appContext);
         if (serverRunning.get() && serverSocket != null && !serverSocket.isClosed()) {
             updateOwnDeviceJsonWithPort();
             registerNsdService();
@@ -880,7 +841,6 @@ public final class AlexNativeWifiBridge {
                 serverRunning.set(true);
 
                 updateOwnDeviceJsonWithPort();
-                AlexCallService.saveServerConfig(appContext, ownDeviceJson, true);
                 registerNsdService();
                 startUdpDiscoveryListener();
 
@@ -1420,8 +1380,10 @@ public final class AlexNativeWifiBridge {
     }
 
     private File resolveReceiveDirectory() {
+        Activity activity = activityRef.get();
+        if (activity == null) return null;
         try {
-            File extDir = appContext.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS);
+            File extDir = activity.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS);
             if (extDir != null) {
                 File out = new File(extDir, "AlexMOB");
                 if (out.exists() || out.mkdirs()) {
@@ -1431,7 +1393,7 @@ public final class AlexNativeWifiBridge {
         } catch (Throwable ignored) {
         }
         try {
-            File internal = new File(appContext.getFilesDir(), "received-files");
+            File internal = new File(activity.getFilesDir(), "received-files");
             if (internal.exists() || internal.mkdirs()) {
                 return internal;
             }
@@ -1442,8 +1404,6 @@ public final class AlexNativeWifiBridge {
 
     @JavascriptInterface
     public void stop() {
-        AlexCallService.saveServerConfig(appContext, ownDeviceJson, false);
-        AlexCallService.stopServiceCompat(appContext);
         activeDiscovery.set(false);
         mainHandler.removeCallbacks(discoveryResetRunnable);
         serverRunning.set(false);
@@ -1541,13 +1501,6 @@ public final class AlexNativeWifiBridge {
                     reply.put("ok", true);
                     response = reply.toString() + "\n";
                 } else {
-                    if ("call_invite".equals(type)) {
-                        handleBackgroundCallInvite(obj, trimmed, remoteIp);
-                    } else if ("call_end".equals(type)) {
-                        cancelCallNotifications();
-                        appContext.getSharedPreferences(PENDING_CALL_PREFS, Context.MODE_PRIVATE)
-                                .edit().remove(PENDING_CALL_PACKET).apply();
-                    }
                     dispatchEvent("packet", trimmed, remoteIp);
                 }
             } catch (Throwable parseErr) {
@@ -1885,9 +1838,12 @@ public final class AlexNativeWifiBridge {
     }
 
     private void acquireMulticastLock() {
+        Activity activity = activityRef.get();
+        if (activity == null) return;
         try {
             if (multicastLock == null) {
-                WifiManager wm = (WifiManager) appContext.getSystemService(Context.WIFI_SERVICE);
+                WifiManager wm = (WifiManager) activity.getApplicationContext()
+                        .getSystemService(Context.WIFI_SERVICE);
                 if (wm != null) {
                     multicastLock = wm.createMulticastLock("AlexMOB_NSD");
                     multicastLock.setReferenceCounted(false);
@@ -1910,9 +1866,12 @@ public final class AlexNativeWifiBridge {
     }
 
     private void acquireWifiLock() {
+        Activity activity = activityRef.get();
+        if (activity == null) return;
         try {
             if (wifiLock == null) {
-                WifiManager wm = (WifiManager) appContext.getSystemService(Context.WIFI_SERVICE);
+                WifiManager wm = (WifiManager) activity.getApplicationContext()
+                        .getSystemService(Context.WIFI_SERVICE);
                 if (wm != null) {
                     wifiLock = wm.createWifiLock(WifiManager.WIFI_MODE_FULL_HIGH_PERF, "AlexMOB_WIFI");
                     wifiLock.setReferenceCounted(false);
@@ -1935,8 +1894,11 @@ public final class AlexNativeWifiBridge {
     }
 
     private Network findWifiNetwork() {
+        Activity activity = activityRef.get();
+        if (activity == null) return null;
         try {
-            ConnectivityManager cm = (ConnectivityManager) appContext.getSystemService(Context.CONNECTIVITY_SERVICE);
+            ConnectivityManager cm = (ConnectivityManager) activity.getApplicationContext()
+                    .getSystemService(Context.CONNECTIVITY_SERVICE);
             if (cm == null) return null;
             Network active = cm.getActiveNetwork();
             if (active != null) {
@@ -1967,8 +1929,11 @@ public final class AlexNativeWifiBridge {
     }
 
     private boolean isVpnActive() {
+        Activity activity = activityRef.get();
+        if (activity == null) return false;
         try {
-            ConnectivityManager cm = (ConnectivityManager) appContext.getSystemService(Context.CONNECTIVITY_SERVICE);
+            ConnectivityManager cm = (ConnectivityManager) activity.getApplicationContext()
+                    .getSystemService(Context.CONNECTIVITY_SERVICE);
             if (cm == null) return false;
             Network[] networks = cm.getAllNetworks();
             if (networks == null) return false;
@@ -2297,10 +2262,10 @@ public final class AlexNativeWifiBridge {
 
     // ==================== Wi-Fi Direct (работает как Bluetooth без роутера) ====================
 
-    private void initWifiP2p(Context context) {
-        if (context == null) return;
+    private void initWifiP2p(Activity activity) {
+        if (activity == null) return;
         try {
-            Context appCtx = context.getApplicationContext();
+            Context appCtx = activity.getApplicationContext();
             p2pManager = (WifiP2pManager) appCtx.getSystemService(Context.WIFI_P2P_SERVICE);
             if (p2pManager == null) return;
             p2pChannel = p2pManager.initialize(appCtx, Looper.getMainLooper(), null);
@@ -2354,9 +2319,10 @@ public final class AlexNativeWifiBridge {
 
     private void unregisterP2pReceiver() {
         if (!p2pReceiverRegistered.compareAndSet(true, false)) return;
-        if (p2pReceiver == null) return;
+        Activity activity = activityRef.get();
+        if (activity == null || p2pReceiver == null) return;
         try {
-            appContext.unregisterReceiver(p2pReceiver);
+            activity.getApplicationContext().unregisterReceiver(p2pReceiver);
         } catch (Throwable ignored) {
         }
         p2pReceiver = null;
@@ -2592,42 +2558,6 @@ public final class AlexNativeWifiBridge {
         }
     }
 
-    private void handleBackgroundCallInvite(JSONObject packet, String rawJson, String remoteIp) {
-        String senderId = packet.optString("senderId", "").trim();
-        if (!isTrustedPeer(senderId, remoteIp)) return;
-        try {
-            if (!MainActivity.isActivityAlive()) {
-                JSONObject pending = new JSONObject();
-                pending.put("rawJson", rawJson);
-                pending.put("fromIp", remoteIp);
-                appContext.getSharedPreferences(PENDING_CALL_PREFS, Context.MODE_PRIVATE)
-                        .edit().putString(PENDING_CALL_PACKET, pending.toString()).apply();
-            }
-            JSONObject payload = packet.optJSONObject("payload");
-            boolean video = payload != null && "video".equals(payload.optString("callType", ""));
-            String title = payload != null ? payload.optString("ownerName", "") : "";
-            if (title == null || title.trim().isEmpty()) title = packet.optString("senderName", "Собеседник");
-            String peerId = senderId;
-            String status = video ? "Входящий видеозвонок" : "Входящий аудиозвонок";
-            updateCallNotificationState(true, title, status, video, peerId, "incoming");
-        } catch (Throwable t) {
-            Log.w(TAG, "Не удалось подготовить фоновое уведомление входящего звонка", t);
-        }
-    }
-
-    @JavascriptInterface
-    public String consumePendingWifiPacket() {
-        try {
-            android.content.SharedPreferences prefs = appContext.getSharedPreferences(PENDING_CALL_PREFS, Context.MODE_PRIVATE);
-            String raw = prefs.getString(PENDING_CALL_PACKET, "");
-            if (raw == null || raw.isEmpty()) return "";
-            prefs.edit().remove(PENDING_CALL_PACKET).apply();
-            return raw;
-        } catch (Throwable ignored) {
-            return "";
-        }
-    }
-
     private void dispatchEvent(String type, String payloadJson, String extra) {
         mainHandler.post(() -> {
             WebView wv = webViewRef.get();
@@ -2660,9 +2590,12 @@ public final class AlexNativeWifiBridge {
     }
 
     private void applyCallAudioRouteSync(boolean active, boolean speakerOn) {
+        Activity activity = activityRef.get();
+        if (activity == null) return;
         synchronized (audioRouteLock) {
             try {
-                AudioManager am = (AudioManager) appContext.getSystemService(Context.AUDIO_SERVICE);
+                AudioManager am = (AudioManager) activity.getApplicationContext()
+                        .getSystemService(Context.AUDIO_SERVICE);
                 if (am == null) return;
                 if (active) {
                     if (!audioModeChanged) {
@@ -2727,7 +2660,9 @@ public final class AlexNativeWifiBridge {
         if (cleanIp.isEmpty() || port <= 0 || cleanCallId.isEmpty()) {
             return false;
         }
-        if (ContextCompat.checkSelfPermission(appContext, Manifest.permission.RECORD_AUDIO)
+        Activity activity = activityRef.get();
+        if (activity == null) return false;
+        if (ContextCompat.checkSelfPermission(activity, Manifest.permission.RECORD_AUDIO)
                 != PackageManager.PERMISSION_GRANTED) {
             dispatchNativeCallState("error", cleanCallId, "Нет разрешения на микрофон для прямого звонка.");
             return false;
@@ -2811,7 +2746,8 @@ public final class AlexNativeWifiBridge {
                 return;
             }
 
-            if (ContextCompat.checkSelfPermission(appContext, Manifest.permission.RECORD_AUDIO)
+            Activity activity = activityRef.get();
+            if (activity == null || ContextCompat.checkSelfPermission(activity, Manifest.permission.RECORD_AUDIO)
                     != PackageManager.PERMISSION_GRANTED) {
                 sendAudioCallAck(socket, false, "Нет разрешения на микрофон");
                 closeQuietly(socket);

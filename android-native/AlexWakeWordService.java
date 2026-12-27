@@ -75,7 +75,7 @@ public final class AlexWakeWordService extends Service {
     private static final int NOTIFICATION_ID = 4208;
     private static final int LOCK_ALERT_NOTIFICATION_ID = 4209;
     private static final long PENDING_UNLOCK_TTL_MS = 90_000L;
-    private static final long RESTART_NORMAL_MS = 1400L;
+    private static final long RESTART_NORMAL_MS = 500L;
     private static final long RESTART_BUSY_MS = 1600L;
     private static final long RESTART_ERROR_MS = 2600L;
     private static final long YIELD_CHECK_MS = 1200L;
@@ -216,8 +216,7 @@ public final class AlexWakeWordService extends Service {
             Intent intent = new Intent(context, AlexWakeWordService.class);
             intent.setAction(ACTION_START);
             ContextCompat.startForegroundService(context, intent);
-        } catch (Throwable t) {
-            appendWakeLog(context, "", "Android отклонил запуск фоновой службы: " + t.getClass().getSimpleName(), "wake");
+        } catch (Throwable ignored) {
         }
     }
 
@@ -227,8 +226,7 @@ public final class AlexWakeWordService extends Service {
             Intent intent = new Intent(context, AlexWakeWordService.class);
             intent.setAction(ACTION_REFRESH);
             context.startService(intent);
-        } catch (Throwable t) {
-            appendWakeLog(context, "", "Android отклонил обновление фоновой службы: " + t.getClass().getSimpleName(), "wake");
+        } catch (Throwable ignored) {
         }
     }
 
@@ -396,10 +394,10 @@ public final class AlexWakeWordService extends Service {
 
     @Override
     public void onTaskRemoved(Intent rootIntent) {
-        // Закрытие окна Алекса прекращает ожидание имени; сетевой приём звонков живёт отдельно.
+        // Пользователь смахнул Алекс из списка недавних приложений —
+        // немедленно убираем синюю плавающую кнопку и останавливаем автопролистывание.
         AlexAccessibilityService.setTaskDismissed(true);
         AlexAccessibilityService.stopAutoSwipeStatic();
-        stopSelfCleanly();
         super.onTaskRemoved(rootIntent);
     }
 
@@ -454,18 +452,10 @@ public final class AlexWakeWordService extends Service {
                 startForeground(NOTIFICATION_ID, notification);
             }
             return true;
-        } catch (Throwable typedError) {
-            // Совместимый overload использует foregroundServiceType из AndroidManifest.xml.
-            // Это сохраняет тип microphone, заданный для AlexWakeWordService в манифесте.
-            try {
-                startForeground(NOTIFICATION_ID, notification);
-                appendWakeLog(this, "", "Фоновая служба запущена через совместимый режим Android после ошибки typed start: " + typedError.getClass().getSimpleName(), "wake");
-                return true;
-            } catch (Throwable fallbackError) {
-                appendWakeLog(this, "", "Не удалось запустить фоновую службу микрофона: " + typedError.getClass().getSimpleName() + " / " + fallbackError.getClass().getSimpleName(), "wake");
-                stopSelfCleanly();
-                return false;
-            }
+        } catch (Throwable t) {
+            appendWakeLog(this, "", "Не удалось запустить фоновую службу микрофона: " + t.getClass().getSimpleName(), "wake");
+            stopSelfCleanly();
+            return false;
         }
     }
 

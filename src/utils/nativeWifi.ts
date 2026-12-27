@@ -104,7 +104,6 @@ interface NativeWifiBridge {
     callState: string
   ) => void;
   consumePendingCallAction?: () => string;
-  consumePendingWifiPacket?: () => string;
   getLocalIp?: () => string;
   getServerPort?: () => number;
   startServerAndAdvertise?: (deviceJson: string) => boolean;
@@ -780,18 +779,6 @@ export function subscribeNativeWifiEvents(
     }
     previous?.(type, payloadJson, extra);
   };
-  try {
-    const pendingRaw = (window as unknown as { AlexNativeWifi?: NativeWifiBridge })
-      .AlexNativeWifi?.consumePendingWifiPacket?.() ?? '';
-    if (pendingRaw) {
-      const pending = JSON.parse(pendingRaw) as { rawJson?: string; fromIp?: string };
-      if (pending.rawJson) {
-        win.__alexOnWifiEvent('packet', String(pending.rawJson), String(pending.fromIp || ''));
-      }
-    }
-  } catch {
-    // Отложенный входящий звонок может отсутствовать или быть повреждён.
-  }
   return () => {
     win.__alexOnWifiEvent = previous;
   };
