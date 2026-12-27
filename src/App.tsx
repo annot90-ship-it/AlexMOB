@@ -4787,7 +4787,6 @@ export function App() {
                 } else {
                   videoRelayRef.current?.stop();
                   videoRelayRef.current = null;
-                  setRemoteVideoFrame(null);
                   setLocalStream(null);
                 }
               } else {

@@ -77,6 +77,7 @@ export function CallOverlay({
   const [showDeclineReasons, setShowDeclineReasons] = useState(false);
   const [controlsVisible, setControlsVisible] = useState(true);
   const [remoteVideoReady, setRemoteVideoReady] = useState(false);
+  const [remoteFrameFresh, setRemoteFrameFresh] = useState(false);
   const [pipPos, setPipPos] = useState<{ x: number; y: number }>(() => {
     const w = typeof window !== 'undefined' ? window.innerWidth : 390;
     return {
@@ -107,17 +108,26 @@ export function CallOverlay({
 
   const isConnected = call.status === 'connected';
   const isOutgoing = call.status === 'outgoing';
-  const showVideo = isConnected && call.videoEnabled;
-  const hasLocalVideo = Boolean(
-    showVideo && localStream && localStream.getVideoTracks().some((t) => t.readyState === 'live')
-  );
   const hasRemoteVideo = Boolean(
-    showVideo && remoteStream && remoteStream.getVideoTracks().some((t) => t.readyState === 'live')
+    isConnected && remoteStream && remoteStream.getVideoTracks().some((t) => t.readyState === 'live')
   );
-  const hasRemoteFrame = Boolean(showVideo && remoteVideoFrame);
-  const hasAnyRemoteVideo = hasRemoteFrame || hasRemoteVideo;
+  const hasRemoteFrame = Boolean(isConnected && remoteFrameFresh && remoteVideoFrame);
+  const showVideo = isConnected && (call.videoEnabled || hasRemoteVideo || hasRemoteFrame);
+  const hasLocalVideo = Boolean(
+    isConnected && call.videoEnabled && localStream && localStream.getVideoTracks().some((t) => t.readyState === 'live')
+  );
   const isEarpiece = call.audioOutput === 'earpiece';
   const isFrontCamera = call.cameraFacing === 'user';
+
+  useEffect(() => {
+    if (!remoteVideoFrame) {
+      setRemoteFrameFresh(false);
+      return;
+    }
+    setRemoteFrameFresh(true);
+    const timeoutId = window.setTimeout(() => setRemoteFrameFresh(false), 1500);
+    return () => window.clearTimeout(timeoutId);
+  }, [remoteVideoFrame]);
 
   useEffect(() => {
     if (call.status !== 'connected' || !mediaLinked) {
@@ -193,7 +203,7 @@ export function CallOverlay({
     } else {
       localEl.srcObject = null;
     }
-  }, [hasLocalVideo, localStream, hasRemoteVideo, inPipMode]);
+  }, [hasLocalVideo, localStream, hasRemoteVideo, hasRemoteFrame, inPipMode]);
 
   const handlePipPointerDown = (e: PointerEvent<HTMLDivElement>) => {
     e.stopPropagation();
@@ -486,23 +496,13 @@ export function CallOverlay({
               }`}
             />
           </>
-        ) : hasLocalVideo ? (
-          <video
-            ref={localVideoRef}
-            autoPlay
-            muted
-            playsInline
-            poster={TRANSPARENT_POSTER}
-            disablePictureInPicture
-            className={`absolute inset-0 h-full w-full object-cover ${isFrontCamera ? 'scale-x-[-1]' : ''}`}
-          />
         ) : (
           <div className="absolute inset-0 flex flex-col items-center justify-center px-6 text-center">
             <div className="rounded-full bg-white/15 p-3">
               <RobotMascot size="lg" />
             </div>
             <p className="mt-4 max-w-xs text-sm text-white/90">
-              {mediaError || 'Подключаю видеопоток…'}
+              {mediaError || (hasLocalVideo ? 'Ожидаю видео собеседника…' : 'Подключаю видеопоток…')}
             </p>
           </div>
         )
@@ -559,7 +559,7 @@ export function CallOverlay({
 
       {/* Мини-окно своей камеры (формат маленького экрана телефона), перетаскивается пальцем.
           Показывается поверх видео собеседника, по умолчанию — справа сразу под кнопкой громкой связи. */}
-      {showVideo && hasAnyRemoteVideo && hasLocalVideo && (
+      {showVideo && hasLocalVideo && (
         <div
           onPointerDown={handlePipPointerDown}
           onPointerMove={handlePipPointerMove}

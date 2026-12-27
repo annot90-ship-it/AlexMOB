@@ -520,6 +520,9 @@ public final class AlexNativeWifiBridge {
                     nm.cancel(CALL_NOTIFICATION_ID);
                     return;
                 }
+                if (!deviceLocked) {
+                    AlexAccessibilityService.showIncomingCallBanner(peerTitle, statusText, isVideo, peerId);
+                }
             } else {
                 nm.cancel(INCOMING_CALL_NOTIFICATION_ID);
                 AlexAccessibilityService.hideIncomingCallBanner();
