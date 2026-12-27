@@ -122,6 +122,13 @@ public final class AlexWakeWordService extends Service {
                     executePendingUnlockCommand();
                     return;
                 }
+                if (Intent.ACTION_POWER_CONNECTED.equals(action)) {
+                    mainHandler.postDelayed(() -> {
+                        updateNotificationAndWakeLock();
+                        ensureListeningLoop();
+                    }, 1000L);
+                    return;
+                }
                 updateNotificationAndWakeLock();
                 ensureListeningLoop();
             });
