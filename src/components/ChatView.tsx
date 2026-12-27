@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type ChangeEvent, type FormEvent, type PointerEvent as ReactPointerEvent } from 'react';
 import {
+  AlertCircle,
   BookOpen,
   Check,
   CheckCheck,
@@ -33,8 +34,8 @@ import type {
 } from '../types';
 import { formatBytes, formatDuration, formatTimeShort } from '../utils/storage';
 import { ALEX_WIFI_DEFAULT_PORT, ALEX_WIFI_FALLBACK_PORT, buildBrowserCheckUrl } from '../utils/wifiProtocol';
-import { PAIR_REQUEST_RETRY_MS, partitionChatPeers } from '../utils/wifiPairing';
-import type { WifiP2pPeerInfo } from '../utils/nativeWifi';
+import { PAIR_REQUEST_RETRY_MS, formatChatPeerTitle, partitionChatPeers } from '../utils/wifiPairing';
+import { setNativeMediaActive, type WifiP2pPeerInfo } from '../utils/nativeWifi';
 import { RobotMascot } from './RobotMascot';
 import { ToggleSwitch } from './ToggleSwitch';
 
@@ -87,6 +88,7 @@ interface ChatViewProps {
   scanStatusText: string | null;
   openPeerId?: string | null;
   onPeerOpened?: () => void;
+  onActiveThreadChange?: (peerId: string | null) => void;
 }
 
 const POLITENESS_OPTIONS: { id: PolitenessLevel; label: string }[] = [
@@ -146,6 +148,7 @@ export function ChatView({
   scanStatusText,
   openPeerId = null,
   onPeerOpened,
+  onActiveThreadChange,
 }: ChatViewProps) {
   const [selectedPeerId, setSelectedPeerId] = useState<string>(peers[0]?.id ?? '');
   const [mobileShowThread, setMobileShowThread] = useState(false);
@@ -177,6 +180,7 @@ export function ChatView({
   const audioCacheRef = useRef<Map<string, HTMLAudioElement>>(new Map());
   const activeAudioRef = useRef<HTMLAudioElement | null>(null);
   const lastPlayTapRef = useRef<{ id: string; at: number }>({ id: '', at: 0 });
+  const messagesEndRef = useRef<HTMLDivElement | null>(null);
 
   const showVoiceNotice = useCallback((text: string) => {
     setVoiceNotice(text);
@@ -232,6 +236,7 @@ export function ChatView({
       audioCache.clear();
       urls.forEach((url) => URL.revokeObjectURL(url));
       urls.clear();
+      setNativeMediaActive(false);
     };
   }, []);
 
@@ -304,6 +309,21 @@ export function ChatView({
       }
     });
   }, [threadMessages, preloadAudio]);
+
+  useEffect(() => {
+    if (!onActiveThreadChange) return;
+    const isThreadVisible =
+      Boolean(selectedPeer?.id) &&
+      (mobileShowThread || (typeof window !== 'undefined' && window.innerWidth >= 1024));
+    onActiveThreadChange(isThreadVisible ? (selectedPeer?.id ?? null) : null);
+    return () => {
+      onActiveThreadChange(null);
+    };
+  }, [onActiveThreadChange, selectedPeer?.id, mobileShowThread]);
+
+  useEffect(() => {
+    messagesEndRef.current?.scrollIntoView({ behavior: 'smooth', block: 'end' });
+  }, [selectedPeer?.id, threadMessages.length, mobileShowThread]);
 
   const handleOpenPeer = (peerId: string) => {
     setSelectedPeerId(peerId);
@@ -380,7 +400,7 @@ export function ChatView({
         try {
           recorder.stop();
         } catch {
-          // уже остановлен
+          setNativeMediaActive(false);
         }
         if (shouldDiscard && !discard) {
           showVoiceNotice('Удерживайте микрофон, чтобы записать голосовое (до 60 сек).');
@@ -388,6 +408,7 @@ export function ChatView({
         return;
       }
 
+      setNativeMediaActive(false);
       if (shouldDiscard && !discard) {
         showVoiceNotice('Удерживайте микрофон, чтобы записать голосовое (до 60 сек).');
       }
@@ -426,6 +447,7 @@ export function ChatView({
     }, 250);
 
     try {
+      setNativeMediaActive(true);
       if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') {
         throw new Error('Запись недоступна');
       }
@@ -434,6 +456,7 @@ export function ChatView({
       // Пользователь мог отпустить кнопку, пока открывался микрофон.
       if (!isHoldingRef.current) {
         stream.getTracks().forEach((t) => t.stop());
+        setNativeMediaActive(false);
         if (recordTimerRef.current !== null) {
           window.clearInterval(recordTimerRef.current);
           recordTimerRef.current = null;
@@ -453,6 +476,7 @@ export function ChatView({
       };
       recorder.onstop = () => {
         stream.getTracks().forEach((t) => t.stop());
+        setNativeMediaActive(false);
         const elapsedSec = Math.min(
           MAX_VOICE_SECONDS,
           Math.max(1, Math.round((Date.now() - voiceStartedAtRef.current) / 1000))
@@ -492,6 +516,7 @@ export function ChatView({
       recorder.start(250);
       mediaRecorderRef.current = recorder;
     } catch {
+      setNativeMediaActive(false);
       mediaRecorderRef.current = null;
       isHoldingRef.current = false;
       activePointerIdRef.current = null;
@@ -953,7 +978,7 @@ export function ChatView({
                           <div className="min-w-0 flex-1">
                             <div className="flex items-baseline justify-between gap-2">
                               <p className="truncate text-base font-bold text-[#0B2242]">
-                                {peer.assistantName}
+                                {formatChatPeerTitle(peer)}
                               </p>
                               {lastMsg && (
                                 <span className="shrink-0 font-mono text-xs text-[#4A6B94] tabular-nums">
@@ -970,7 +995,7 @@ export function ChatView({
                                 />
                                 <span className="truncate font-medium">
                                   {peer.online ? 'Подключен' : 'Готов к связи'}
-                                  {lastMsg ? ` · ${lastMsg.spokenText}` : ''}
+                                  {lastMsg ? ` · ${lastMsg.rawText || lastMsg.spokenText}` : ''}
                                 </span>
                               </p>
                             ) : (
@@ -1026,7 +1051,7 @@ export function ChatView({
                 <RobotMascot size="sm" />
                 <div className="min-w-0">
                   <p className="truncate text-base font-bold text-[#0B2242]">
-                    {selectedPeer.assistantName}
+                    {formatChatPeerTitle(selectedPeer)}
                   </p>
                   <p className="text-xs font-medium text-[#0E7BFF]">
                     {selectedPeer.online && selectedPeer.allowed
@@ -1358,7 +1383,9 @@ export function ChatView({
                                 className="mb-1.5 w-full min-w-[220px]"
                               />
                             )}
-                            <p className="leading-snug">{msg.spokenText}</p>
+                            <p className="leading-snug whitespace-pre-wrap break-words">
+                              {msg.rawText || msg.spokenText}
+                            </p>
                             {msg.attachment && (
                               <div className="mt-1 space-y-1">
                                 <div className="flex items-center justify-between gap-2 text-xs text-[#4A6B94]">
@@ -1410,15 +1437,30 @@ export function ChatView({
                             </span>
                           )}
                           <span>{formatTimeShort(msg.timestamp)}</span>
-                          {isMine && msg.delivered && (
+                          {isMine && msg.deliveryError ? (
+                            <span
+                              title={msg.deliveryError}
+                              className="inline-flex items-center gap-0.5 text-[#DC2626]"
+                            >
+                              <AlertCircle className="h-3.5 w-3.5" />
+                            </span>
+                          ) : isMine && msg.delivered ? (
                             <CheckCheck className="h-3.5 w-3.5 text-[#0E7BFF]" />
+                          ) : (
+                            isMine && <Check className="h-3.5 w-3.5 text-[#7890AE]" />
                           )}
                         </div>
+                        {isMine && msg.deliveryError && (
+                          <p className="mt-1 text-[11px] font-medium text-[#DC2626]">
+                            Не доставлено: {msg.deliveryError}
+                          </p>
+                        )}
                       </div>
                     </div>
                   );
                 })
               )}
+              <div ref={messagesEndRef} />
             </div>
 
             {voiceNotice && (

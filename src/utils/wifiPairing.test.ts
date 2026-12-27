@@ -8,6 +8,9 @@ import {
   canSendPairRequest,
   ensureUniqueDeviceIds,
   findMatchingPendingRequest,
+  findPeerForIncomingPacket,
+  formatCallSpeakerName,
+  formatChatPeerTitle,
   partitionChatPeers,
   resolveRemotePeerId,
   type PendingPairRequest,
@@ -214,5 +217,47 @@ describe('wifiPairing', () => {
       }),
       'device-phone-b'
     );
+  });
+
+  it('formats chat peer titles as Помощник (Владелец) and avoids duplicating matching names', () => {
+    assert.equal(
+      formatChatPeerTitle({ assistantName: 'Жарвис', ownerName: 'Виталик' }),
+      'Жарвис (Виталик)'
+    );
+    assert.equal(
+      formatChatPeerTitle({ assistantName: 'Алекс', ownerName: '' }),
+      'Алекс'
+    );
+    assert.equal(
+      formatChatPeerTitle({ assistantName: 'Алекс', ownerName: 'алекс' }),
+      'Алекс'
+    );
+  });
+
+  it('prefers owner name for call announcements with assistant fallback', () => {
+    assert.equal(
+      formatCallSpeakerName({ assistantName: 'Жарвис', ownerName: 'Виталик' }),
+      'Виталик'
+    );
+    assert.equal(
+      formatCallSpeakerName({ assistantName: 'Жарвис', ownerName: '   ' }),
+      'Жарвис'
+    );
+    assert.equal(
+      formatCallSpeakerName({ assistantName: '', ownerName: '' }),
+      'Собеседник'
+    );
+  });
+
+  it('finds incoming packet peer by exact ID or fallback IP when ID changed', () => {
+    const peerA = makePeer({ id: 'real-b', ip: '192.168.0.105' });
+    const peerB = makePeer({ id: 'peer-192.168.0.104-8089', ip: '192.168.0.104' });
+
+    assert.equal(findPeerForIncomingPacket([peerA, peerB], 'real-b', '192.168.0.99'), peerA);
+    assert.equal(
+      findPeerForIncomingPacket([peerA, peerB], 'upgraded-device-id', '192.168.0.104'),
+      peerB
+    );
+    assert.equal(findPeerForIncomingPacket([peerA, peerB], 'unknown', '192.168.0.250'), undefined);
   });
 });

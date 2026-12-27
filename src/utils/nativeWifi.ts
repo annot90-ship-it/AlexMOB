@@ -53,6 +53,8 @@ export type NativeWifiEvent =
   | { type: 'p2p_state'; state: WifiP2pStateInfo }
   | { type: 'p2p_connected'; state: WifiP2pStateInfo }
   | { type: 'packet'; rawJson: string; fromIp: string }
+  | { type: 'packet_result'; packetId: string; ok: boolean; error?: string; peerIp: string }
+  | { type: 'open_chat'; peerId: string }
   | { type: 'file_send_start'; info: WifiFileTransferInfo }
   | { type: 'file_progress'; progress: WifiFileProgressInfo }
   | { type: 'file_sent'; info: WifiFileTransferInfo }
@@ -62,6 +64,9 @@ export type NativeWifiEvent =
 
 interface NativeWifiBridge {
   isAvailable?: () => boolean;
+  isAppInForeground?: () => boolean;
+  setMediaActive?: (active: boolean) => void;
+  showIncomingNotification?: (title: string, body: string, peerId: string) => void;
   getLocalIp?: () => string;
   getServerPort?: () => number;
   startServerAndAdvertise?: (deviceJson: string) => boolean;
@@ -96,6 +101,34 @@ export function isNativeWifiAvailable(): boolean {
     return typeof bridge.isAvailable === 'function' ? Boolean(bridge.isAvailable()) : true;
   } catch {
     return false;
+  }
+}
+
+export function isNativeAppInForeground(): boolean {
+  const bridge = getNativeWifiBridge();
+  if (!bridge?.isAppInForeground) {
+    return typeof document !== 'undefined' ? document.visibilityState === 'visible' : true;
+  }
+  try {
+    return Boolean(bridge.isAppInForeground());
+  } catch {
+    return typeof document !== 'undefined' ? document.visibilityState === 'visible' : true;
+  }
+}
+
+export function setNativeMediaActive(active: boolean): void {
+  try {
+    getNativeWifiBridge()?.setMediaActive?.(active);
+  } catch {
+    // В браузере фоновая служба не запущена.
+  }
+}
+
+export function showNativeChatNotification(title: string, body: string, peerId: string): void {
+  try {
+    getNativeWifiBridge()?.showIncomingNotification?.(title, body, peerId);
+  } catch {
+    // В браузере нативные уведомления недоступны.
   }
 }
 
@@ -358,6 +391,23 @@ export function subscribeNativeWifiEvents(
         });
       } else if (type === 'packet' && payloadJson) {
         listener({ type: 'packet', rawJson: payloadJson, fromIp: extra });
+      } else if (type === 'packet_result' && payloadJson) {
+        const parsed = JSON.parse(payloadJson) as {
+          packetId?: string;
+          ok?: boolean;
+          error?: string;
+        };
+        if (parsed && parsed.packetId) {
+          listener({
+            type: 'packet_result',
+            packetId: String(parsed.packetId),
+            ok: Boolean(parsed.ok),
+            error: parsed.error ? String(parsed.error) : undefined,
+            peerIp: extra,
+          });
+        }
+      } else if (type === 'open_chat' && payloadJson) {
+        listener({ type: 'open_chat', peerId: payloadJson });
       } else if (
         (type === 'file_send_start' || type === 'file_sent' || type === 'file_received') &&
         payloadJson

@@ -1096,3 +1096,14 @@ Workflow `.github/workflows/build-golden-dialogue-library.yml` скачивае�
 - **Нативный мост (`android-native/AlexNativeWifiBridge.java`):** в `connectManual()` уточнён статус: «Канал Wi-Fi открыт: IP:порт. Нажмите «Запросить» у помощника ниже.».
 - **Версия:** `0.20.5` (`package.json`, `src/utils/wifiProtocol.ts`, `src/utils/wifiProtocol.test.ts`).
 - **Проверки:** 17/17 unit-тестов, `vite build`, `tsc --noEmit`, лексер Java-скобок (`0/0/0`). Проверить вживую на двух Android-телефонах после сборки APK `0.20.5`.
+
+## Текущее состояние и точка продолжения — версия 0.20.6 (2026-12-27)
+
+- **Чат и уведомления (`src/utils/wifiPairing.ts`, `src/components/ChatView.tsx`, `src/App.tsx`, `android-native/AlexNativeWifiBridge.java`, `android-native/MainActivity.java`):**
+  - В шапке и списке чатов отображается `Помощник (Владелец)` (`formatChatPeerTitle`); пузыри и превью показывают чистый `rawText` без префикса имени владельца.
+  - Входящие пакеты сопоставляются через `findPeerForIncomingPacket()` (ID или запасной IP); добавлены дедупликация, автопрокрутка, звуковой сигнал при входящем и реальное подтверждение доставки `packet_result` (`delivered` / `deliveryError`).
+  - Настроен Android-канал уведомлений `alex_chat_messages` (`IMPORTANCE_HIGH`, переход в чат по нажатию через `EXTRA_OPEN_CHAT_PEER_ID` / `open_chat`).
+- **Микрофон и голосовые заметки (`android-native/AlexNativeSpeechBridge.java`, `src/components/ChatView.tsx`, `src/App.tsx`):** `externalMediaActive` приостанавливает фоновый отклик на время записи и звонков; небольшие голосовые заметки сохраняются как `data:` URL.
+- **WebRTC-звонки (`src/utils/wifiRtc.ts`, `src/components/CallOverlay.tsx`, `src/App.tsx`, `android-native/MainActivity.java`):** разделены экраны `outgoing` («Звоню…», «Завершить») и `ringing_incoming` («Ответить» / «Отклонить»), исправлена озвучка по имени владельца (`formatCallSpeakerName`) и `caller`/`callee`, убран дублирующий захват камеры, добавлены `<audio>` для собеседника, `setMediaPlaybackRequiresUserGesture(false)`, живое включение видео и смена камеры через `replaceTrack()`.
+- **Версия:** `0.20.6` (`package.json`, `src/utils/wifiProtocol.ts`, `src/utils/wifiProtocol.test.ts`).
+- **Проверки:** 20/20 unit-тестов, лексер Java-скобок (`0/0/0`), `vite build`, `tsc --noEmit`, Playwright (`390×844`, 0 ошибок). Проверить живой обмен, звонки, голосовые заметки и фоновые уведомления на двух телефонах после пересборки APK `0.20.6`.

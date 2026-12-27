@@ -942,3 +942,19 @@
   4. **`android-native/AlexNativeWifiBridge.java`:** текст статуса в `connectManual()` уточнён на «Канал Wi-Fi открыт: IP:порт. Нажмите «Запросить» у помощника ниже.», чтобы не путать открытый порт с уже подтверждённым подключением.
   5. Версия обновлена до **`0.20.5`** (`package.json`, `src/utils/wifiProtocol.ts`, `src/utils/wifiProtocol.test.ts`).
 - **Проверки и честные ограничения:** пройдены 17/17 unit-тестов (`npx tsx --test src/utils/*.test.ts`), `vite build`, `tsc --noEmit` и лексер Java-скобок `AlexNativeWifiBridge.java` (`0/0/0`). Живой обмен между двумя телефонами (в том числе при активном VPN на одном из устройств) нужно проверить после пересборки Android APK `0.20.5`.
+
+## Версия 0.20.6 — чистый чат, доставка и уведомления, голосовые заметки и WebRTC-звонки (2026-12-27)
+
+- **Что исправлено:**
+  1. **Оформление чата (`src/utils/wifiPairing.ts`, `src/components/ChatView.tsx`, `src/App.tsx`):** заголовок в шапке и списке показывает `Помощник (Владелец)` (`formatChatPeerTitle`, без дублирования при совпадении имён). В пузырях сообщений и превью убрана приписка имени владельца — выводится чистый текст `rawText`.
+  2. **Доставка в реальном времени, прокрутка и фоновые уведомления (`android-native/AlexNativeWifiBridge.java`, `android-native/MainActivity.java`, `src/utils/nativeWifi.ts`, `src/types.ts`, `src/App.tsx`, `src/components/ChatView.tsx`):**
+     - Добавлен поиск собеседника по ID или запасной по IP (`findPeerForIncomingPacket`) и снято излишне строгое отбрасывание сообщений у уже разрешённых собеседников при рассинхроне `pairStatus`.
+     - Введена дедупликация входящих сообщений, автопрокрутка к последнему сообщению, звуковой сигнал при входящем и реальное подтверждение доставки TCP (`packet_result`: `delivered` / `deliveryError` вместо фиктивных галочек).
+     - Добавлены нативные уведомления Android 8+ (канал `alex_chat_messages`, звук и вибрация, открытие нужного чата по нажатию через `EXTRA_OPEN_CHAT_PEER_ID` / событие `open_chat`).
+  3. **Голосовые заметки (`android-native/AlexNativeSpeechBridge.java`, `src/components/ChatView.tsx`, `src/App.tsx`):** добавлен флаг `externalMediaActive`, чтобы фоновый отклик `AlexWakeWordService` уступал микрофон на время записи и звонка. Входящие небольшие голосовые заметки сохраняются как `data:` URL; добавлена проверка размера и отображение реальной ошибки доставки.
+  4. **WebRTC аудио- и видеозвонки (`src/utils/wifiRtc.ts`, `src/components/CallOverlay.tsx`, `src/App.tsx`, `android-native/MainActivity.java`):**
+     - Разделены экраны исходящего вызова («Звоню…», одна кнопка «Завершить») и входящего («Ответить» / «Отклонить»); исправлена путаница `caller`/`callee` при входящем звонке.
+     - Озвучка входящих и исходящих звонков использует имя владельца (`formatCallSpeakerName`, с откатом на имя помощника).
+     - Убран дублирующий захват камеры в `CallOverlay.tsx`, добавлен выделенный `<audio autoPlay playsInline />` для голоса собеседника, `setMediaPlaybackRequiresUserGesture(false)` в `MainActivity.java`, fallback для `ontrack` без `streams[0]`, эхоподавление/шумоподавление, живое включение видео с ренегоциацией `offer` и переключение камеры через `replaceTrack()`.
+  5. **Версия и тесты:** версия обновлена до **`0.20.6`** (`package.json`, `src/utils/wifiProtocol.ts`, `src/utils/wifiProtocol.test.ts`); удалён неиспользуемый импорт `formatPoliteMessage` в `src/App.tsx`; добавлены 3 unit-теста в `src/utils/wifiPairing.test.ts`.
+- **Проверки и честные ограничения:** пройдены 20/20 unit-тестов, лексер Java-скобок (`0/0/0`) на `MainActivity.java`, `AlexNativeSpeechBridge.java` и `AlexNativeWifiBridge.java`, `vite build`, `tsc --noEmit` и Playwright-проверка (`390×844`: заголовок `Жарвис (Виталик)`, чистый текст сообщений без имени владельца, индикатор ошибки доставки, 0 ошибок консоли). Реальный WebRTC звук/видео, голосовые заметки и фоновые уведомления нужно проверить на двух Android-телефонах после пересборки APK `0.20.6`.

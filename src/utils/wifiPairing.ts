@@ -115,6 +115,49 @@ export function resolveRemotePeerId(params: {
   return null;
 }
 
+/**
+ * Заголовок в шапке и списке чатов: «Помощник (Владелец)».
+ */
+export function formatChatPeerTitle(
+  peer: Pick<DeviceProfile, 'assistantName' | 'ownerName'>
+): string {
+  const assistant = peer.assistantName.trim() || 'Алекс';
+  const owner = peer.ownerName.trim();
+  if (!owner || owner.toLowerCase() === assistant.toLowerCase()) {
+    return assistant;
+  }
+  return `${assistant} (${owner})`;
+}
+
+/**
+ * Имя для озвучки звонков и уведомлений: приоритет у имени владельца.
+ */
+export function formatCallSpeakerName(
+  peer: Pick<DeviceProfile, 'assistantName' | 'ownerName'>
+): string {
+  return peer.ownerName.trim() || peer.assistantName.trim() || 'Собеседник';
+}
+
+/**
+ * Находит собеседника для входящего пакета по ID, а если ID обновился/был временным — по IP.
+ */
+export function findPeerForIncomingPacket(
+  peers: DeviceProfile[],
+  senderId: string,
+  fromIp?: string
+): DeviceProfile | undefined {
+  const cleanId = senderId.trim();
+  if (cleanId) {
+    const byId = peers.find((peer) => peer.id === cleanId);
+    if (byId) return byId;
+  }
+  const cleanIp = (fromIp ?? '').trim();
+  if (cleanIp) {
+    return peers.find((peer) => peer.ip === cleanIp);
+  }
+  return undefined;
+}
+
 export function isPairedOrContactPeer(peer: DeviceProfile): boolean {
   return !peer.isNativePeer || peer.allowed || peer.pairStatus === 'paired';
 }

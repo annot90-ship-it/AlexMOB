@@ -10,11 +10,17 @@ import android.view.WindowManager;
 import com.getcapacitor.BridgeActivity;
 
 public class MainActivity extends BridgeActivity {
+    public static final String EXTRA_OPEN_CHAT_PEER_ID = "alex_open_chat_peer_id";
     private static volatile boolean activityAlive = false;
+    private static volatile boolean activityResumed = false;
     private AlexNativeTtsBridge ttsBridge;
 
     public static boolean isActivityAlive() {
         return activityAlive;
+    }
+
+    public static boolean isActivityResumed() {
+        return activityResumed;
     }
     private AlexNativeSpeechBridge speechBridge;
     private AlexNativeAppsBridge appsBridge;
@@ -43,6 +49,7 @@ public class MainActivity extends BridgeActivity {
             wakeBridge = new AlexNativeWakeBridge(this, this.bridge.getWebView());
             wifiBridge = new AlexNativeWifiBridge(this, this.bridge.getWebView());
 
+            this.bridge.getWebView().getSettings().setMediaPlaybackRequiresUserGesture(false);
             this.bridge.getWebView().addJavascriptInterface(ttsBridge, "AlexNativeTTS");
             this.bridge.getWebView().addJavascriptInterface(speechBridge, "AlexNativeSpeech");
             this.bridge.getWebView().addJavascriptInterface(appsBridge, "AlexNativeApps");
@@ -59,8 +66,15 @@ public class MainActivity extends BridgeActivity {
     public void onResume() {
         super.onResume();
         activityAlive = true;
+        activityResumed = true;
         AlexAccessibilityService.setTaskDismissed(false);
         AlexAccessibilityService.requestOverlaySync();
+    }
+
+    @Override
+    public void onPause() {
+        activityResumed = false;
+        super.onPause();
     }
 
     @Override
@@ -75,6 +89,19 @@ public class MainActivity extends BridgeActivity {
 
     private void handleWakeIntent(Intent intent) {
         if (intent == null) return;
+        String openChatPeerId = intent.getStringExtra(EXTRA_OPEN_CHAT_PEER_ID);
+        if (openChatPeerId != null && !openChatPeerId.trim().isEmpty()) {
+            intent.removeExtra(EXTRA_OPEN_CHAT_PEER_ID);
+            final String targetPeerId = openChatPeerId.trim();
+            getWindow().getDecorView().postDelayed(
+                    () -> {
+                        if (wifiBridge != null) {
+                            wifiBridge.dispatchOpenChat(targetPeerId);
+                        }
+                    },
+                    450L
+            );
+        }
         boolean trigger = intent.getBooleanExtra(AlexWakeWordService.EXTRA_WAKE_TRIGGER, false);
         boolean dismissKeyguard = intent.getBooleanExtra(AlexWakeWordService.EXTRA_DISMISS_KEYGUARD, false);
         String command = intent.getStringExtra(AlexWakeWordService.EXTRA_WAKE_COMMAND);
@@ -162,6 +189,8 @@ public class MainActivity extends BridgeActivity {
     @Override
     public void onDestroy() {
         activityAlive = false;
+        activityResumed = false;
+        AlexNativeSpeechBridge.setExternalMediaActive(false);
         AlexAccessibilityService.requestOverlaySync();
         if (speechBridge != null) {
             speechBridge.release();

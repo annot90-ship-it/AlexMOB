@@ -12,7 +12,9 @@ export type RtcSignalPayload =
 export interface LocalWifiRtcCallbacks {
   onSignal: (signal: RtcSignalPayload) => void;
   onRemoteStream: (stream: MediaStream) => void;
+  onLocalStream?: (stream: MediaStream | null) => void;
   onConnectionStateChange?: (state: RTCPeerConnectionState) => void;
+  onError?: (message: string) => void;
 }
 
 export function isWebRtcAvailable(): boolean {
@@ -26,6 +28,7 @@ export function isWebRtcAvailable(): boolean {
 export class LocalWifiRtcSession {
   private pc: RTCPeerConnection | null = null;
   private localStream: MediaStream | null = null;
+  private remoteStream: MediaStream | null = null;
   private callId: string;
   private callbacks: LocalWifiRtcCallbacks;
   private pendingCandidates: RTCIceCandidateInit[] = [];
@@ -50,10 +53,20 @@ export class LocalWifiRtcSession {
       }
     };
     pc.ontrack = (ev) => {
-      const stream = ev.streams?.[0];
-      if (stream && !this.closed) {
-        this.callbacks.onRemoteStream(stream);
+      if (this.closed) return;
+      const incoming = ev.streams?.[0];
+      if (incoming) {
+        this.remoteStream = incoming;
+        this.callbacks.onRemoteStream(incoming);
+        return;
       }
+      if (!this.remoteStream) {
+        this.remoteStream = new MediaStream();
+      }
+      if (!this.remoteStream.getTracks().some((t) => t.id === ev.track.id)) {
+        this.remoteStream.addTrack(ev.track);
+      }
+      this.callbacks.onRemoteStream(new MediaStream(this.remoteStream.getTracks()));
     };
     pc.onconnectionstatechange = () => {
       if (!this.closed) {
@@ -64,12 +77,22 @@ export class LocalWifiRtcSession {
     return pc;
   }
 
-  async attachLocalMedia(includeVideo: boolean): Promise<MediaStream | null> {
-    if (!isWebRtcAvailable()) return null;
+  async attachLocalMedia(
+    includeVideo: boolean,
+    facingMode: 'user' | 'environment' = 'user'
+  ): Promise<MediaStream | null> {
+    if (!isWebRtcAvailable()) {
+      this.callbacks.onError?.('На этом устройстве недоступны микрофон или камера для звонка.');
+      return null;
+    }
     try {
       const stream = await navigator.mediaDevices.getUserMedia({
-        audio: true,
-        video: includeVideo ? { facingMode: { ideal: 'user' } } : false,
+        audio: {
+          echoCancellation: true,
+          noiseSuppression: true,
+          autoGainControl: true,
+        },
+        video: includeVideo ? { facingMode: { ideal: facingMode } } : false,
       });
       if (this.closed) {
         stream.getTracks().forEach((t) => t.stop());
@@ -78,21 +101,30 @@ export class LocalWifiRtcSession {
       this.localStream = stream;
       const pc = this.ensurePeerConnection();
       stream.getTracks().forEach((track) => pc.addTrack(track, stream));
+      this.callbacks.onLocalStream?.(stream);
       return stream;
     } catch {
+      this.callbacks.onError?.(
+        includeVideo
+          ? 'Не удалось включить микрофон или камеру. Проверьте разрешения приложения.'
+          : 'Не удалось включить микрофон. Проверьте разрешения приложения.'
+      );
       return null;
     }
   }
 
-  async createOffer(includeVideo: boolean): Promise<void> {
+  async createOffer(
+    includeVideo: boolean,
+    facingMode: 'user' | 'environment' = 'user'
+  ): Promise<void> {
     const pc = this.ensurePeerConnection();
     if (!this.localStream) {
-      await this.attachLocalMedia(includeVideo);
+      await this.attachLocalMedia(includeVideo, facingMode);
     }
     if (this.closed) return;
     const offer = await pc.createOffer({
       offerToReceiveAudio: true,
-      offerToReceiveVideo: includeVideo,
+      offerToReceiveVideo: true,
     });
     await pc.setLocalDescription(offer);
     if (offer.sdp && !this.closed) {
@@ -105,7 +137,10 @@ export class LocalWifiRtcSession {
     }
   }
 
-  async handleSignal(signal: RtcSignalPayload): Promise<void> {
+  async handleSignal(
+    signal: RtcSignalPayload,
+    facingMode: 'user' | 'environment' = 'user'
+  ): Promise<void> {
     if (this.closed) return;
     const pc = this.ensurePeerConnection();
 
@@ -113,7 +148,7 @@ export class LocalWifiRtcSession {
       await pc.setRemoteDescription({ type: 'offer', sdp: signal.sdp });
       await this.flushCandidates();
       if (!this.localStream) {
-        await this.attachLocalMedia(signal.hasVideo);
+        await this.attachLocalMedia(signal.hasVideo, facingMode);
       }
       if (this.closed) return;
       const answer = await pc.createAnswer();
@@ -166,10 +201,82 @@ export class LocalWifiRtcSession {
     });
   }
 
-  setVideoEnabled(enabled: boolean): void {
-    this.localStream?.getVideoTracks().forEach((t) => {
-      t.enabled = enabled;
-    });
+  async setVideoEnabled(
+    enabled: boolean,
+    facingMode: 'user' | 'environment' = 'user'
+  ): Promise<void> {
+    if (this.closed) return;
+    const existingVideoTracks = this.localStream?.getVideoTracks() ?? [];
+    if (existingVideoTracks.length > 0) {
+      existingVideoTracks.forEach((t) => {
+        t.enabled = enabled;
+      });
+      return;
+    }
+    if (!enabled || !isWebRtcAvailable()) return;
+    try {
+      const videoMedia = await navigator.mediaDevices.getUserMedia({
+        video: { facingMode: { ideal: facingMode } },
+        audio: false,
+      });
+      if (this.closed) {
+        videoMedia.getTracks().forEach((t) => t.stop());
+        return;
+      }
+      const videoTrack = videoMedia.getVideoTracks()[0];
+      if (!videoTrack) return;
+      if (!this.localStream) {
+        this.localStream = new MediaStream();
+      }
+      this.localStream.addTrack(videoTrack);
+      const pc = this.ensurePeerConnection();
+      pc.addTrack(videoTrack, this.localStream);
+      this.callbacks.onLocalStream?.(new MediaStream(this.localStream.getTracks()));
+      const offer = await pc.createOffer({
+        offerToReceiveAudio: true,
+        offerToReceiveVideo: true,
+      });
+      await pc.setLocalDescription(offer);
+      if (offer.sdp && !this.closed) {
+        this.callbacks.onSignal({
+          callId: this.callId,
+          signalType: 'offer',
+          sdp: offer.sdp,
+          hasVideo: true,
+        });
+      }
+    } catch {
+      this.callbacks.onError?.('Не удалось включить камеру во время звонка.');
+    }
+  }
+
+  async switchCameraFacing(facingMode: 'user' | 'environment'): Promise<void> {
+    if (this.closed || !isWebRtcAvailable() || !this.localStream) return;
+    const oldTrack = this.localStream.getVideoTracks()[0];
+    if (!oldTrack) return;
+    try {
+      const nextMedia = await navigator.mediaDevices.getUserMedia({
+        video: { facingMode: { ideal: facingMode } },
+        audio: false,
+      });
+      if (this.closed) {
+        nextMedia.getTracks().forEach((t) => t.stop());
+        return;
+      }
+      const newTrack = nextMedia.getVideoTracks()[0];
+      if (!newTrack) return;
+      const pc = this.pc;
+      const sender = pc?.getSenders().find((s) => s.track?.kind === 'video');
+      if (sender) {
+        await sender.replaceTrack(newTrack);
+      }
+      this.localStream.removeTrack(oldTrack);
+      oldTrack.stop();
+      this.localStream.addTrack(newTrack);
+      this.callbacks.onLocalStream?.(new MediaStream(this.localStream.getTracks()));
+    } catch {
+      this.callbacks.onError?.('Не удалось переключить камеру.');
+    }
   }
 
   close(): void {
@@ -180,6 +287,8 @@ export class LocalWifiRtcSession {
       this.localStream.getTracks().forEach((t) => t.stop());
       this.localStream = null;
     }
+    this.remoteStream = null;
+    this.callbacks.onLocalStream?.(null);
     if (this.pc) {
       try {
         this.pc.close();

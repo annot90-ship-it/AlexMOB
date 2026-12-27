@@ -31,6 +31,7 @@ public class AlexNativeSpeechBridge {
     private static final long BUSY_RETRY_DELAY_MS = 450L;
 
     private static volatile boolean foregroundListening = false;
+    private static volatile boolean externalMediaActive = false;
     private final Activity activity;
     private final WebView webView;
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
@@ -41,7 +42,14 @@ public class AlexNativeSpeechBridge {
     private boolean retriedAfterBusy = false;
 
     public static boolean isForegroundListening() {
-        return foregroundListening;
+        return foregroundListening || externalMediaActive;
+    }
+
+    public static void setExternalMediaActive(boolean active) {
+        externalMediaActive = active;
+        if (active) {
+            AlexWakeWordService.pauseForExternalListening();
+        }
     }
 
     public AlexNativeSpeechBridge(Activity activity, WebView webView) {

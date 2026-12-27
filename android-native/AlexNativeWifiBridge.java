@@ -2,6 +2,10 @@ package com.alexmob.assistant;
 
 import android.Manifest;
 import android.app.Activity;
+import android.app.Notification;
+import android.app.NotificationChannel;
+import android.app.NotificationManager;
+import android.app.PendingIntent;
 import android.content.BroadcastReceiver;
 import android.content.ContentResolver;
 import android.content.Context;
@@ -9,6 +13,8 @@ import android.content.Intent;
 import android.content.IntentFilter;
 import android.content.pm.PackageManager;
 import android.database.Cursor;
+import android.media.AudioAttributes;
+import android.media.RingtoneManager;
 import android.net.ConnectivityManager;
 import android.net.Network;
 import android.net.NetworkCapabilities;
@@ -34,6 +40,7 @@ import android.webkit.JavascriptInterface;
 import android.webkit.WebView;
 
 import androidx.core.app.ActivityCompat;
+import androidx.core.app.NotificationCompat;
 import androidx.core.content.ContextCompat;
 import androidx.core.content.FileProvider;
 
@@ -105,6 +112,7 @@ public final class AlexNativeWifiBridge {
     private static final long PROGRESS_THROTTLE_MS = 350L;
     private static final int REQ_PICK_WIFI_FILE = 47381;
     private static final int REQ_WIFI_PERMISSIONS = 47382;
+    private static final String CHAT_NOTIFICATION_CHANNEL_ID = "alex_chat_messages";
 
     private final WeakReference<Activity> activityRef;
     private final WeakReference<WebView> webViewRef;
@@ -170,6 +178,93 @@ public final class AlexNativeWifiBridge {
     @JavascriptInterface
     public boolean isAvailable() {
         return true;
+    }
+
+    @JavascriptInterface
+    public boolean isAppInForeground() {
+        return MainActivity.isActivityResumed();
+    }
+
+    @JavascriptInterface
+    public void setMediaActive(boolean active) {
+        AlexNativeSpeechBridge.setExternalMediaActive(active);
+    }
+
+    @JavascriptInterface
+    public void showIncomingNotification(String title, String body, String peerId) {
+        Activity activity = activityRef.get();
+        if (activity == null) return;
+        try {
+            Context ctx = activity.getApplicationContext();
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
+                    && ContextCompat.checkSelfPermission(ctx, Manifest.permission.POST_NOTIFICATIONS)
+                    != PackageManager.PERMISSION_GRANTED) {
+                return;
+            }
+            NotificationManager nm = (NotificationManager) ctx.getSystemService(Context.NOTIFICATION_SERVICE);
+            if (nm == null) return;
+
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                NotificationChannel existing = nm.getNotificationChannel(CHAT_NOTIFICATION_CHANNEL_ID);
+                if (existing == null) {
+                    NotificationChannel ch = new NotificationChannel(
+                            CHAT_NOTIFICATION_CHANNEL_ID,
+                            "Сообщения и звонки в чате",
+                            NotificationManager.IMPORTANCE_HIGH
+                    );
+                    ch.setDescription("Уведомления о входящих сообщениях, голосовых и звонках по Wi-Fi");
+                    Uri soundUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION);
+                    ch.setSound(
+                            soundUri,
+                            new AudioAttributes.Builder()
+                                    .setUsage(AudioAttributes.USAGE_NOTIFICATION)
+                                    .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                                    .build()
+                    );
+                    ch.enableVibration(true);
+                    nm.createNotificationChannel(ch);
+                }
+            }
+
+            Intent openIntent = new Intent(ctx, MainActivity.class);
+            openIntent.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+            if (peerId != null && !peerId.trim().isEmpty()) {
+                openIntent.putExtra(MainActivity.EXTRA_OPEN_CHAT_PEER_ID, peerId.trim());
+            }
+            int flags = PendingIntent.FLAG_UPDATE_CURRENT;
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                flags |= PendingIntent.FLAG_IMMUTABLE;
+            }
+            PendingIntent pi = PendingIntent.getActivity(ctx, (peerId != null ? peerId.hashCode() : 101), openIntent, flags);
+
+            String safeTitle = (title != null && !title.trim().isEmpty()) ? title.trim() : "Новое сообщение";
+            String safeBody = (body != null && !body.trim().isEmpty()) ? body.trim() : "Откройте чат";
+            int icon = ctx.getApplicationInfo().icon != 0
+                    ? ctx.getApplicationInfo().icon
+                    : android.R.drawable.stat_notify_chat;
+
+            Notification notification = new NotificationCompat.Builder(ctx, CHAT_NOTIFICATION_CHANNEL_ID)
+                    .setSmallIcon(icon)
+                    .setContentTitle(safeTitle)
+                    .setContentText(safeBody)
+                    .setStyle(new NotificationCompat.BigTextStyle().bigText(safeBody))
+                    .setPriority(NotificationCompat.PRIORITY_HIGH)
+                    .setCategory(NotificationCompat.CATEGORY_MESSAGE)
+                    .setDefaults(NotificationCompat.DEFAULT_SOUND | NotificationCompat.DEFAULT_VIBRATE)
+                    .setAutoCancel(true)
+                    .setContentIntent(pi)
+                    .build();
+
+            int notifId = 51000 + Math.abs((peerId != null ? peerId.hashCode() : 0) % 5000);
+            nm.notify(notifId, notification);
+        } catch (Throwable t) {
+            Log.w(TAG, "Не удалось показать уведомление чата", t);
+        }
+    }
+
+    public void dispatchOpenChat(String peerId) {
+        if (peerId == null || peerId.trim().isEmpty()) return;
+        dispatchEvent("open_chat", peerId.trim(), "");
     }
 
     @JavascriptInterface
@@ -500,21 +595,48 @@ public final class AlexNativeWifiBridge {
             return false;
         }
         final String line = packetJson.replace("\r", "").replace("\n", "");
+        String extractedPacketId = "";
+        try {
+            JSONObject meta = new JSONObject(line);
+            extractedPacketId = meta.optString("packetId", "");
+        } catch (Throwable ignored) {
+        }
+        final String trackingId = extractedPacketId;
         executor.execute(() -> {
             Socket socket = null;
             boolean vpn = isVpnActive();
             try {
                 socket = openConnectedSocket(cleanIp, port, CONNECT_TIMEOUT_MS);
-                socket.setSoTimeout(READ_TIMEOUT_MS);
+                socket.setSoTimeout(line.length() > 65536 ? STREAM_IO_TIMEOUT_MS : READ_TIMEOUT_MS);
                 BufferedWriter writer = new BufferedWriter(new OutputStreamWriter(socket.getOutputStream(), StandardCharsets.UTF_8));
                 writer.write(line);
                 writer.write('\n');
                 writer.flush();
 
                 BufferedReader reader = new BufferedReader(new InputStreamReader(socket.getInputStream(), StandardCharsets.UTF_8));
-                reader.readLine();
+                String ack = reader.readLine();
+                if (ack == null || ack.trim().isEmpty()) {
+                    throw new IllegalStateException("Собеседник не подтвердил получение пакета");
+                }
+                if (!trackingId.isEmpty()) {
+                    JSONObject res = new JSONObject();
+                    res.put("packetId", trackingId);
+                    res.put("ok", true);
+                    dispatchEvent("packet_result", res.toString(), cleanIp);
+                }
             } catch (Throwable t) {
-                dispatchEvent("error", "Ошибка отправки по Wi-Fi (" + cleanIp + "): " + describeNetworkError(t, vpn), cleanIp);
+                String errMsg = describeNetworkError(t, vpn);
+                if (!trackingId.isEmpty()) {
+                    try {
+                        JSONObject res = new JSONObject();
+                        res.put("packetId", trackingId);
+                        res.put("ok", false);
+                        res.put("error", errMsg);
+                        dispatchEvent("packet_result", res.toString(), cleanIp);
+                    } catch (Throwable ignored) {
+                    }
+                }
+                dispatchEvent("error", "Ошибка отправки по Wi-Fi (" + cleanIp + "): " + errMsg, cleanIp);
             } finally {
                 closeQuietly(socket);
             }

@@ -102,6 +102,7 @@ export interface ChatMessage {
   politeness: PolitenessLevel;
   timestamp: number;
   delivered: boolean;
+  deliveryError?: string;
   announced: boolean;
   protocolVersion?: number;
   attachment?: MediaAttachment;

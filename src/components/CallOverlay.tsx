@@ -19,7 +19,10 @@ interface CallOverlayProps {
   call: ActiveCall;
   caller: DeviceProfile;
   callee: DeviceProfile;
+  localStream?: MediaStream | null;
   remoteStream?: MediaStream | null;
+  connectionState?: RTCPeerConnectionState | null;
+  mediaError?: string | null;
   onAccept: () => void;
   onDecline: (reason: string) => void;
   onEnd: () => void;
@@ -44,7 +47,10 @@ export function CallOverlay({
   call,
   caller,
   callee,
+  localStream = null,
   remoteStream = null,
+  connectionState = null,
+  mediaError = null,
   onAccept,
   onDecline,
   onEnd,
@@ -56,7 +62,6 @@ export function CallOverlay({
 }: CallOverlayProps) {
   const [elapsedSec, setElapsedSec] = useState(0);
   const [reason, setReason] = useState(DECLINE_REASONS[0]);
-  const [cameraError, setCameraError] = useState<string | null>(null);
   const [controlsVisible, setControlsVisible] = useState(true);
   const [pipPos, setPipPos] = useState<{ x: number; y: number }>(() => {
     const w = typeof window !== 'undefined' ? window.innerWidth : 390;
@@ -68,6 +73,7 @@ export function CallOverlay({
 
   const localVideoRef = useRef<HTMLVideoElement | null>(null);
   const remoteVideoRef = useRef<HTMLVideoElement | null>(null);
+  const remoteAudioRef = useRef<HTMLAudioElement | null>(null);
   const dragStateRef = useRef<{
     pointerId: number;
     startX: number;
@@ -78,14 +84,19 @@ export function CallOverlay({
   } | null>(null);
 
   const callerLabel = caller.ownerName.trim() || caller.assistantName;
+  const calleeLabel = callee.ownerName.trim() || callee.assistantName;
   const greetingPrefix = callee.ownerGreeting.trim()
     ? `${callee.ownerGreeting.trim()}, `
     : '';
 
   const isConnected = call.status === 'connected';
+  const isOutgoing = call.status === 'outgoing';
   const showVideo = isConnected && call.videoEnabled;
+  const hasLocalVideo = Boolean(
+    showVideo && localStream && localStream.getVideoTracks().some((t) => t.readyState === 'live')
+  );
   const hasRemoteVideo = Boolean(
-    showVideo && remoteStream && remoteStream.getVideoTracks().length > 0
+    showVideo && remoteStream && remoteStream.getVideoTracks().some((t) => t.readyState === 'live')
   );
   const isEarpiece = call.audioOutput === 'earpiece';
   const isFrontCamera = call.cameraFacing === 'user';
@@ -115,49 +126,48 @@ export function CallOverlay({
   }, []);
 
   useEffect(() => {
-    if (remoteVideoRef.current) {
-      remoteVideoRef.current.srcObject = hasRemoteVideo ? remoteStream : null;
+    const audioEl = remoteAudioRef.current;
+    if (!audioEl) return;
+    if (isConnected && remoteStream) {
+      if (audioEl.srcObject !== remoteStream) {
+        audioEl.srcObject = remoteStream;
+      }
+      audioEl.muted = call.speakerMuted;
+      void audioEl.play().catch(() => {
+        // Автовоспроизведение может ждать первого жеста на старых WebView.
+      });
+    } else {
+      audioEl.srcObject = null;
+    }
+  }, [isConnected, remoteStream, call.speakerMuted]);
+
+  useEffect(() => {
+    const videoEl = remoteVideoRef.current;
+    if (!videoEl) return;
+    if (hasRemoteVideo && remoteStream) {
+      if (videoEl.srcObject !== remoteStream) {
+        videoEl.srcObject = remoteStream;
+      }
+      videoEl.muted = true; // звук идёт через отдельный <audio>, чтобы не двоился
+      void videoEl.play().catch(() => {});
+    } else {
+      videoEl.srcObject = null;
     }
   }, [hasRemoteVideo, remoteStream]);
 
   useEffect(() => {
-    let stream: MediaStream | null = null;
-    if (!showVideo) {
-      setCameraError(null);
-      if (localVideoRef.current) localVideoRef.current.srcObject = null;
-      return;
+    const localEl = localVideoRef.current;
+    if (!localEl) return;
+    if (hasLocalVideo && localStream) {
+      if (localEl.srcObject !== localStream) {
+        localEl.srcObject = localStream;
+      }
+      localEl.muted = true;
+      void localEl.play().catch(() => {});
+    } else {
+      localEl.srcObject = null;
     }
-    if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia) {
-      setCameraError('Камера недоступна — разговор продолжается голосом.');
-      return;
-    }
-
-    let cancelled = false;
-    navigator.mediaDevices
-      .getUserMedia({
-        video: { facingMode: { ideal: call.cameraFacing } },
-        audio: false,
-      })
-      .then((media) => {
-        if (cancelled) {
-          media.getTracks().forEach((t) => t.stop());
-          return;
-        }
-        stream = media;
-        setCameraError(null);
-        if (localVideoRef.current) localVideoRef.current.srcObject = media;
-      })
-      .catch(() => {
-        if (!cancelled) {
-          setCameraError('Нет доступа к камере — продолжаем разговор без видео.');
-        }
-      });
-
-    return () => {
-      cancelled = true;
-      stream?.getTracks().forEach((t) => t.stop());
-    };
-  }, [showVideo, call.cameraFacing]);
+  }, [hasLocalVideo, localStream]);
 
   const handlePipPointerDown = (e: PointerEvent<HTMLDivElement>) => {
     e.stopPropagation();
@@ -199,6 +209,43 @@ export function CallOverlay({
 
   const callTypeLabel = call.type === 'video' ? 'Видеозвонок' : 'Аудиозвонок';
 
+  // Исходящий вызов: «Звоню…» и одна кнопка «Завершить»
+  if (!isConnected && isOutgoing) {
+    return (
+      <div
+        className="fixed inset-0 z-50 flex flex-col items-center justify-between px-6 py-10 text-center text-white"
+        style={{
+          background: 'linear-gradient(180deg, #4da3ff 0%, #1d7fff 52%, #0058d6 100%)',
+        }}
+        role="dialog"
+        aria-modal="true"
+        aria-label={`Исходящий ${callTypeLabel.toLowerCase()}`}
+      >
+        <div className="flex flex-col items-center pt-6">
+          <p className="text-xs font-semibold text-white/85">{callTypeLabel}</p>
+          <div className="mt-6 rounded-full bg-white/20 p-3">
+            <RobotMascot size="lg" />
+          </div>
+          <h2 className="mt-6 text-3xl font-bold tracking-tight">{calleeLabel}</h2>
+          <p className="mt-2 animate-pulse text-base font-medium text-white/95">
+            Звоню… ожидаю ответа
+          </p>
+        </div>
+
+        <div className="w-full max-w-xs pb-4">
+          <button
+            type="button"
+            onClick={onEnd}
+            className="flex min-h-[58px] w-full items-center justify-center gap-2 rounded-full bg-[#EF4444] px-6 text-base font-semibold text-white shadow-lg hover:bg-[#DC2626]"
+          >
+            <PhoneOff className="h-5 w-5" />
+            Завершить
+          </button>
+        </div>
+      </div>
+    );
+  }
+
   // Входящий вызов до ответа
   if (!isConnected) {
     return (
@@ -213,20 +260,19 @@ export function CallOverlay({
       >
         <div className="flex flex-col items-center pt-4">
           <p className="text-xs font-semibold text-white/85">
-            {callTypeLabel} · голосом, без рингтона
+            Входящий {callTypeLabel.toLowerCase()}
           </p>
           <div className="mt-5 rounded-full bg-white/20 p-2.5">
             <RobotMascot size="lg" />
           </div>
           <h2 className="mt-5 text-3xl font-bold tracking-tight">{callerLabel}</h2>
-          <p className="mt-2 text-base font-medium text-white/95">Ожидание ответа</p>
+          <p className="mt-2 text-base font-medium text-white/95">Входящий вызов…</p>
         </div>
 
         <div className="w-full max-w-md rounded-3xl bg-white/15 p-5 backdrop-blur-xs">
           <p className="text-sm leading-relaxed text-white">
-            {callee.assistantName} озвучил: «{greetingPrefix}с вами хочет связаться{' '}
-            {callerLabel}
-            {call.type === 'video' ? ' по видеозвонку' : ''}. Ответить?»
+            «{greetingPrefix}{callerLabel} звонит вам
+            {call.type === 'video' ? ' по видеосвязи' : ''}. Ответить?»
           </p>
           <div className="mt-4 text-left">
             <label className="text-xs font-medium text-white/85">
@@ -282,16 +328,20 @@ export function CallOverlay({
       aria-label={`${callTypeLabel} — ${formatDuration(elapsedSec)}`}
       onClick={() => setControlsVisible((v) => !v)}
     >
-      {/* Фоновый слой: видео собеседника на весь экран, либо своя камера (если видеопотока собеседника пока нет) */}
+      {/* Выделенный аудиоканал собеседника — работает и в аудиозвонке, и в видеозвонке */}
+      <audio ref={remoteAudioRef} autoPlay playsInline className="hidden" />
+
+      {/* Фоновый слой: видео собеседника на весь экран, либо своя камера (пока поток собеседника не пришёл) */}
       {showVideo ? (
         hasRemoteVideo ? (
           <video
             ref={remoteVideoRef}
             autoPlay
+            muted
             playsInline
             className="absolute inset-0 h-full w-full object-cover"
           />
-        ) : !cameraError ? (
+        ) : hasLocalVideo ? (
           <video
             ref={localVideoRef}
             autoPlay
@@ -304,14 +354,21 @@ export function CallOverlay({
             <div className="rounded-full bg-white/15 p-3">
               <RobotMascot size="lg" />
             </div>
-            <p className="mt-4 max-w-xs text-sm text-white/90">{cameraError}</p>
+            <p className="mt-4 max-w-xs text-sm text-white/90">
+              {mediaError || 'Подключаю видеопоток…'}
+            </p>
           </div>
         )
       ) : (
-        <div className="absolute inset-0 flex items-center justify-center">
+        <div className="absolute inset-0 flex flex-col items-center justify-center px-6 text-center">
           <div className="rounded-full bg-white/20 p-3">
             <RobotMascot size="lg" />
           </div>
+          {mediaError && (
+            <p className="mt-4 max-w-xs rounded-2xl bg-black/30 px-4 py-2 text-xs text-white/95">
+              {mediaError}
+            </p>
+          )}
         </div>
       )}
 
@@ -332,8 +389,17 @@ export function CallOverlay({
       >
         <div className="w-11 shrink-0" />
 
-        <div className="rounded-full bg-black/35 px-4 py-1.5 font-mono text-base font-semibold tracking-wider text-white tabular-nums backdrop-blur-md">
-          {formatDuration(elapsedSec)}
+        <div className="flex flex-col items-center gap-1">
+          <div className="rounded-full bg-black/35 px-4 py-1.5 font-mono text-base font-semibold tracking-wider text-white tabular-nums backdrop-blur-md">
+            {formatDuration(elapsedSec)}
+          </div>
+          {connectionState && connectionState !== 'connected' && (
+            <span className="rounded-full bg-black/35 px-2.5 py-0.5 text-[11px] font-medium text-white/90 backdrop-blur-md">
+              {connectionState === 'failed' || connectionState === 'disconnected'
+                ? 'Связь звука/видео прервалась'
+                : 'Соединяю звук…'}
+            </span>
+          )}
         </div>
 
         <button
@@ -355,7 +421,7 @@ export function CallOverlay({
 
       {/* Мини-окно своей камеры (формат маленького экрана телефона), перетаскивается пальцем.
           Показывается поверх видео собеседника, по умолчанию — справа сразу под кнопкой громкой связи. */}
-      {showVideo && hasRemoteVideo && !cameraError && (
+      {showVideo && hasRemoteVideo && hasLocalVideo && (
         <div
           onPointerDown={handlePipPointerDown}
           onPointerMove={handlePipPointerMove}
