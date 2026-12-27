@@ -42,6 +42,10 @@ public final class AlexCallService extends Service {
         bridge = value;
     }
 
+    public static synchronized AlexNativeWifiBridge getBridge() {
+        return bridge;
+    }
+
     public static boolean isRunning() {
         return running;
     }
@@ -97,10 +101,11 @@ public final class AlexCallService extends Service {
 
     private void restoreListenerIfNeeded() {
         try {
-            AlexNativeWifiBridge current = obtainBridge(this);
+            AlexNativeWifiBridge current = bridge;
             boolean enabled = getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
                     .getBoolean(KEY_SERVER_ENABLED, false);
-            if (enabled && !current.isServerRunning()) {
+            if (current == null && enabled) {
+                current = obtainBridge(this);
                 String deviceJson = getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
                         .getString(KEY_DEVICE_JSON, "{}");
                 current.startServerAndAdvertise(deviceJson);
