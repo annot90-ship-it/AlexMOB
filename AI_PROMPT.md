@@ -1107,3 +1107,14 @@ Workflow `.github/workflows/build-golden-dialogue-library.yml` скачивае�
 - **WebRTC-звонки (`src/utils/wifiRtc.ts`, `src/components/CallOverlay.tsx`, `src/App.tsx`, `android-native/MainActivity.java`):** разделены экраны `outgoing` («Звоню…», «Завершить») и `ringing_incoming` («Ответить» / «Отклонить»), исправлена озвучка по имени владельца (`formatCallSpeakerName`) и `caller`/`callee`, убран дублирующий захват камеры, добавлены `<audio>` для собеседника, `setMediaPlaybackRequiresUserGesture(false)`, живое включение видео и смена камеры через `replaceTrack()`.
 - **Версия:** `0.20.6` (`package.json`, `src/utils/wifiProtocol.ts`, `src/utils/wifiProtocol.test.ts`).
 - **Проверки:** 20/20 unit-тестов, лексер Java-скобок (`0/0/0`), `vite build`, `tsc --noEmit`, Playwright (`390×844`, 0 ошибок). Проверить живой обмен, звонки, голосовые заметки и фоновые уведомления на двух телефонах после пересборки APK `0.20.6`.
+
+## Текущее состояние и точка продолжения — версия 0.20.7 (2026-12-27)
+
+- **Чат как в Telegram (`src/components/ChatView.tsx`, `src/utils/wifiPairing.ts`, `src/utils/wifiProtocol.ts`, `src/App.tsx`):** долгое нажатие (`420 мс`) включает мультивыбор с панелью действий (**Копировать**, **Переслать**, **Удалить**). Для своих сообщений доступно «Удалить у меня и у собеседника» (пакет `delete_message`, на приёмной стороне проверяется совпадение `fromDeviceId`), для чужих — только «Удалить у меня».
+- **Голосовые сообщения (`src/components/ChatView.tsx`):** старт записи через `280 мс` удержания, минимальная длительность удержания `850 мс`.
+- **WebRTC-звонки и камера (`src/utils/wifiRtc.ts`, `src/components/CallOverlay.tsx`, `src/App.tsx`):**
+  - Прозрачный `poster` и ожидание `onPlaying`/`onLoadedData` полностью убирают чёрную заглушку Play Android WebView; `<audio>` собеседника не использует `display: none`.
+  - Аудио захватывается отдельно от камеры с паузой `320 мс` (под освобождение микрофона фоновым откликом) и автоповтором; добавлен `rollback` при конфликте offer, кнопка **«Повторить»** (`restartIce`) и автоматический старт с включённым микрофоном/звуком в сетевом звонке.
+  - Переворот камеры останавливает текущий трек перед открытием нового (`160 мс`), подбирает модуль через `enumerateDevices()` (`deviceId`) и подменяет поток через `replaceTrack()`.
+- **Версия:** `0.20.7` (`package.json`, `src/utils/wifiProtocol.ts`, `src/utils/wifiProtocol.test.ts`).
+- **Проверки:** 23/23 unit-тестов, `vite build`, `tsc --noEmit`, Playwright (`390×844`, 0 ошибок). Проверить живые WebRTC-звонки и переворот камеры на двух Android-телефонах после пересборки APK `0.20.7`.

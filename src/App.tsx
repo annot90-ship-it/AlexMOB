@@ -48,6 +48,7 @@ import {
   findMatchingPendingRequest,
   findPeerForIncomingPacket,
   formatCallSpeakerName,
+  removeMessagesByIds,
   resolveRemotePeerId,
   type PendingPairRequest,
 } from './utils/wifiPairing';
@@ -1096,6 +1097,22 @@ export function App() {
           return;
         }
 
+        if (envelope.type === 'delete_message') {
+          const rawIds = Array.isArray(p.messageIds) ? p.messageIds : [];
+          const ids = rawIds.map((item) => String(item || '').trim()).filter(Boolean);
+          if (ids.length > 0) {
+            const idSet = new Set(ids);
+            setState((prev) => ({
+              ...prev,
+              // Собеседник может удалить у вас только свои собственные отправленные сообщения.
+              messages: prev.messages.filter(
+                (m) => !(idSet.has(m.id) && m.fromDeviceId === canonicalSenderId)
+              ),
+            }));
+          }
+          return;
+        }
+
         if (envelope.type === 'timer_escalation') {
           const escalationId = String(p.escalationId || envelope.packetId);
           const label = String(p.label || 'Таймер');
@@ -1444,8 +1461,10 @@ export function App() {
                 onRemoteStream: (stream) => setRemoteStream(stream),
                 onConnectionStateChange: (st) => setRtcConnectionState(st),
                 onError: (err) => setCallMediaError(err),
+                waitBeforeAudioCaptureMs: 320,
               });
               rtcSessionRef.current = session;
+              session.setMicMuted(callNow.micMuted);
               void session.createOffer(callNow.videoEnabled, callNow.cameraFacing);
             }
           } else {
@@ -1492,7 +1511,12 @@ export function App() {
               onRemoteStream: (stream) => setRemoteStream(stream),
               onConnectionStateChange: (st) => setRtcConnectionState(st),
               onError: (err) => setCallMediaError(err),
+              waitBeforeAudioCaptureMs: 320,
             });
+            const callNow = activeCallRef.current;
+            if (callNow) {
+              rtcSessionRef.current.setMicMuted(callNow.micMuted);
+            }
           }
           void rtcSessionRef.current?.handleSignal(
             signal,
@@ -2005,8 +2029,8 @@ export function App() {
         type,
         status: isRemotePeer ? 'outgoing' : 'ringing_incoming',
         startedAt: Date.now(),
-        micMuted: !state.settings.micEnabled,
-        speakerMuted: !state.settings.speakerEnabled,
+        micMuted: isRemotePeer ? false : !state.settings.micEnabled,
+        speakerMuted: isRemotePeer ? false : !state.settings.speakerEnabled,
         audioOutput: 'speaker',
         cameraFacing: 'user',
         videoEnabled: type === 'video',
@@ -2050,7 +2074,15 @@ export function App() {
   const handleAcceptCall = useCallback(() => {
     const callNow = activeCallRef.current;
     setActiveCall((prev) =>
-      prev ? { ...prev, status: 'connected', connectedAt: Date.now() } : null
+      prev
+        ? {
+            ...prev,
+            status: 'connected',
+            connectedAt: Date.now(),
+            micMuted: false,
+            speakerMuted: false,
+          }
+        : null
     );
     setState((prev) => ({
       ...prev,
@@ -3909,6 +3941,46 @@ export function App() {
             onRespondPairRequest={handleRespondPairRequest}
             onRequestPair={handleRequestPair}
             onLeavePeer={handleLeavePeer}
+            onDeleteMessages={(peerId, messageIds, forEveryone) => {
+              if (messageIds.length === 0) return;
+              const targetPeer = state.peers.find((p) => p.id === peerId);
+              const eligibleForEveryone = forEveryone
+                ? state.messages
+                    .filter((m) => messageIds.includes(m.id) && m.fromDeviceId === activeDevice.id)
+                    .map((m) => m.id)
+                : [];
+              setState((prev) => ({
+                ...prev,
+                messages: removeMessagesByIds(prev.messages, messageIds),
+              }));
+              if (
+                eligibleForEveryone.length > 0 &&
+                targetPeer?.ip &&
+                targetPeer?.port &&
+                isNativeWifiAvailable()
+              ) {
+                const pkt = wrapWifiPacket(
+                  'delete_message',
+                  activeDevice.id,
+                  activeDevice.ownerName.trim() || activeDevice.assistantName,
+                  { messageIds: eligibleForEveryone }
+                );
+                sendNativeWifiPacket(targetPeer.ip, targetPeer.port, JSON.stringify(pkt));
+              }
+            }}
+            onForwardMessages={(targetPeerId, msgs) => {
+              msgs.forEach((m) => {
+                const text = (m.rawText || m.spokenText || '').trim();
+                if (!text) return;
+                handleSendMessage(
+                  targetPeerId,
+                  text,
+                  state.settings.politenessDefault,
+                  undefined,
+                  'text'
+                );
+              });
+            }}
             scanStatusText={scanStatusText}
             openPeerId={chatOpenPeerId}
             onPeerOpened={() => setChatOpenPeerId(null)}
@@ -4042,6 +4114,15 @@ export function App() {
               return { ...p, videoEnabled: nextVideo };
             })
           }
+          onRetryConnection={() => {
+            const callNow = activeCallRef.current;
+            if (!callNow || !rtcSessionRef.current) return;
+            setCallMediaError(null);
+            void rtcSessionRef.current.restartIce(
+              callNow.videoEnabled,
+              callNow.cameraFacing
+            );
+          }}
         />
       )}
     </div>

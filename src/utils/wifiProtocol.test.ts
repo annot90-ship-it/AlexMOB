@@ -17,8 +17,8 @@ import {
 } from './wifiProtocol';
 
 describe('wifiProtocol', () => {
-  it('sets version 0.20.6, non-ephemeral ports, and unlimited ALEXFILE framing', () => {
-    assert.equal(ALEX_APP_VERSION, '0.20.6');
+  it('sets version 0.20.7, non-ephemeral ports, and unlimited ALEXFILE framing', () => {
+    assert.equal(ALEX_APP_VERSION, '0.20.7');
     assert.equal(ALEX_WIFI_DEFAULT_PORT, 8089);
     assert.equal(ALEX_WIFI_FALLBACK_PORT, 21210);
     assert.equal(isWifiDirectIp('192.168.49.1'), true);
@@ -141,5 +141,15 @@ describe('wifiProtocol', () => {
       sorted.map((x) => x.id),
       ['new', 'mid', 'old']
     );
+  });
+
+  it('round-trips delete_message packets', () => {
+    const pkt = wrapWifiPacket('delete_message', 'dev-a', 'Максим', {
+      messageIds: ['m-1', 'm-2'],
+    });
+    const parsed = parseWifiPacket(JSON.stringify(pkt));
+    assert.ok(parsed?.compatible);
+    assert.equal(parsed?.envelope.type, 'delete_message');
+    assert.deepEqual(parsed?.envelope.payload.messageIds, ['m-1', 'm-2']);
   });
 });

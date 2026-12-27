@@ -5,8 +5,10 @@ import {
   Check,
   CheckCheck,
   ChevronLeft,
+  Copy,
   Download,
   FileText,
+  Forward,
   Home,
   Loader2,
   LogOut,
@@ -20,6 +22,7 @@ import {
   Search,
   Send,
   Square,
+  Trash2,
   Video,
   Wifi,
   WifiOff,
@@ -34,7 +37,13 @@ import type {
 } from '../types';
 import { formatBytes, formatDuration, formatTimeShort } from '../utils/storage';
 import { ALEX_WIFI_DEFAULT_PORT, ALEX_WIFI_FALLBACK_PORT, buildBrowserCheckUrl } from '../utils/wifiProtocol';
-import { PAIR_REQUEST_RETRY_MS, formatChatPeerTitle, partitionChatPeers } from '../utils/wifiPairing';
+import {
+  PAIR_REQUEST_RETRY_MS,
+  buildCopyTextForMessages,
+  canDeleteMessagesForEveryone,
+  formatChatPeerTitle,
+  partitionChatPeers,
+} from '../utils/wifiPairing';
 import { setNativeMediaActive, type WifiP2pPeerInfo } from '../utils/nativeWifi';
 import { RobotMascot } from './RobotMascot';
 import { ToggleSwitch } from './ToggleSwitch';
@@ -85,6 +94,8 @@ interface ChatViewProps {
   onRespondPairRequest?: (accepted: boolean) => void;
   onRequestPair?: (peerId: string) => void;
   onLeavePeer?: (peerId: string) => void;
+  onDeleteMessages?: (peerId: string, messageIds: string[], forEveryone: boolean) => void;
+  onForwardMessages?: (targetPeerId: string, messages: ChatMessage[]) => void;
   scanStatusText: string | null;
   openPeerId?: string | null;
   onPeerOpened?: () => void;
@@ -98,7 +109,9 @@ const POLITENESS_OPTIONS: { id: PolitenessLevel; label: string }[] = [
 ];
 
 const MAX_VOICE_SECONDS = 60;
-const MIN_VOICE_HOLD_MS = 350;
+const VOICE_START_DELAY_MS = 280;
+const MIN_VOICE_HOLD_MS = 850;
+const LONG_PRESS_SELECT_MS = 420;
 
 function pickSupportedAudioMime(): string {
   if (typeof MediaRecorder === 'undefined' || typeof MediaRecorder.isTypeSupported !== 'function') {
@@ -145,6 +158,8 @@ export function ChatView({
   onRespondPairRequest,
   onRequestPair,
   onLeavePeer,
+  onDeleteMessages,
+  onForwardMessages,
   scanStatusText,
   openPeerId = null,
   onPeerOpened,
@@ -166,10 +181,14 @@ export function ChatView({
   const [voiceSeconds, setVoiceSeconds] = useState(0);
   const [voiceNotice, setVoiceNotice] = useState<string | null>(null);
   const [playingMessageId, setPlayingMessageId] = useState<string | null>(null);
+  const [selectedMessageIds, setSelectedMessageIds] = useState<Set<string>>(() => new Set());
+  const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
+  const [forwardDialogOpen, setForwardDialogOpen] = useState(false);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const recordTimerRef = useRef<number | null>(null);
+  const voiceStartDelayRef = useRef<number | null>(null);
   const voiceNoticeTimerRef = useRef<number | null>(null);
   const voiceStartedAtRef = useRef<number>(0);
   const isHoldingRef = useRef<boolean>(false);
@@ -181,6 +200,9 @@ export function ChatView({
   const activeAudioRef = useRef<HTMLAudioElement | null>(null);
   const lastPlayTapRef = useRef<{ id: string; at: number }>({ id: '', at: 0 });
   const messagesEndRef = useRef<HTMLDivElement | null>(null);
+  const longPressTimerRef = useRef<number | null>(null);
+  const longPressStartRef = useRef<{ x: number; y: number; triggered: boolean } | null>(null);
+  const suppressClickMsgRef = useRef<string | null>(null);
 
   const showVoiceNotice = useCallback((text: string) => {
     setVoiceNotice(text);
@@ -214,6 +236,14 @@ export function ChatView({
         window.clearInterval(recordTimerRef.current);
         recordTimerRef.current = null;
       }
+      if (voiceStartDelayRef.current !== null) {
+        window.clearTimeout(voiceStartDelayRef.current);
+        voiceStartDelayRef.current = null;
+      }
+      if (longPressTimerRef.current !== null) {
+        window.clearTimeout(longPressTimerRef.current);
+        longPressTimerRef.current = null;
+      }
       if (voiceNoticeTimerRef.current !== null) {
         window.clearTimeout(voiceNoticeTimerRef.current);
         voiceNoticeTimerRef.current = null;
@@ -239,6 +269,25 @@ export function ChatView({
       setNativeMediaActive(false);
     };
   }, []);
+
+  useEffect(() => {
+    setSelectedMessageIds(new Set());
+    setDeleteDialogOpen(false);
+    setForwardDialogOpen(false);
+  }, [selectedPeerId]);
+
+  useEffect(() => {
+    if (selectedMessageIds.size === 0) return;
+    const onKeyDown = (ev: KeyboardEvent) => {
+      if (ev.key === 'Escape') {
+        setSelectedMessageIds(new Set());
+        setDeleteDialogOpen(false);
+        setForwardDialogOpen(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [selectedMessageIds.size]);
 
   useEffect(() => {
     if (!openPeerId) return;
@@ -381,6 +430,11 @@ export function ChatView({
       isHoldingRef.current = false;
       activePointerIdRef.current = null;
 
+      if (voiceStartDelayRef.current !== null) {
+        window.clearTimeout(voiceStartDelayRef.current);
+        voiceStartDelayRef.current = null;
+      }
+
       if (recordTimerRef.current !== null) {
         window.clearInterval(recordTimerRef.current);
         recordTimerRef.current = null;
@@ -388,7 +442,8 @@ export function ChatView({
 
       const elapsedMs =
         voiceStartedAtRef.current > 0 ? Date.now() - voiceStartedAtRef.current : 0;
-      const shouldDiscard = discard || (elapsedMs > 0 && elapsedMs < MIN_VOICE_HOLD_MS);
+      const shouldDiscard =
+        discard || voiceStartedAtRef.current === 0 || (elapsedMs > 0 && elapsedMs < MIN_VOICE_HOLD_MS);
       discardOnStopRef.current = shouldDiscard;
 
       setIsRecordingVoice(false);
@@ -403,14 +458,14 @@ export function ChatView({
           setNativeMediaActive(false);
         }
         if (shouldDiscard && !discard) {
-          showVoiceNotice('Удерживайте микрофон, чтобы записать голосовое (до 60 сек).');
+          showVoiceNotice('Удерживайте микрофон дольше (минимум 1 сек), чтобы записать голосовое.');
         }
         return;
       }
 
       setNativeMediaActive(false);
       if (shouldDiscard && !discard) {
-        showVoiceNotice('Удерживайте микрофон, чтобы записать голосовое (до 60 сек).');
+        showVoiceNotice('Удерживайте микрофон дольше (минимум 1 сек), чтобы записать голосовое.');
       }
     },
     [showVoiceNotice]
@@ -543,13 +598,23 @@ export function ChatView({
     if (e.pointerType === 'mouse' && e.button !== 0) return;
     e.preventDefault();
     isHoldingRef.current = true;
+    voiceStartedAtRef.current = 0;
     activePointerIdRef.current = e.pointerId;
     try {
       e.currentTarget.setPointerCapture(e.pointerId);
     } catch {
       // старые браузеры могут не поддерживать pointer capture
     }
-    void startVoiceNote();
+    if (voiceStartDelayRef.current !== null) {
+      window.clearTimeout(voiceStartDelayRef.current);
+    }
+    // Небольшая пауза защищает от случайных коротких касаний.
+    voiceStartDelayRef.current = window.setTimeout(() => {
+      voiceStartDelayRef.current = null;
+      if (isHoldingRef.current) {
+        void startVoiceNote();
+      }
+    }, VOICE_START_DELAY_MS);
   };
 
   const handleVoicePointerUp = (e: ReactPointerEvent<HTMLButtonElement>) => {
@@ -573,6 +638,101 @@ export function ChatView({
       return;
     }
     stopVoiceNote(true);
+  };
+
+  const selectedMessagesList = threadMessages.filter((m) => selectedMessageIds.has(m.id));
+  const selectionMode = selectedMessageIds.size > 0;
+  const canDeleteSelectedForEveryone = canDeleteMessagesForEveryone(
+    selectedMessagesList,
+    activeDevice.id
+  );
+  const forwardTargets = pairedPeers.filter((p) => p.allowed && p.id !== selectedPeer?.id);
+
+  const toggleMessageSelected = (msgId: string) => {
+    setSelectedMessageIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(msgId)) next.delete(msgId);
+      else next.add(msgId);
+      return next;
+    });
+  };
+
+  const clearSelection = () => {
+    setSelectedMessageIds(new Set());
+    setDeleteDialogOpen(false);
+    setForwardDialogOpen(false);
+  };
+
+  const cancelLongPress = () => {
+    if (longPressTimerRef.current !== null) {
+      window.clearTimeout(longPressTimerRef.current);
+      longPressTimerRef.current = null;
+    }
+    longPressStartRef.current = null;
+  };
+
+  const handleMsgPointerDown = (
+    e: ReactPointerEvent<HTMLDivElement>,
+    msg: ChatMessage
+  ) => {
+    if (msg.kind === 'call_event') return;
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    if (selectionMode) return;
+    const target = e.target as HTMLElement | null;
+    if (target?.closest('button, a, audio, video, input')) return;
+    cancelLongPress();
+    longPressStartRef.current = { x: e.clientX, y: e.clientY, triggered: false };
+    longPressTimerRef.current = window.setTimeout(() => {
+      longPressTimerRef.current = null;
+      if (longPressStartRef.current) {
+        longPressStartRef.current.triggered = true;
+      }
+      suppressClickMsgRef.current = msg.id;
+      try {
+        navigator.vibrate?.(15);
+      } catch {
+        // вибрация необязательна
+      }
+      setSelectedMessageIds(new Set([msg.id]));
+    }, LONG_PRESS_SELECT_MS);
+  };
+
+  const handleMsgPointerMove = (e: ReactPointerEvent<HTMLDivElement>) => {
+    const start = longPressStartRef.current;
+    if (!start || start.triggered) return;
+    if (Math.hypot(e.clientX - start.x, e.clientY - start.y) > 10) {
+      cancelLongPress();
+    }
+  };
+
+  const handleCopySelected = async () => {
+    const text = buildCopyTextForMessages(selectedMessagesList);
+    if (!text) {
+      showVoiceNotice('Нет текста для копирования.');
+      return;
+    }
+    try {
+      if (navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(text);
+      } else {
+        const ta = document.createElement('textarea');
+        ta.value = text;
+        ta.style.position = 'fixed';
+        ta.style.opacity = '0';
+        document.body.appendChild(ta);
+        ta.select();
+        document.execCommand('copy');
+        document.body.removeChild(ta);
+      }
+      showVoiceNotice(
+        selectedMessagesList.length > 1
+          ? `Скопировано сообщений: ${selectedMessagesList.length}`
+          : 'Сообщение скопировано'
+      );
+      clearSelection();
+    } catch {
+      showVoiceNotice('Не удалось скопировать текст.');
+    }
   };
 
   const playVoiceNote = (msg: ChatMessage) => {
@@ -1037,7 +1197,57 @@ export function ChatView({
       >
         {selectedPeer ? (
           <>
-            {/* Шапка чата: справа трубка (аудио) и камера (видеозвонок) */}
+            {/* Шапка чата: в режиме выделения превращается в панель действий как в Telegram */}
+            {selectionMode ? (
+              <header className="relative z-10 flex shrink-0 items-center justify-between gap-2 border-b border-[#B8D7FF] bg-[#EAF3FF] px-3 py-2.5 sm:px-4">
+                <div className="flex min-w-0 items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={clearSelection}
+                    aria-label="Снять выделение"
+                    className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-[#0B2242] hover:bg-white/70"
+                  >
+                    <X className="h-5 w-5" />
+                  </button>
+                  <p className="truncate text-base font-bold text-[#0B2242]">
+                    Выбрано: {selectedMessageIds.size}
+                  </p>
+                </div>
+                <div className="flex shrink-0 items-center gap-1">
+                  <button
+                    type="button"
+                    onClick={() => void handleCopySelected()}
+                    aria-label="Копировать"
+                    title="Копировать"
+                    className="flex h-10 w-10 items-center justify-center rounded-full text-[#0E7BFF] hover:bg-white/80"
+                  >
+                    <Copy className="h-5 w-5" />
+                  </button>
+                  {onForwardMessages && (
+                    <button
+                      type="button"
+                      onClick={() => setForwardDialogOpen(true)}
+                      aria-label="Переслать"
+                      title="Переслать другому помощнику"
+                      className="flex h-10 w-10 items-center justify-center rounded-full text-[#0E7BFF] hover:bg-white/80"
+                    >
+                      <Forward className="h-5 w-5" />
+                    </button>
+                  )}
+                  {onDeleteMessages && (
+                    <button
+                      type="button"
+                      onClick={() => setDeleteDialogOpen(true)}
+                      aria-label="Удалить"
+                      title="Удалить"
+                      className="flex h-10 w-10 items-center justify-center rounded-full text-[#D93F3F] hover:bg-[#FDECEC]"
+                    >
+                      <Trash2 className="h-5 w-5" />
+                    </button>
+                  )}
+                </div>
+              </header>
+            ) : (
             <header className="relative z-10 flex shrink-0 items-center justify-between gap-2 border-b border-[#DCEBFF] bg-white px-3 py-2.5 sm:px-4">
               <div className="flex min-w-0 items-center gap-2">
                 <button
@@ -1195,6 +1405,7 @@ export function ChatView({
                 </div>
               </div>
             </header>
+            )}
 
             {/* Область сообщений */}
             <div className="telegram-chat-bg min-h-0 flex-1 space-y-2.5 overflow-y-auto px-4 py-4">
@@ -1205,11 +1416,52 @@ export function ChatView({
               ) : (
                 threadMessages.map((msg) => {
                   const isMine = msg.fromDeviceId === activeDevice.id;
+                  const isSelected = selectedMessageIds.has(msg.id);
+                  const isSelectable = msg.kind !== 'call_event';
                   return (
                     <div
                       key={msg.id}
-                      className={`flex ${isMine ? 'justify-end' : 'justify-start'}`}
+                      data-message-id={msg.id}
+                      aria-selected={isSelected || undefined}
+                      onPointerDown={(e) => handleMsgPointerDown(e, msg)}
+                      onPointerMove={handleMsgPointerMove}
+                      onPointerUp={cancelLongPress}
+                      onPointerCancel={cancelLongPress}
+                      onContextMenu={(e) => {
+                        if (!isSelectable) return;
+                        e.preventDefault();
+                        setSelectedMessageIds((prev) => {
+                          const next = new Set(prev);
+                          next.add(msg.id);
+                          return next;
+                        });
+                      }}
+                      onClick={() => {
+                        if (suppressClickMsgRef.current === msg.id) {
+                          suppressClickMsgRef.current = null;
+                          return;
+                        }
+                        if (selectionMode && isSelectable) {
+                          toggleMessageSelected(msg.id);
+                        }
+                      }}
+                      className={`-mx-2 flex items-center gap-2 rounded-xl px-2 py-0.5 transition-colors select-none ${
+                        isSelected ? 'bg-[#0E7BFF]/14' : ''
+                      } ${isMine ? 'justify-end' : 'justify-start'} ${
+                        selectionMode && isSelectable ? 'cursor-pointer' : ''
+                      }`}
                     >
+                      {selectionMode && isSelectable && !isMine && (
+                        <span
+                          className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-full border-2 ${
+                            isSelected
+                              ? 'border-[#0E7BFF] bg-[#0E7BFF] text-white'
+                              : 'border-[#9BBCE6] bg-white'
+                          }`}
+                        >
+                          {isSelected && <Check className="h-3 w-3 stroke-[3]" />}
+                        </span>
+                      )}
                       <div
                         className={`max-w-[82%] px-3.5 py-2.5 text-[15px] shadow-[0_1px_2px_rgba(11,34,66,0.06)] sm:max-w-[74%] ${
                           msg.kind === 'call_event'
@@ -1217,7 +1469,7 @@ export function ChatView({
                             : isMine
                               ? 'rounded-2xl rounded-br-sm border border-[#B8D7FF] bg-[#CBE3FF] text-[#0B2242]'
                               : 'rounded-2xl rounded-bl-sm bg-white text-[#0B2242]'
-                        }`}
+                        } ${isSelected ? 'ring-2 ring-[#0E7BFF]/70' : ''}`}
                       >
                         {msg.kind === 'library_share' && msg.libraryShare ? (
                           <div className="min-w-[210px] space-y-2">
@@ -1456,6 +1708,17 @@ export function ChatView({
                           </p>
                         )}
                       </div>
+                      {selectionMode && isSelectable && isMine && (
+                        <span
+                          className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-full border-2 ${
+                            isSelected
+                              ? 'border-[#0E7BFF] bg-[#0E7BFF] text-white'
+                              : 'border-[#9BBCE6] bg-white'
+                          }`}
+                        >
+                          {isSelected && <Check className="h-3 w-3 stroke-[3]" />}
+                        </span>
+                      )}
                     </div>
                   );
                 })
@@ -1656,6 +1919,140 @@ export function ChatView({
                 Покинуть чат
               </button>
             </div>
+          </div>
+        </div>
+      )}
+
+      {deleteDialogOpen && selectedPeer && onDeleteMessages && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-[#0B2242]/45 p-4 backdrop-blur-[2px]"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="delete-messages-title"
+          onClick={() => setDeleteDialogOpen(false)}
+        >
+          <div
+            className="w-full max-w-sm rounded-3xl border border-[#DCEBFF] bg-white p-6 text-center shadow-[0_24px_64px_rgba(11,34,66,0.28)]"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-[#FDECEC] text-[#C63838]">
+              <Trash2 className="h-6 w-6" />
+            </div>
+            <h2
+              id="delete-messages-title"
+              className="mt-4 text-lg font-bold leading-snug text-[#0B2242]"
+            >
+              Удалить {selectedMessagesList.length === 1 ? 'сообщение' : `сообщения (${selectedMessagesList.length})`}?
+            </h2>
+            <p className="mt-1.5 text-sm text-[#4A6B94]">
+              {canDeleteSelectedForEveryone
+                ? 'Вы можете удалить только у себя или у себя и у собеседника.'
+                : 'Входящие сообщения можно удалить только в вашем чате.'}
+            </p>
+            <div className="mt-5 flex flex-col gap-2.5">
+              {canDeleteSelectedForEveryone && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onDeleteMessages(
+                      selectedPeer.id,
+                      Array.from(selectedMessageIds),
+                      true
+                    );
+                    clearSelection();
+                  }}
+                  className="flex min-h-[44px] w-full items-center justify-center rounded-2xl bg-[#D93F3F] px-4 text-sm font-semibold text-white hover:bg-[#BF2F2F]"
+                >
+                  Удалить у меня и у собеседника
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => {
+                  onDeleteMessages(
+                    selectedPeer.id,
+                    Array.from(selectedMessageIds),
+                    false
+                  );
+                  clearSelection();
+                }}
+                className="flex min-h-[44px] w-full items-center justify-center rounded-2xl border border-[#F5BDBD] bg-[#FDECEC] px-4 text-sm font-semibold text-[#C63838] hover:bg-[#FAD6D6]"
+              >
+                Удалить у меня
+              </button>
+              <button
+                type="button"
+                onClick={() => setDeleteDialogOpen(false)}
+                className="flex min-h-[44px] w-full items-center justify-center rounded-2xl border border-[#C9E0FF] bg-[#F5F9FF] px-4 text-sm font-semibold text-[#31527A] hover:bg-[#EAF3FF]"
+              >
+                Отмена
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {forwardDialogOpen && onForwardMessages && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-[#0B2242]/45 p-4 backdrop-blur-[2px]"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="forward-messages-title"
+          onClick={() => setForwardDialogOpen(false)}
+        >
+          <div
+            className="w-full max-w-sm rounded-3xl border border-[#DCEBFF] bg-white p-6 shadow-[0_24px_64px_rgba(11,34,66,0.28)]"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between gap-2">
+              <h2
+                id="forward-messages-title"
+                className="text-lg font-bold text-[#0B2242]"
+              >
+                Переслать ({selectedMessagesList.length})
+              </h2>
+              <button
+                type="button"
+                onClick={() => setForwardDialogOpen(false)}
+                aria-label="Закрыть"
+                className="flex h-9 w-9 items-center justify-center rounded-full text-[#4A6B94] hover:bg-[#EAF3FF]"
+              >
+                <X className="h-5 w-5" />
+              </button>
+            </div>
+            {forwardTargets.length === 0 ? (
+              <p className="mt-4 text-center text-sm text-[#4A6B94]">
+                Нет других подключённых помощников для пересылки.
+              </p>
+            ) : (
+              <div className="mt-4 max-h-64 space-y-2 overflow-y-auto">
+                {forwardTargets.map((target) => (
+                  <button
+                    key={target.id}
+                    type="button"
+                    onClick={() => {
+                      const list = selectedMessagesList.slice();
+                      clearSelection();
+                      onForwardMessages(target.id, list);
+                      setSelectedPeerId(target.id);
+                      setMobileShowThread(true);
+                    }}
+                    className="flex w-full items-center gap-3 rounded-2xl border border-[#DCEBFF] bg-[#F5F9FF] px-3 py-2.5 text-left transition-colors hover:bg-[#EAF3FF]"
+                  >
+                    <RobotMascot size="sm" />
+                    <div className="min-w-0 flex-1">
+                      <p className="truncate text-sm font-bold text-[#0B2242]">
+                        {formatChatPeerTitle(target)}
+                      </p>
+                      <p className="text-xs text-[#4A6B94]">
+                        {target.online ? 'в сети' : 'не в сети'}
+                      </p>
+                    </div>
+                    <Forward className="h-4 w-4 shrink-0 text-[#0E7BFF]" />
+                  </button>
+                ))}
+              </div>
+            )}
           </div>
         </div>
       )}

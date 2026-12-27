@@ -5,6 +5,8 @@ import {
   LEGACY_DEFAULT_DEVICE_ID,
   PAIR_REQUEST_RETRY_MS,
   applyPairResponseToPeers,
+  buildCopyTextForMessages,
+  canDeleteMessagesForEveryone,
   canSendPairRequest,
   ensureUniqueDeviceIds,
   findMatchingPendingRequest,
@@ -12,6 +14,7 @@ import {
   formatCallSpeakerName,
   formatChatPeerTitle,
   partitionChatPeers,
+  removeMessagesByIds,
   resolveRemotePeerId,
   type PendingPairRequest,
 } from './wifiPairing';
@@ -259,5 +262,46 @@ describe('wifiPairing', () => {
       peerB
     );
     assert.equal(findPeerForIncomingPacket([peerA, peerB], 'unknown', '192.168.0.250'), undefined);
+  });
+
+  it('allows delete-for-everyone only when every selected message belongs to own device', () => {
+    assert.equal(canDeleteMessagesForEveryone([], 'me'), false);
+    assert.equal(
+      canDeleteMessagesForEveryone(
+        [{ fromDeviceId: 'me' }, { fromDeviceId: 'me' }],
+        'me'
+      ),
+      true
+    );
+    assert.equal(
+      canDeleteMessagesForEveryone(
+        [{ fromDeviceId: 'me' }, { fromDeviceId: 'peer-1' }],
+        'me'
+      ),
+      false
+    );
+    assert.equal(
+      canDeleteMessagesForEveryone([{ fromDeviceId: 'peer-1' }], 'me'),
+      false
+    );
+  });
+
+  it('builds copy text cleanly and removes selected messages by ID', () => {
+    assert.equal(
+      buildCopyTextForMessages([
+        { rawText: 'Привет', spokenText: 'Максим, Привет' },
+        { rawText: '   ', spokenText: 'Голосовое сообщение' },
+        { rawText: 'Как дела?', spokenText: 'Как дела?' },
+      ]),
+      'Привет\n\nГолосовое сообщение\n\nКак дела?'
+    );
+    const remaining = removeMessagesByIds(
+      [{ id: '1' }, { id: '2' }, { id: '3' }],
+      ['2']
+    );
+    assert.deepEqual(
+      remaining.map((m) => m.id),
+      ['1', '3']
+    );
   });
 });

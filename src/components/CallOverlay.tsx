@@ -31,6 +31,7 @@ interface CallOverlayProps {
   onToggleAudioOutput: () => void; // громкая связь <-> внутренний динамик
   onToggleCameraFacing: () => void; // фронтальная <-> тыловая камера
   onToggleVideo: () => void;
+  onRetryConnection?: () => void;
 }
 
 const DECLINE_REASONS = [
@@ -42,6 +43,9 @@ const DECLINE_REASONS = [
 const PIP_WIDTH = 104;
 const PIP_HEIGHT = 152;
 const PIP_MARGIN = 14;
+// Прозрачный 1x1 GIF убирает стандартную чёрную кнопку Play у Android WebView <video>.
+const TRANSPARENT_POSTER =
+  'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7';
 
 export function CallOverlay({
   call,
@@ -59,10 +63,12 @@ export function CallOverlay({
   onToggleAudioOutput,
   onToggleCameraFacing,
   onToggleVideo,
+  onRetryConnection,
 }: CallOverlayProps) {
   const [elapsedSec, setElapsedSec] = useState(0);
   const [reason, setReason] = useState(DECLINE_REASONS[0]);
   const [controlsVisible, setControlsVisible] = useState(true);
+  const [remoteVideoReady, setRemoteVideoReady] = useState(false);
   const [pipPos, setPipPos] = useState<{ x: number; y: number }>(() => {
     const w = typeof window !== 'undefined' ? window.innerWidth : 390;
     return {
@@ -145,12 +151,14 @@ export function CallOverlay({
     const videoEl = remoteVideoRef.current;
     if (!videoEl) return;
     if (hasRemoteVideo && remoteStream) {
+      setRemoteVideoReady(false);
       if (videoEl.srcObject !== remoteStream) {
         videoEl.srcObject = remoteStream;
       }
       videoEl.muted = true; // звук идёт через отдельный <audio>, чтобы не двоился
       void videoEl.play().catch(() => {});
     } else {
+      setRemoteVideoReady(false);
       videoEl.srcObject = null;
     }
   }, [hasRemoteVideo, remoteStream]);
@@ -328,25 +336,50 @@ export function CallOverlay({
       aria-label={`${callTypeLabel} — ${formatDuration(elapsedSec)}`}
       onClick={() => setControlsVisible((v) => !v)}
     >
-      {/* Выделенный аудиоканал собеседника — работает и в аудиозвонке, и в видеозвонке */}
-      <audio ref={remoteAudioRef} autoPlay playsInline className="hidden" />
+      {/* Выделенный аудиоканал собеседника — без display:none, чтобы старые WebView не глушили звук */}
+      <audio
+        ref={remoteAudioRef}
+        autoPlay
+        playsInline
+        className="pointer-events-none fixed h-px w-px opacity-0"
+      />
 
       {/* Фоновый слой: видео собеседника на весь экран, либо своя камера (пока поток собеседника не пришёл) */}
       {showVideo ? (
         hasRemoteVideo ? (
-          <video
-            ref={remoteVideoRef}
-            autoPlay
-            muted
-            playsInline
-            className="absolute inset-0 h-full w-full object-cover"
-          />
+          <>
+            {!remoteVideoReady && (
+              <div className="absolute inset-0 flex flex-col items-center justify-center bg-[#071426] px-6 text-center">
+                <div className="rounded-full bg-white/15 p-3">
+                  <RobotMascot size="lg" />
+                </div>
+                <p className="mt-4 max-w-xs text-sm text-white/90">
+                  {mediaError || 'Подключаю видео собеседника…'}
+                </p>
+              </div>
+            )}
+            <video
+              ref={remoteVideoRef}
+              autoPlay
+              muted
+              playsInline
+              poster={TRANSPARENT_POSTER}
+              disablePictureInPicture
+              onLoadedData={() => setRemoteVideoReady(true)}
+              onPlaying={() => setRemoteVideoReady(true)}
+              className={`absolute inset-0 h-full w-full object-cover transition-opacity duration-200 ${
+                remoteVideoReady ? 'opacity-100' : 'opacity-0'
+              }`}
+            />
+          </>
         ) : hasLocalVideo ? (
           <video
             ref={localVideoRef}
             autoPlay
             muted
             playsInline
+            poster={TRANSPARENT_POSTER}
+            disablePictureInPicture
             className={`absolute inset-0 h-full w-full object-cover ${isFrontCamera ? 'scale-x-[-1]' : ''}`}
           />
         ) : (
@@ -394,11 +427,23 @@ export function CallOverlay({
             {formatDuration(elapsedSec)}
           </div>
           {connectionState && connectionState !== 'connected' && (
-            <span className="rounded-full bg-black/35 px-2.5 py-0.5 text-[11px] font-medium text-white/90 backdrop-blur-md">
-              {connectionState === 'failed' || connectionState === 'disconnected'
-                ? 'Связь звука/видео прервалась'
-                : 'Соединяю звук…'}
-            </span>
+            <div className="flex items-center gap-1.5 rounded-full bg-black/45 px-2.5 py-0.5 text-[11px] font-medium text-white/95 backdrop-blur-md">
+              <span>
+                {connectionState === 'failed' || connectionState === 'disconnected'
+                  ? 'Связь звука/видео прервалась'
+                  : 'Соединяю звук…'}
+              </span>
+              {(connectionState === 'failed' || connectionState === 'disconnected') &&
+                onRetryConnection && (
+                  <button
+                    type="button"
+                    onClick={onRetryConnection}
+                    className="rounded-full bg-white/20 px-2 py-0.5 font-semibold text-white hover:bg-white/30"
+                  >
+                    Повторить
+                  </button>
+                )}
+            </div>
           )}
         </div>
 
@@ -442,6 +487,8 @@ export function CallOverlay({
             autoPlay
             muted
             playsInline
+            poster={TRANSPARENT_POSTER}
+            disablePictureInPicture
             className={`h-full w-full object-cover ${isFrontCamera ? 'scale-x-[-1]' : ''}`}
           />
         </div>

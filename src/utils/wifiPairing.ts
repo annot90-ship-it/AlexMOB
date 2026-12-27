@@ -1,4 +1,4 @@
-import type { DeviceProfile, PersistedState } from '../types';
+import type { ChatMessage, DeviceProfile, PersistedState } from '../types';
 
 export const LEGACY_DEFAULT_DEVICE_ID = 'device-alex';
 
@@ -156,6 +156,40 @@ export function findPeerForIncomingPacket(
     return peers.find((peer) => peer.ip === cleanIp);
   }
   return undefined;
+}
+
+/**
+ * Удалять «у всех» можно только собственные исходящие сообщения.
+ */
+export function canDeleteMessagesForEveryone(
+  messages: Array<Pick<ChatMessage, 'fromDeviceId'>>,
+  ownDeviceId: string
+): boolean {
+  return messages.length > 0 && messages.every((m) => m.fromDeviceId === ownDeviceId);
+}
+
+/**
+ * Собирает чистый текст выделенных сообщений для копирования в буфер обмена.
+ */
+export function buildCopyTextForMessages(
+  messages: Array<Pick<ChatMessage, 'rawText' | 'spokenText'>>
+): string {
+  return messages
+    .map((m) => (m.rawText || '').trim() || (m.spokenText || '').trim())
+    .filter(Boolean)
+    .join('\n\n');
+}
+
+/**
+ * Удаляет сообщения по списку ID, сохраняя порядок остальных.
+ */
+export function removeMessagesByIds<T extends { id: string }>(
+  messages: T[],
+  ids: string[]
+): T[] {
+  if (ids.length === 0) return messages;
+  const idSet = new Set(ids);
+  return messages.filter((m) => !idSet.has(m.id));
 }
 
 export function isPairedOrContactPeer(peer: DeviceProfile): boolean {
