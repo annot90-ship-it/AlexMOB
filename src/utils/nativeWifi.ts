@@ -43,7 +43,7 @@ export interface WifiFileProgressInfo {
   transferred: number;
   total: number;
   percent: number;
-  state: 'active' | 'done' | 'error';
+  state: 'active' | 'done' | 'error' | 'cancelled';
   error?: string;
 }
 
@@ -143,6 +143,7 @@ interface NativeWifiBridge {
   stopNativeVideoCall?: () => void;
   sendNativeVideoFrame?: (base64Jpeg: string) => void;
   pickAndSendFile?: (ip: string, port: number, senderId: string, senderName: string) => boolean;
+  cancelFileTransfer?: (transferId: string) => void;
   openReceivedFile?: (localPath: string, mimeType: string) => boolean;
 }
 
@@ -444,6 +445,15 @@ export function pickAndSendNativeWifiFile(
     );
   } catch {
     return false;
+  }
+}
+
+export function cancelNativeWifiFileTransfer(transferId: string): void {
+  if (!transferId.trim()) return;
+  try {
+    getNativeWifiBridge()?.cancelFileTransfer?.(transferId.trim());
+  } catch {
+    // Отмена недоступна вне нативного Android-моста.
   }
 }
 
@@ -752,7 +762,9 @@ export function subscribeNativeWifiEvents(
                   ? 'done'
                   : parsed.state === 'error'
                     ? 'error'
-                    : 'active',
+                    : parsed.state === 'cancelled'
+                      ? 'cancelled'
+                      : 'active',
               error: parsed.error ? String(parsed.error) : undefined,
             },
           });
