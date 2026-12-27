@@ -1283,3 +1283,13 @@ Workflow `.github/workflows/build-golden-dialogue-library.yml` скачивае�
 - **Не трогать:** `MainActivity.java` / PiP, `AlexNativeWifiBridge.java`, ALEXCALL/ALEXVIDEO, `wifiVideoRelay.ts`, миниатюру камеры, звуки чата, файловый транспорт, доверенные устройства, алгоритм команд/распознавания.
 - **Тесты:** пока не выполнены; ожидать GitHub Actions. Затем установить APK на Redmi и второй телефон. Проверить: переключение «по кнопке / по имени», сворачивание, смахивание из последних задач, блокировку экрана, подключение/отключение зарядки, ручной микрофон, журнал ошибок, входящий/исходящий звонок и передачу файла. Не считать исправление подтверждённым до физического теста.
 - Следующий шаг: проверить workflow run и артефакт APK. Если сборка прошла — сообщить ссылку на артефакт и перечислить проверки; если нет — исправить только ошибку CI.
+
+
+## Продолжение — версия 0.20.19 (2026-12-27)
+
+- Репозиторий `annot90-ship-it/AlexMOB`, ветка `main`; rollback `backup/pre-0.20.19-speech-permission-retry`.
+- На экране пользователя 0.20.18 появилось «Нет разрешения на микрофон» при заявленном RECORD_AUDIO в Android settings.
+- Изменение 0.20.19: `AlexNativeSpeechBridge.onError()` теперь проверяет permission state при `ERROR_INSUFFICIENT_PERMISSIONS`. Если разрешение реально granted, один раз освобождает recognizer, просит wake service освободить mic и повторяет запуск через 900 ms. При повторном отказе показывает более точное сообщение. При фактически denied permission не делает retry.
+- Изменены: `android-native/AlexNativeSpeechBridge.java`, `package.json`, `src/utils/wifiProtocol.ts`, `src/utils/wifiProtocol.test.ts`, `HISTORY.md`, `AI_PROMPT.md`.
+- Не менять ALEXCALL/ALEXVIDEO, PiP, camera mini-preview, chat sound, file transfer, wake word detection unless a confirmed direct cause requires it.
+- Build/test and physical device checks pending. Next: inspect GitHub Actions, install APK, test mic button on Redmi with wake mode off/on; check whether error persists and report exact new message. No claim of hardware success before user confirms.
