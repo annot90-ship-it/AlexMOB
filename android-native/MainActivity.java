@@ -1,5 +1,6 @@
 package com.alexmob.assistant;
 
+import android.Manifest;
 import android.app.KeyguardManager;
 import android.app.PictureInPictureParams;
 import android.content.Context;
@@ -89,6 +90,7 @@ public class MainActivity extends BridgeActivity {
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
+        requestMissingRuntimePermissions();
         activityAlive = true;
         activeInstanceRef = new WeakReference<>(this);
         AlexAccessibilityService.setTaskDismissed(false);
@@ -104,8 +106,7 @@ public class MainActivity extends BridgeActivity {
             llmBridge = new AlexNativeLlmBridge(this, this.bridge.getWebView());
             accessibilityBridge = new AlexNativeAccessibilityBridge(this);
             wakeBridge = new AlexNativeWakeBridge(this, this.bridge.getWebView());
-            wifiBridge = AlexCallService.obtainBridge(this);
-            wifiBridge.attachActivity(this, this.bridge.getWebView());
+            wifiBridge = new AlexNativeWifiBridge(this, this.bridge.getWebView());
 
             this.bridge.getWebView().getSettings().setMediaPlaybackRequiresUserGesture(false);
             this.bridge.getWebView().addJavascriptInterface(ttsBridge, "AlexNativeTTS");
@@ -304,6 +305,33 @@ public class MainActivity extends BridgeActivity {
         }
     }
 
+    private void requestMissingRuntimePermissions() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) return;
+        java.util.ArrayList<String> missing = new java.util.ArrayList<>();
+        String[] required = {
+                Manifest.permission.RECORD_AUDIO,
+                Manifest.permission.CAMERA,
+                Manifest.permission.ACCESS_FINE_LOCATION,
+                Manifest.permission.ACCESS_COARSE_LOCATION
+        };
+        for (String permission : required) {
+            if (checkSelfPermission(permission) != PackageManager.PERMISSION_GRANTED) {
+                missing.add(permission);
+            }
+        }
+        if (Build.VERSION.SDK_INT >= 33
+                && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+            missing.add(Manifest.permission.POST_NOTIFICATIONS);
+        }
+        if (Build.VERSION.SDK_INT >= 33
+                && checkSelfPermission(Manifest.permission.NEARBY_WIFI_DEVICES) != PackageManager.PERMISSION_GRANTED) {
+            missing.add(Manifest.permission.NEARBY_WIFI_DEVICES);
+        }
+        if (!missing.isEmpty()) {
+            requestPermissions(missing.toArray(new String[0]), 701);
+        }
+    }
+
     @Override
     public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults);
@@ -356,16 +384,8 @@ public class MainActivity extends BridgeActivity {
         accessibilityBridge = null;
         wakeBridge = null;
         if (wifiBridge != null) {
-            if (AlexCallService.isRunning()) {
-                wifiBridge.detachActivity(this);
-            } else {
-                wifiBridge.release();
-                AlexCallService.clearBridge(wifiBridge);
-            }
+            wifiBridge.release();
             wifiBridge = null;
-        }
-        if (isFinishing()) {
-            AlexWakeWordService.stopServiceCompat(this);
         }
         if (llmBridge != null) {
             llmBridge.release();
