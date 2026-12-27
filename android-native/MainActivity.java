@@ -38,25 +38,44 @@ public class MainActivity extends BridgeActivity {
         MainActivity activity = activeInstanceRef.get();
         if (activity == null || activity.wifiBridge == null) return false;
         activity.wifiBridge.cancelCallNotifications();
+        activity.wifiBridge.stopNativeMediaForCallAction();
+        activity.exitPipIfActive(true);
         activity.wifiBridge.dispatchCallAction("decline_call", peerId != null ? peerId : "");
         return true;
+    }
+
+    public static boolean dispatchEndCallDirect() {
+        MainActivity activity = activeInstanceRef.get();
+        if (activity == null || activity.wifiBridge == null) return false;
+        activity.wifiBridge.cancelCallNotifications();
+        activity.wifiBridge.stopNativeMediaForCallAction();
+        activity.exitPipIfActive(true);
+        activity.wifiBridge.dispatchCallAction("end_call", "");
+        return true;
+    }
+
+    public void exitPipIfActive(boolean forceBackIfInPip) {
+        this.callActive = false;
+        runOnUiThread(() -> {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N && isInPictureInPictureMode()) {
+                if (forceBackIfInPip) {
+                    try {
+                        moveTaskToBack(true);
+                    } catch (Throwable ignored) {
+                    }
+                }
+                if (wifiBridge != null) {
+                    wifiBridge.dispatchPipMode(false);
+                }
+            }
+        });
     }
 
     public void setCallActive(boolean active, boolean isVideo) {
         this.callActive = active;
         this.callIsVideo = isVideo;
         if (!active) {
-            runOnUiThread(() -> {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N && isInPictureInPictureMode()) {
-                    try {
-                        moveTaskToBack(true);
-                    } catch (Throwable ignored) {
-                    }
-                    if (wifiBridge != null) {
-                        wifiBridge.dispatchPipMode(false);
-                    }
-                }
-            });
+            exitPipIfActive(true);
         }
     }
     private AlexNativeSpeechBridge speechBridge;

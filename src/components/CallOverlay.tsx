@@ -22,6 +22,7 @@ interface CallOverlayProps {
   callee: DeviceProfile;
   localStream?: MediaStream | null;
   remoteStream?: MediaStream | null;
+  remoteVideoFrame?: string | null;
   connectionState?: RTCPeerConnectionState | null;
   nativeAudioConnected?: boolean;
   mediaError?: string | null;
@@ -56,6 +57,7 @@ export function CallOverlay({
   callee,
   localStream = null,
   remoteStream = null,
+  remoteVideoFrame = null,
   connectionState = null,
   nativeAudioConnected = false,
   mediaError = null,
@@ -112,6 +114,8 @@ export function CallOverlay({
   const hasRemoteVideo = Boolean(
     showVideo && remoteStream && remoteStream.getVideoTracks().some((t) => t.readyState === 'live')
   );
+  const hasRemoteFrame = Boolean(showVideo && remoteVideoFrame);
+  const hasAnyRemoteVideo = hasRemoteFrame || hasRemoteVideo;
   const isEarpiece = call.audioOutput === 'earpiece';
   const isFrontCamera = call.cameraFacing === 'user';
 
@@ -254,7 +258,13 @@ export function CallOverlay({
           playsInline
           className="pointer-events-none fixed h-px w-px opacity-0"
         />
-        {showVideo && hasRemoteVideo ? (
+        {showVideo && hasRemoteFrame && remoteVideoFrame ? (
+          <img
+            src={remoteVideoFrame}
+            alt="Видео собеседника"
+            className="absolute inset-0 h-full w-full object-cover"
+          />
+        ) : showVideo && hasRemoteVideo ? (
           <>
             {!remoteVideoReady && (
               <div className="absolute inset-0 flex items-center justify-center bg-[#071426]">
@@ -443,7 +453,13 @@ export function CallOverlay({
 
       {/* Фоновый слой: видео собеседника на весь экран, либо своя камера (пока поток собеседника не пришёл) */}
       {showVideo ? (
-        hasRemoteVideo ? (
+        hasRemoteFrame && remoteVideoFrame ? (
+          <img
+            src={remoteVideoFrame}
+            alt="Видео собеседника"
+            className="absolute inset-0 h-full w-full object-cover"
+          />
+        ) : hasRemoteVideo ? (
           <>
             {!remoteVideoReady && (
               <div className="absolute inset-0 flex flex-col items-center justify-center bg-[#071426] px-6 text-center">
@@ -543,7 +559,7 @@ export function CallOverlay({
 
       {/* Мини-окно своей камеры (формат маленького экрана телефона), перетаскивается пальцем.
           Показывается поверх видео собеседника, по умолчанию — справа сразу под кнопкой громкой связи. */}
-      {showVideo && hasRemoteVideo && hasLocalVideo && (
+      {showVideo && hasAnyRemoteVideo && hasLocalVideo && (
         <div
           onPointerDown={handlePipPointerDown}
           onPointerMove={handlePipPointerMove}

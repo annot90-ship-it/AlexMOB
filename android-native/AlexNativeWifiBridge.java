@@ -43,6 +43,7 @@ import android.os.Handler;
 import android.os.Looper;
 import android.os.StatFs;
 import android.provider.OpenableColumns;
+import android.util.Base64;
 import android.util.Log;
 import android.webkit.JavascriptInterface;
 import android.webkit.WebView;
@@ -108,8 +109,10 @@ public final class AlexNativeWifiBridge {
     private static final String SERVICE_PREFIX = "AlexMOB-";
     private static final String FILE_STREAM_MAGIC = "ALEXFILE";
     private static final String CALL_AUDIO_MAGIC = "ALEXCALL";
+    private static final String CALL_VIDEO_MAGIC = "ALEXVIDEO";
     private static final int CALL_AUDIO_SAMPLE_RATE = 16000;
     private static final int CALL_AUDIO_FRAME_BYTES = 640;
+    private static final int MAX_VIDEO_FRAME_BYTES = 512 * 1024;
     private static final String UDP_BEACON_PREFIX = "ALEXBEACON:";
     private static final String UDP_DISCOVER_MAGIC = "ALEXDISCOVER:";
     private static final int DEFAULT_PORT = 8089;
@@ -128,9 +131,8 @@ public final class AlexNativeWifiBridge {
     private static final int REQ_PICK_WIFI_FILE = 47381;
     private static final int REQ_WIFI_PERMISSIONS = 47382;
     private static final String CHAT_NOTIFICATION_CHANNEL_ID = "alex_chat_messages";
-    private static final String CALL_NOTIFICATION_CHANNEL_ID = "alex_ongoing_call";
-    private static final String INCOMING_CALL_CHANNEL_ID = "alex_incoming_call";
-    private static final String INCOMING_CALL_SILENT_CHANNEL_ID = "alex_incoming_call_silent";
+    private static final String CALL_NOTIFICATION_CHANNEL_ID = "alex_ongoing_call_v2";
+    private static final String INCOMING_CALL_CHANNEL_ID = "alex_incoming_call_v2";
     private static final int CALL_NOTIFICATION_ID = 50999;
     private static final int INCOMING_CALL_NOTIFICATION_ID = 50998;
     private volatile String pendingCallAction = "";
@@ -190,6 +192,21 @@ public final class AlexNativeWifiBridge {
     private volatile int savedAudioMode = AudioManager.MODE_NORMAL;
     private volatile boolean savedSpeakerphone = false;
     private volatile boolean audioModeChanged = false;
+    private final Object audioRouteLock = new Object();
+
+    // Состояние прямого нативного видеопотока ALEXVIDEO (JPEG-кадры поверх TCP 8089, без WebRTC)
+    private final AtomicBoolean videoCallRunning = new AtomicBoolean(false);
+    private volatile String videoCallId = "";
+    private volatile String activeTrustedVideoCallId = "";
+    private volatile Socket videoCallSocket = null;
+    private final Object videoFrameLock = new Object();
+    private volatile byte[] pendingVideoFrame = null;
+    private volatile long lastVideoDispatchMs = 0L;
+
+    // Тихий приёмник кнопок «Отклонить» / «Завершить» из шторки уведомлений (без мигания Activity).
+    private final AtomicBoolean callActionReceiverRegistered = new AtomicBoolean(false);
+    private BroadcastReceiver callActionReceiver;
+    private volatile long ongoingCallChronometerBase = 0L;
 
     private static final class PendingFileSend {
         final String ip;
@@ -216,6 +233,63 @@ public final class AlexNativeWifiBridge {
             this.nsdManager = null;
         }
         initWifiP2p(activity);
+        registerCallActionReceiver(activity);
+    }
+
+    private void registerCallActionReceiver(Activity activity) {
+        if (activity == null || callActionReceiverRegistered.get()) return;
+        try {
+            Context appCtx = activity.getApplicationContext();
+            callActionReceiver = new BroadcastReceiver() {
+                @Override
+                public void onReceive(Context context, Intent intent) {
+                    if (intent == null || intent.getAction() == null) return;
+                    String action = intent.getAction();
+                    String peerId = intent.getStringExtra(MainActivity.EXTRA_OPEN_CHAT_PEER_ID);
+                    if (MainActivity.ACTION_DECLINE_CALL.equals(action)) {
+                        cancelCallNotifications();
+                        stopNativeMediaForCallAction();
+                        Activity act = activityRef.get();
+                        if (act instanceof MainActivity) {
+                            ((MainActivity) act).exitPipIfActive(true);
+                        }
+                        queuePendingCallAction("decline_call", peerId != null ? peerId : "");
+                        dispatchCallAction("decline_call", peerId != null ? peerId : "");
+                    } else if (MainActivity.ACTION_END_CALL.equals(action)) {
+                        cancelCallNotifications();
+                        stopNativeMediaForCallAction();
+                        Activity act = activityRef.get();
+                        if (act instanceof MainActivity) {
+                            ((MainActivity) act).exitPipIfActive(true);
+                        }
+                        queuePendingCallAction("end_call", "");
+                        dispatchCallAction("end_call", "");
+                    }
+                }
+            };
+            IntentFilter filter = new IntentFilter();
+            filter.addAction(MainActivity.ACTION_DECLINE_CALL);
+            filter.addAction(MainActivity.ACTION_END_CALL);
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                appCtx.registerReceiver(callActionReceiver, filter, Context.RECEIVER_NOT_EXPORTED);
+            } else {
+                appCtx.registerReceiver(callActionReceiver, filter);
+            }
+            callActionReceiverRegistered.set(true);
+        } catch (Throwable t) {
+            Log.w(TAG, "Не удалось зарегистрировать приёмник кнопок уведомления звонка", t);
+        }
+    }
+
+    private void unregisterCallActionReceiver() {
+        if (!callActionReceiverRegistered.compareAndSet(true, false)) return;
+        Activity activity = activityRef.get();
+        if (activity == null || callActionReceiver == null) return;
+        try {
+            activity.getApplicationContext().unregisterReceiver(callActionReceiver);
+        } catch (Throwable ignored) {
+        }
+        callActionReceiver = null;
     }
 
     @JavascriptInterface
@@ -424,6 +498,7 @@ public final class AlexNativeWifiBridge {
             NotificationManager nm = (NotificationManager) ctx.getSystemService(Context.NOTIFICATION_SERVICE);
             if (nm == null) return;
             if (!active) {
+                ongoingCallChronometerBase = 0L;
                 nm.cancel(INCOMING_CALL_NOTIFICATION_ID);
                 nm.cancel(CALL_NOTIFICATION_ID);
                 AlexAccessibilityService.hideIncomingCallBanner();
@@ -432,20 +507,21 @@ public final class AlexNativeWifiBridge {
             boolean isIncoming = "incoming".equals(callState);
             boolean appResumed = MainActivity.isActivityResumed();
             boolean deviceLocked = isDeviceLocked(ctx);
-            boolean bannerShown = false;
-            if (!isIncoming) {
-                nm.cancel(INCOMING_CALL_NOTIFICATION_ID);
+            if (isIncoming) {
+                ongoingCallChronometerBase = 0L;
                 AlexAccessibilityService.hideIncomingCallBanner();
-            } else if (appResumed) {
-                // При открытом приложении показывается только основной полноэкранный экран звонка —
-                // без дублирующего системного уведомления и без баннера поверх него.
-                nm.cancel(INCOMING_CALL_NOTIFICATION_ID);
-                AlexAccessibilityService.hideIncomingCallBanner();
-                return;
-            } else if (!deviceLocked) {
-                bannerShown = AlexAccessibilityService.showIncomingCallBanner(peerTitle, statusText, isVideo, peerId);
+                if (appResumed) {
+                    // Внутри открытого приложения показывается только полноэкранный экран вызова.
+                    nm.cancel(INCOMING_CALL_NOTIFICATION_ID);
+                    nm.cancel(CALL_NOTIFICATION_ID);
+                    return;
+                }
             } else {
+                nm.cancel(INCOMING_CALL_NOTIFICATION_ID);
                 AlexAccessibilityService.hideIncomingCallBanner();
+                if (ongoingCallChronometerBase <= 0L) {
+                    ongoingCallChronometerBase = System.currentTimeMillis();
+                }
             }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
                     && ContextCompat.checkSelfPermission(ctx, Manifest.permission.POST_NOTIFICATIONS)
@@ -475,44 +551,28 @@ public final class AlexNativeWifiBridge {
             if (isIncoming) {
                 nm.cancel(CALL_NOTIFICATION_ID);
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                    if (bannerShown) {
-                        NotificationChannel existingSilent = nm.getNotificationChannel(INCOMING_CALL_SILENT_CHANNEL_ID);
-                        if (existingSilent == null) {
-                            NotificationChannel silentCh = new NotificationChannel(
-                                    INCOMING_CALL_SILENT_CHANNEL_ID,
-                                    "Входящий вызов (в шторке)",
-                                    NotificationManager.IMPORTANCE_LOW
+                    NotificationChannel existing = nm.getNotificationChannel(INCOMING_CALL_CHANNEL_ID);
+                    if (existing == null) {
+                        NotificationChannel ch = new NotificationChannel(
+                                INCOMING_CALL_CHANNEL_ID,
+                                "Входящие звонки",
+                                NotificationManager.IMPORTANCE_HIGH
+                        );
+                        ch.setDescription("Уведомления входящих аудио- и видеозвонков в шторке");
+                        Uri ringtoneUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE);
+                        if (ringtoneUri != null) {
+                            ch.setSound(
+                                    ringtoneUri,
+                                    new AudioAttributes.Builder()
+                                            .setUsage(AudioAttributes.USAGE_NOTIFICATION_RINGTONE)
+                                            .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                                            .build()
                             );
-                            silentCh.setDescription("Тихое уведомление в шторке, пока открыт верхний баннер звонка");
-                            silentCh.setSound(null, null);
-                            silentCh.enableVibration(false);
-                            silentCh.setLockscreenVisibility(Notification.VISIBILITY_PUBLIC);
-                            nm.createNotificationChannel(silentCh);
                         }
-                    } else {
-                        NotificationChannel existing = nm.getNotificationChannel(INCOMING_CALL_CHANNEL_ID);
-                        if (existing == null) {
-                            NotificationChannel ch = new NotificationChannel(
-                                    INCOMING_CALL_CHANNEL_ID,
-                                    "Входящие звонки",
-                                    NotificationManager.IMPORTANCE_HIGH
-                            );
-                            ch.setDescription("Всплывающие уведомления входящих аудио- и видеозвонков");
-                            Uri ringtoneUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE);
-                            if (ringtoneUri != null) {
-                                ch.setSound(
-                                        ringtoneUri,
-                                        new AudioAttributes.Builder()
-                                                .setUsage(AudioAttributes.USAGE_NOTIFICATION_RINGTONE)
-                                                .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
-                                                .build()
-                                );
-                            }
-                            ch.enableVibration(true);
-                            ch.setVibrationPattern(new long[]{0L, 600L, 400L, 600L});
-                            ch.setLockscreenVisibility(Notification.VISIBILITY_PUBLIC);
-                            nm.createNotificationChannel(ch);
-                        }
+                        ch.enableVibration(true);
+                        ch.setVibrationPattern(new long[]{0L, 600L, 400L, 600L});
+                        ch.setLockscreenVisibility(Notification.VISIBILITY_PUBLIC);
+                        nm.createNotificationChannel(ch);
                     }
                 }
 
@@ -524,26 +584,23 @@ public final class AlexNativeWifiBridge {
                 }
                 PendingIntent acceptPi = PendingIntent.getActivity(ctx, 50993, acceptIntent, flags);
 
-                Intent declineIntent = new Intent(ctx, MainActivity.class);
-                declineIntent.setAction(MainActivity.ACTION_DECLINE_CALL);
-                declineIntent.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+                // Тихий Broadcast для «Отклонить» — не открывает приложение и не прячет шторку раньше времени.
+                Intent declineIntent = new Intent(MainActivity.ACTION_DECLINE_CALL);
+                declineIntent.setPackage(ctx.getPackageName());
                 if (peerId != null && !peerId.trim().isEmpty()) {
                     declineIntent.putExtra(MainActivity.EXTRA_OPEN_CHAT_PEER_ID, peerId.trim());
                 }
-                PendingIntent declinePi = PendingIntent.getActivity(ctx, 50994, declineIntent, flags);
+                PendingIntent declinePi = PendingIntent.getBroadcast(ctx, 50994, declineIntent, flags);
 
                 String safeStatus = (statusText != null && !statusText.trim().isEmpty())
                         ? statusText.trim()
                         : (isVideo ? "Входящий видеозвонок" : "Входящий аудиозвонок");
 
-                NotificationCompat.Builder builder = new NotificationCompat.Builder(
-                        ctx,
-                        bannerShown ? INCOMING_CALL_SILENT_CHANNEL_ID : INCOMING_CALL_CHANNEL_ID
-                )
+                NotificationCompat.Builder builder = new NotificationCompat.Builder(ctx, INCOMING_CALL_CHANNEL_ID)
                         .setSmallIcon(icon)
                         .setContentTitle(safeTitle)
                         .setContentText(safeStatus)
-                        .setPriority(bannerShown ? NotificationCompat.PRIORITY_LOW : NotificationCompat.PRIORITY_MAX)
+                        .setPriority(NotificationCompat.PRIORITY_MAX)
                         .setCategory(NotificationCompat.CATEGORY_CALL)
                         .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
                         .setOngoing(true)
@@ -553,15 +610,14 @@ public final class AlexNativeWifiBridge {
                         .addAction(android.R.drawable.ic_menu_close_clear_cancel, "Отклонить", declinePi)
                         .addAction(android.R.drawable.sym_call_incoming, "Ответить", acceptPi);
 
-                // Если баннер поверх экрана уже показан, не дублируем всплывающее fullScreen-окно позади него.
-                if (!bannerShown) {
+                // Full-screen intent ставим ТОЛЬКО когда экран заблокирован,
+                // чтобы при разблокированном телефоне звонок висел в шторке как в Telegram.
+                if (deviceLocked) {
                     builder.setFullScreenIntent(openPi, true);
                 }
 
                 Notification incomingNotification = builder.build();
-                if (!bannerShown) {
-                    incomingNotification.flags |= Notification.FLAG_INSISTENT;
-                }
+                incomingNotification.flags |= Notification.FLAG_INSISTENT;
 
                 nm.notify(INCOMING_CALL_NOTIFICATION_ID, incomingNotification);
                 return;
@@ -573,38 +629,43 @@ public final class AlexNativeWifiBridge {
                     NotificationChannel ch = new NotificationChannel(
                             CALL_NOTIFICATION_CHANNEL_ID,
                             "Активный звонок",
-                            NotificationManager.IMPORTANCE_LOW
+                            NotificationManager.IMPORTANCE_DEFAULT
                     );
                     ch.setDescription("Постоянное уведомление с возвратом и завершением звонка");
                     ch.setSound(null, null);
                     ch.enableVibration(false);
+                    ch.setLockscreenVisibility(Notification.VISIBILITY_PUBLIC);
                     nm.createNotificationChannel(ch);
                 }
             }
 
-            Intent endIntent = new Intent(ctx, MainActivity.class);
-            endIntent.setAction(MainActivity.ACTION_END_CALL);
-            endIntent.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP);
-            PendingIntent endPi = PendingIntent.getActivity(ctx, 50992, endIntent, flags);
+            // Тихий Broadcast для «Завершить» — завершает звонок и закрывает мини-окно без мигания MainActivity.
+            Intent endIntent = new Intent(MainActivity.ACTION_END_CALL);
+            endIntent.setPackage(ctx.getPackageName());
+            PendingIntent endPi = PendingIntent.getBroadcast(ctx, 50992, endIntent, flags);
 
             String safeStatus = (statusText != null && !statusText.trim().isEmpty())
                     ? statusText.trim()
                     : (isVideo ? "Идёт видеозвонок — нажмите, чтобы вернуться" : "Идёт аудиозвонок — нажмите, чтобы вернуться");
 
-            Notification notification = new NotificationCompat.Builder(ctx, CALL_NOTIFICATION_CHANNEL_ID)
+            NotificationCompat.Builder ongoingBuilder = new NotificationCompat.Builder(ctx, CALL_NOTIFICATION_CHANNEL_ID)
                     .setSmallIcon(icon)
                     .setContentTitle(safeTitle)
                     .setContentText(safeStatus)
-                    .setPriority(NotificationCompat.PRIORITY_LOW)
+                    .setPriority(NotificationCompat.PRIORITY_HIGH)
                     .setCategory(NotificationCompat.CATEGORY_CALL)
                     .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
                     .setOngoing(true)
+                    .setAutoCancel(false)
                     .setOnlyAlertOnce(true)
+                    .setSound(null)
                     .setContentIntent(openPi)
-                    .addAction(android.R.drawable.ic_menu_close_clear_cancel, "Завершить", endPi)
-                    .build();
+                    .addAction(android.R.drawable.ic_menu_close_clear_cancel, "Завершить", endPi);
+            if ("connected".equals(callState) && ongoingCallChronometerBase > 0L) {
+                ongoingBuilder.setWhen(ongoingCallChronometerBase).setUsesChronometer(true);
+            }
 
-            nm.notify(CALL_NOTIFICATION_ID, notification);
+            nm.notify(CALL_NOTIFICATION_ID, ongoingBuilder.build());
         } catch (Throwable t) {
             Log.w(TAG, "Не удалось обновить уведомление звонка", t);
         }
@@ -1299,7 +1360,9 @@ public final class AlexNativeWifiBridge {
     }
 
     public void release() {
-        stopNativeAudioCallInternal(false);
+        stopNativeAudioCallInternal(false, true);
+        stopNativeVideoCallInternal(false);
+        unregisterCallActionReceiver();
         stop();
         unregisterP2pReceiver();
         try {
@@ -1336,6 +1399,11 @@ public final class AlexNativeWifiBridge {
 
             if (CALL_AUDIO_MAGIC.equals(trimmed)) {
                 handleIncomingAudioCall(socket, rawIn, remoteIp);
+                return;
+            }
+
+            if (CALL_VIDEO_MAGIC.equals(trimmed)) {
+                handleIncomingVideoCall(socket, rawIn, remoteIp);
                 return;
             }
 
@@ -2422,29 +2490,45 @@ public final class AlexNativeWifiBridge {
 
     @JavascriptInterface
     public void setCallAudioRoute(boolean active, boolean speakerOn) {
+        audioCallSpeakerphone = speakerOn;
+        // Выполняем AudioManager вне UI/JS-потока, чтобы WebView не подтормаживал при старте звонка.
+        executor.execute(() -> applyCallAudioRouteSync(active, speakerOn));
+    }
+
+    private void applyCallAudioRouteSync(boolean active, boolean speakerOn) {
         Activity activity = activityRef.get();
         if (activity == null) return;
-        audioCallSpeakerphone = speakerOn;
-        try {
-            AudioManager am = (AudioManager) activity.getApplicationContext()
-                    .getSystemService(Context.AUDIO_SERVICE);
-            if (am == null) return;
-            if (active) {
-                if (!audioModeChanged) {
-                    savedAudioMode = am.getMode();
-                    savedSpeakerphone = am.isSpeakerphoneOn();
-                    audioModeChanged = true;
+        synchronized (audioRouteLock) {
+            try {
+                AudioManager am = (AudioManager) activity.getApplicationContext()
+                        .getSystemService(Context.AUDIO_SERVICE);
+                if (am == null) return;
+                if (active) {
+                    if (!audioModeChanged) {
+                        savedAudioMode = am.getMode();
+                        savedSpeakerphone = am.isSpeakerphoneOn();
+                        audioModeChanged = true;
+                    }
+                    if (am.getMode() != AudioManager.MODE_IN_COMMUNICATION) {
+                        am.setMode(AudioManager.MODE_IN_COMMUNICATION);
+                    }
+                    if (am.isSpeakerphoneOn() != speakerOn) {
+                        am.setSpeakerphoneOn(speakerOn);
+                    }
+                } else if (!audioCallRunning.get() && audioModeChanged) {
+                    am.setSpeakerphoneOn(savedSpeakerphone);
+                    am.setMode(savedAudioMode);
+                    audioModeChanged = false;
                 }
-                am.setMode(AudioManager.MODE_IN_COMMUNICATION);
-                am.setSpeakerphoneOn(speakerOn);
-            } else if (!audioCallRunning.get() && audioModeChanged) {
-                am.setSpeakerphoneOn(savedSpeakerphone);
-                am.setMode(savedAudioMode);
-                audioModeChanged = false;
+            } catch (Throwable t) {
+                Log.w(TAG, "Не удалось переключить аудиомаршрут звонка", t);
             }
-        } catch (Throwable t) {
-            Log.w(TAG, "Не удалось переключить аудиомаршрут звонка", t);
         }
+    }
+
+    public void stopNativeMediaForCallAction() {
+        stopNativeAudioCallInternal(false, true);
+        stopNativeVideoCallInternal(false);
     }
 
     @JavascriptInterface
@@ -2489,7 +2573,7 @@ public final class AlexNativeWifiBridge {
             dispatchNativeCallState("error", cleanCallId, "Нет разрешения на микрофон для прямого звонка.");
             return false;
         }
-        stopNativeAudioCallInternal(false);
+        stopNativeAudioCallInternal(false, false);
         activeTrustedAudioCallId = cleanCallId;
         audioCallId = cleanCallId;
         audioCallSpeakerphone = speakerOn;
@@ -2498,7 +2582,7 @@ public final class AlexNativeWifiBridge {
         executor.execute(() -> {
             Socket socket = null;
             try {
-                socket = openConnectedSocket(cleanIp, port, 3000);
+                socket = openConnectedSocket(cleanIp, port, 3200);
                 socket.setTcpNoDelay(true);
                 socket.setSoTimeout(12000);
                 JSONObject meta = new JSONObject();
@@ -2524,11 +2608,11 @@ public final class AlexNativeWifiBridge {
                     closeQuietly(socket);
                     return;
                 }
-                runNativeAudioDuplex(socket, rawIn, cleanCallId);
+                runNativeAudioDuplex(socket, rawIn, cleanCallId, false);
             } catch (Throwable t) {
                 closeQuietly(socket);
                 if (cleanCallId.equals(audioCallId)) {
-                    stopNativeAudioCallInternal(false);
+                    stopNativeAudioCallInternal(false, true);
                     dispatchNativeCallState("error", cleanCallId, "Не удалось открыть прямой звук: " + safeMsg(t));
                 }
             }
@@ -2538,7 +2622,7 @@ public final class AlexNativeWifiBridge {
 
     @JavascriptInterface
     public void stopNativeAudioCall() {
-        stopNativeAudioCallInternal(true);
+        stopNativeAudioCallInternal(true, true);
     }
 
     private void handleIncomingAudioCall(Socket socket, InputStream rawIn, String remoteIp) {
@@ -2576,12 +2660,13 @@ public final class AlexNativeWifiBridge {
                 return;
             }
 
-            stopNativeAudioCallInternal(false);
+            stopNativeAudioCallInternal(false, false);
             audioCallId = callId;
             activeTrustedAudioCallId = callId;
             audioCallRunning.set(true);
-            sendAudioCallAck(socket, true, "");
-            runNativeAudioDuplex(socket, rawIn, callId);
+            // Отправляем ok:true ТОЛЬКО после успешного открытия микрофона и динамика,
+            // чтобы инициатор не получал ложное соединение и сразу видел реальный статус.
+            runNativeAudioDuplex(socket, rawIn, callId, true);
         } catch (Throwable t) {
             try {
                 sendAudioCallAck(socket, false, safeMsg(t));
@@ -2589,7 +2674,7 @@ public final class AlexNativeWifiBridge {
             }
             closeQuietly(socket);
             if (!callId.isEmpty() && callId.equals(audioCallId)) {
-                stopNativeAudioCallInternal(false);
+                stopNativeAudioCallInternal(false, true);
                 dispatchNativeCallState("error", callId, "Ошибка входящего звука: " + safeMsg(t));
             }
         }
@@ -2609,10 +2694,48 @@ public final class AlexNativeWifiBridge {
         }
     }
 
+    private AudioRecord openAudioRecordWithRetry(int recBufSize) {
+        for (int attempt = 0; attempt < 3; attempt++) {
+            AudioRecord rec = null;
+            try {
+                rec = new AudioRecord(
+                        MediaRecorder.AudioSource.VOICE_COMMUNICATION,
+                        CALL_AUDIO_SAMPLE_RATE,
+                        AudioFormat.CHANNEL_IN_MONO,
+                        AudioFormat.ENCODING_PCM_16BIT,
+                        recBufSize
+                );
+                if (rec.getState() == AudioRecord.STATE_INITIALIZED) {
+                    return rec;
+                }
+                rec.release();
+                rec = new AudioRecord(
+                        MediaRecorder.AudioSource.MIC,
+                        CALL_AUDIO_SAMPLE_RATE,
+                        AudioFormat.CHANNEL_IN_MONO,
+                        AudioFormat.ENCODING_PCM_16BIT,
+                        recBufSize
+                );
+                if (rec.getState() == AudioRecord.STATE_INITIALIZED) {
+                    return rec;
+                }
+                rec.release();
+            } catch (Throwable ignored) {
+                if (rec != null) {
+                    try { rec.release(); } catch (Throwable ignored2) {}
+                }
+            }
+            if (attempt < 2) {
+                try { Thread.sleep(160L); } catch (InterruptedException ignored) { break; }
+            }
+        }
+        return null;
+    }
+
     @SuppressWarnings("deprecation")
-    private void runNativeAudioDuplex(Socket socket, InputStream in, String callId) {
+    private void runNativeAudioDuplex(Socket socket, InputStream in, String callId, boolean sendAckOnReady) {
         audioCallSocket = socket;
-        setCallAudioRoute(true, audioCallSpeakerphone);
+        applyCallAudioRouteSync(true, audioCallSpeakerphone);
         int minRecBuf = AudioRecord.getMinBufferSize(
                 CALL_AUDIO_SAMPLE_RATE,
                 AudioFormat.CHANNEL_IN_MONO,
@@ -2628,26 +2751,11 @@ public final class AlexNativeWifiBridge {
 
         AudioRecord recorder = null;
         AudioTrack player = null;
+        boolean ackSent = false;
         try {
-            recorder = new AudioRecord(
-                    MediaRecorder.AudioSource.VOICE_COMMUNICATION,
-                    CALL_AUDIO_SAMPLE_RATE,
-                    AudioFormat.CHANNEL_IN_MONO,
-                    AudioFormat.ENCODING_PCM_16BIT,
-                    recBufSize
-            );
-            if (recorder.getState() != AudioRecord.STATE_INITIALIZED) {
-                recorder.release();
-                recorder = new AudioRecord(
-                        MediaRecorder.AudioSource.MIC,
-                        CALL_AUDIO_SAMPLE_RATE,
-                        AudioFormat.CHANNEL_IN_MONO,
-                        AudioFormat.ENCODING_PCM_16BIT,
-                        recBufSize
-                );
-            }
-            if (recorder.getState() != AudioRecord.STATE_INITIALIZED) {
-                throw new IllegalStateException("Не удалось открыть микрофон");
+            recorder = openAudioRecordWithRetry(recBufSize);
+            if (recorder == null || recorder.getState() != AudioRecord.STATE_INITIALIZED) {
+                throw new IllegalStateException("Микрофон занят или недоступен");
             }
             audioCallRecord = recorder;
             try {
@@ -2698,6 +2806,11 @@ public final class AlexNativeWifiBridge {
             audioCallTrack = player;
             player.play();
             recorder.startRecording();
+
+            if (sendAckOnReady) {
+                sendAudioCallAck(socket, true, "");
+                ackSent = true;
+            }
             dispatchNativeCallState("connected", callId, "");
 
             final AudioRecord activeRec = recorder;
@@ -2738,12 +2851,15 @@ public final class AlexNativeWifiBridge {
                 }
             }
         } catch (Throwable t) {
+            if (sendAckOnReady && !ackSent) {
+                sendAudioCallAck(socket, false, safeMsg(t));
+            }
             if (callId.equals(audioCallId) && audioCallRunning.get()) {
                 dispatchNativeCallState("error", callId, safeMsg(t));
             }
         } finally {
             if (callId.equals(audioCallId)) {
-                stopNativeAudioCallInternal(true);
+                stopNativeAudioCallInternal(true, true);
             } else {
                 closeQuietly(socket);
                 if (recorder != null) {
@@ -2758,7 +2874,7 @@ public final class AlexNativeWifiBridge {
         }
     }
 
-    private void stopNativeAudioCallInternal(boolean notifyJs) {
+    private void stopNativeAudioCallInternal(boolean notifyJs, boolean restoreAudioRoute) {
         String prevCallId = audioCallId;
         boolean wasRunning = audioCallRunning.getAndSet(false);
         audioCallId = "";
@@ -2788,7 +2904,9 @@ public final class AlexNativeWifiBridge {
             try { trk.stop(); } catch (Throwable ignored) {}
             try { trk.release(); } catch (Throwable ignored) {}
         }
-        setCallAudioRoute(false, savedSpeakerphone);
+        if (restoreAudioRoute) {
+            executor.execute(() -> applyCallAudioRouteSync(false, savedSpeakerphone));
+        }
         if (notifyJs && wasRunning) {
             dispatchNativeCallState("stopped", prevCallId, "");
         }
@@ -2803,6 +2921,244 @@ public final class AlexNativeWifiBridge {
                 obj.put("error", error);
             }
             dispatchEvent("native_call_state", obj.toString(), "");
+        } catch (Throwable ignored) {
+        }
+    }
+
+    // ==================== Прямой видеопоток ALEXVIDEO (JPEG поверх TCP 8089) ====================
+
+    @JavascriptInterface
+    public void setNativeVideoCallTarget(String callId) {
+        activeTrustedVideoCallId = callId != null ? callId.trim() : "";
+    }
+
+    @JavascriptInterface
+    public void sendNativeVideoFrame(String base64Jpeg) {
+        if (!videoCallRunning.get() || base64Jpeg == null || base64Jpeg.isEmpty()) return;
+        try {
+            byte[] decoded = Base64.decode(base64Jpeg, Base64.DEFAULT);
+            if (decoded == null || decoded.length == 0 || decoded.length > MAX_VIDEO_FRAME_BYTES) return;
+            synchronized (videoFrameLock) {
+                pendingVideoFrame = decoded;
+                videoFrameLock.notifyAll();
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
+    @JavascriptInterface
+    public boolean startNativeVideoCall(String ip, int port, String callId, String senderId) {
+        final String cleanIp = stripIpv6MappedPrefix(ip);
+        final String cleanCallId = callId != null ? callId.trim() : "";
+        final String cleanSenderId = senderId != null ? senderId.trim() : "";
+        if (cleanIp.isEmpty() || port <= 0 || cleanCallId.isEmpty()) {
+            return false;
+        }
+        stopNativeVideoCallInternal(false);
+        activeTrustedVideoCallId = cleanCallId;
+        videoCallId = cleanCallId;
+        videoCallRunning.set(true);
+
+        executor.execute(() -> {
+            Socket socket = null;
+            try {
+                socket = openConnectedSocket(cleanIp, port, 3200);
+                socket.setTcpNoDelay(true);
+                socket.setSoTimeout(15000);
+                JSONObject meta = new JSONObject();
+                meta.put("callId", cleanCallId);
+                meta.put("senderId", cleanSenderId);
+
+                OutputStream out = socket.getOutputStream();
+                out.write((CALL_VIDEO_MAGIC + "\n" + meta.toString() + "\n").getBytes(StandardCharsets.UTF_8));
+                out.flush();
+
+                InputStream rawIn = new BufferedInputStream(socket.getInputStream(), 16 * 1024);
+                String ackLine = readRawLineUtf8(rawIn, 4096);
+                if (ackLine == null || ackLine.trim().isEmpty()) {
+                    throw new IllegalStateException("Собеседник не открыл видеоканал");
+                }
+                JSONObject ack = new JSONObject(ackLine.trim());
+                if (!ack.optBoolean("ok", false)) {
+                    throw new IllegalStateException(ack.optString("error", "Отказ видеоканала"));
+                }
+                if (!videoCallRunning.get() || !cleanCallId.equals(videoCallId)) {
+                    closeQuietly(socket);
+                    return;
+                }
+                runNativeVideoDuplex(socket, rawIn, cleanCallId);
+            } catch (Throwable t) {
+                closeQuietly(socket);
+                if (cleanCallId.equals(videoCallId)) {
+                    stopNativeVideoCallInternal(false);
+                    dispatchNativeVideoState("error", cleanCallId, safeMsg(t));
+                }
+            }
+        });
+        return true;
+    }
+
+    @JavascriptInterface
+    public void stopNativeVideoCall() {
+        stopNativeVideoCallInternal(true);
+    }
+
+    private void handleIncomingVideoCall(Socket socket, InputStream rawIn, String remoteIp) {
+        String callId = "";
+        try {
+            socket.setTcpNoDelay(true);
+            socket.setSoTimeout(15000);
+            String metaLine = readRawLineUtf8(rawIn, 4096);
+            if (metaLine == null || metaLine.trim().isEmpty()) {
+                sendAudioCallAck(socket, false, "Пустой заголовок видео");
+                closeQuietly(socket);
+                return;
+            }
+            JSONObject meta = new JSONObject(metaLine.trim());
+            callId = meta.optString("callId", "").trim();
+            String senderId = meta.optString("senderId", "").trim();
+
+            if (!trustedPeerIds.isEmpty() && !senderId.isEmpty() && !trustedPeerIds.contains(senderId)) {
+                sendAudioCallAck(socket, false, "Устройство не подтверждено");
+                closeQuietly(socket);
+                return;
+            }
+            String expectedCall = activeTrustedVideoCallId;
+            if (!expectedCall.isEmpty() && !callId.isEmpty() && !expectedCall.equals(callId)) {
+                sendAudioCallAck(socket, false, "Устаревший видеовызов");
+                closeQuietly(socket);
+                return;
+            }
+            stopNativeVideoCallInternal(false);
+            videoCallId = callId;
+            activeTrustedVideoCallId = callId;
+            videoCallRunning.set(true);
+            sendAudioCallAck(socket, true, "");
+            runNativeVideoDuplex(socket, rawIn, callId);
+        } catch (Throwable t) {
+            sendAudioCallAck(socket, false, safeMsg(t));
+            closeQuietly(socket);
+            if (!callId.isEmpty() && callId.equals(videoCallId)) {
+                stopNativeVideoCallInternal(false);
+                dispatchNativeVideoState("error", callId, safeMsg(t));
+            }
+        }
+    }
+
+    private void runNativeVideoDuplex(Socket socket, InputStream in, String callId) {
+        videoCallSocket = socket;
+        dispatchNativeVideoState("connected", callId, "");
+        try {
+            final OutputStream rawOut = new BufferedOutputStream(socket.getOutputStream(), 32 * 1024);
+            final Thread sendThread = new Thread(() -> {
+                byte[] lenBuf = new byte[4];
+                try {
+                    while (videoCallRunning.get() && callId.equals(videoCallId) && !socket.isClosed()) {
+                        byte[] frame = null;
+                        synchronized (videoFrameLock) {
+                            frame = pendingVideoFrame;
+                            pendingVideoFrame = null;
+                            if (frame == null) {
+                                videoFrameLock.wait(4000L);
+                                frame = pendingVideoFrame;
+                                pendingVideoFrame = null;
+                            }
+                        }
+                        if (!videoCallRunning.get() || !callId.equals(videoCallId) || socket.isClosed()) {
+                            break;
+                        }
+                        if (frame == null || frame.length == 0) {
+                            // Keep-alive нулевой длины, чтобы soTimeout не рвал поток при выключенной камере.
+                            lenBuf[0] = 0;
+                            lenBuf[1] = 0;
+                            lenBuf[2] = 0;
+                            lenBuf[3] = 0;
+                            rawOut.write(lenBuf);
+                            rawOut.flush();
+                            continue;
+                        }
+                        int len = frame.length;
+                        lenBuf[0] = (byte) ((len >>> 24) & 0xFF);
+                        lenBuf[1] = (byte) ((len >>> 16) & 0xFF);
+                        lenBuf[2] = (byte) ((len >>> 8) & 0xFF);
+                        lenBuf[3] = (byte) (len & 0xFF);
+                        rawOut.write(lenBuf);
+                        rawOut.write(frame);
+                        rawOut.flush();
+                    }
+                } catch (Throwable ignored) {
+                } finally {
+                    closeQuietly(socket);
+                }
+            }, "AlexVideoSend");
+            sendThread.start();
+
+            byte[] lenBuf = new byte[4];
+            while (videoCallRunning.get() && callId.equals(videoCallId) && !socket.isClosed()) {
+                if (!readFully(in, lenBuf, 4)) break;
+                int len = ((lenBuf[0] & 0xFF) << 24)
+                        | ((lenBuf[1] & 0xFF) << 16)
+                        | ((lenBuf[2] & 0xFF) << 8)
+                        | (lenBuf[3] & 0xFF);
+                if (len == 0) continue;
+                if (len < 0 || len > MAX_VIDEO_FRAME_BYTES) break;
+                byte[] frame = new byte[len];
+                if (!readFully(in, frame, len)) break;
+                long now = System.currentTimeMillis();
+                if (now - lastVideoDispatchMs >= 90L) {
+                    lastVideoDispatchMs = now;
+                    String b64 = Base64.encodeToString(frame, Base64.NO_WRAP);
+                    dispatchEvent("native_video_frame", b64, callId);
+                }
+            }
+        } catch (Throwable t) {
+            if (callId.equals(videoCallId) && videoCallRunning.get()) {
+                dispatchNativeVideoState("error", callId, safeMsg(t));
+            }
+        } finally {
+            if (callId.equals(videoCallId)) {
+                stopNativeVideoCallInternal(true);
+            } else {
+                closeQuietly(socket);
+            }
+        }
+    }
+
+    private static boolean readFully(InputStream in, byte[] dst, int length) throws Exception {
+        int offset = 0;
+        while (offset < length) {
+            int n = in.read(dst, offset, length - offset);
+            if (n < 0) return false;
+            offset += n;
+        }
+        return true;
+    }
+
+    private void stopNativeVideoCallInternal(boolean notifyJs) {
+        String prevCallId = videoCallId;
+        boolean wasRunning = videoCallRunning.getAndSet(false);
+        videoCallId = "";
+        synchronized (videoFrameLock) {
+            pendingVideoFrame = null;
+            videoFrameLock.notifyAll();
+        }
+        Socket sock = videoCallSocket;
+        videoCallSocket = null;
+        closeQuietly(sock);
+        if (notifyJs && wasRunning) {
+            dispatchNativeVideoState("stopped", prevCallId, "");
+        }
+    }
+
+    private void dispatchNativeVideoState(String state, String callId, String error) {
+        try {
+            JSONObject obj = new JSONObject();
+            obj.put("state", state);
+            obj.put("callId", callId != null ? callId : "");
+            if (error != null && !error.isEmpty()) {
+                obj.put("error", error);
+            }
+            dispatchEvent("native_video_state", obj.toString(), "");
         } catch (Throwable ignored) {
         }
     }

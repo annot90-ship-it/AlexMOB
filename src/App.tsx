@@ -64,10 +64,12 @@ import {
   isNativeAppInForeground,
   isNativeAudioCallAvailable,
   isNativeFileStreamAvailable,
+  isNativeVideoCallAvailable,
   isNativeWifiAvailable,
   openNativeReceivedFile,
   pickAndSendNativeWifiFile,
   probeNativeWifiPeer,
+  sendNativeVideoFrame,
   sendNativeWifiPacket,
   setNativeAudioCallTarget,
   setNativeCallAudioRoute,
@@ -75,11 +77,14 @@ import {
   setNativeCallSpeakerMuted,
   setNativeCallSpeakerphone,
   setNativeMediaActive,
+  setNativeVideoCallTarget,
   showNativeChatNotification,
   startNativeAudioCall,
+  startNativeVideoCall,
   startNativeWifiDirectDiscovery,
   startNativeWifiServer,
   stopNativeAudioCall,
+  stopNativeVideoCall,
   stopNativeWifiServer,
   subscribeNativeWifiEvents,
   updateNativeCallNotification,
@@ -91,6 +96,7 @@ import {
   shouldAcceptCallControlPacket,
   type RtcSignalPayload,
 } from './utils/wifiRtc';
+import { WifiVideoRelay } from './utils/wifiVideoRelay';
 import {
   clickAccessibilityText,
   DEFAULT_FLOATING_BUTTON_CONFIG,
@@ -296,15 +302,22 @@ export function App() {
   } | null>(null);
   const [localStream, setLocalStream] = useState<MediaStream | null>(null);
   const [remoteStream, setRemoteStream] = useState<MediaStream | null>(null);
+  const [remoteVideoFrame, setRemoteVideoFrame] = useState<string | null>(null);
   const [rtcConnectionState, setRtcConnectionState] =
     useState<RTCPeerConnectionState | null>(null);
   const [callMediaError, setCallMediaError] = useState<string | null>(null);
   const [nativeAudioConnected, setNativeAudioConnected] = useState<boolean>(false);
   const [inPipMode, setInPipMode] = useState(false);
   const rtcSessionRef = useRef<LocalWifiRtcSession | null>(null);
+  const videoRelayRef = useRef<WifiVideoRelay | null>(null);
   const rtcConnectionStateRef = useRef<RTCPeerConnectionState | null>(null);
   const nativeAudioConnectedRef = useRef<boolean>(false);
+  const nativeVideoConnectedRef = useRef<boolean>(false);
   const nativeAudioFallbackTimerRef = useRef<number | null>(null);
+  const nativeAudioRetryTimerRef = useRef<number | null>(null);
+  const nativeAudioRetryCountRef = useRef<number>(0);
+  const nativeVideoRetryTimerRef = useRef<number | null>(null);
+  const nativeVideoRetryCountRef = useRef<number>(0);
   const activeCallRef = useRef<ActiveCall | null>(null);
   const localWifiAddressRef = useRef<{ ip: string; port: number } | null>(null);
   const handleAcceptCallRef = useRef<(() => void) | null>(null);
@@ -1043,24 +1056,132 @@ export function App() {
             window.clearTimeout(nativeAudioFallbackTimerRef.current);
             nativeAudioFallbackTimerRef.current = null;
           }
-          // Освобождаем WebRTC-аудиотрек, чтобы не было эха и конфликта за микрофон.
+          if (nativeAudioRetryTimerRef.current !== null) {
+            window.clearTimeout(nativeAudioRetryTimerRef.current);
+            nativeAudioRetryTimerRef.current = null;
+          }
+          nativeAudioRetryCountRef.current = 0;
+          // Освобождаем WebRTC-аудиотрек (если был), чтобы не было эха и конфликта за микрофон.
           rtcSessionRef.current?.releaseAudioTrack();
           nativeAudioConnectedRef.current = true;
           setNativeAudioConnected(true);
+          rtcConnectionStateRef.current = 'connected';
+          setRtcConnectionState('connected');
           setCallMediaError(null);
           setNativeCallMicMuted(callNow.micMuted);
           setNativeCallSpeakerMuted(callNow.speakerMuted);
           setNativeCallSpeakerphone(callNow.audioOutput !== 'earpiece');
-        } else if (ev.state === 'stopped') {
+        } else if (ev.state === 'stopped' || ev.state === 'error') {
           nativeAudioConnectedRef.current = false;
           setNativeAudioConnected(false);
-        } else if (ev.state === 'error') {
-          nativeAudioConnectedRef.current = false;
-          setNativeAudioConnected(false);
-          if (rtcConnectionStateRef.current !== 'connected' && ev.error) {
-            setCallMediaError(ev.error);
+          const isCaller = callNow.fromDeviceId === activeDevice.id;
+          const peerId = isCaller ? callNow.toDeviceId : callNow.fromDeviceId;
+          const peer = peersRef.current.find((d) => d.id === peerId);
+          // Инициатор автоматически переподключается до 3 раз без показа ошибки на первой заминке.
+          if (
+            isCaller &&
+            callNow.status === 'connected' &&
+            peer?.ip &&
+            peer?.port &&
+            isNativeAudioCallAvailable() &&
+            nativeAudioRetryCountRef.current < 3
+          ) {
+            const attempt = nativeAudioRetryCountRef.current;
+            nativeAudioRetryCountRef.current = attempt + 1;
+            const delayMs = attempt === 0 ? 450 : attempt === 1 ? 850 : 1300;
+            if (nativeAudioRetryTimerRef.current !== null) {
+              window.clearTimeout(nativeAudioRetryTimerRef.current);
+            }
+            const targetCallId = callNow.id;
+            rtcConnectionStateRef.current = 'connecting';
+            setRtcConnectionState('connecting');
+            nativeAudioRetryTimerRef.current = window.setTimeout(() => {
+              nativeAudioRetryTimerRef.current = null;
+              const current = activeCallRef.current;
+              if (!current || current.id !== targetCallId || nativeAudioConnectedRef.current) return;
+              const latestPeer = peersRef.current.find((d) => d.id === peerId) ?? peer;
+              if (latestPeer.ip && latestPeer.port) {
+                startNativeAudioCall(
+                  latestPeer.ip,
+                  latestPeer.port,
+                  targetCallId,
+                  activeDevice.id,
+                  current.audioOutput !== 'earpiece'
+                );
+              }
+            }, delayMs);
+          } else if (ev.state === 'error' && rtcConnectionStateRef.current !== 'connected') {
+            rtcConnectionStateRef.current = 'failed';
+            setRtcConnectionState('failed');
+            if (ev.error) {
+              setCallMediaError(ev.error);
+            }
           }
         }
+        return;
+      }
+      if (ev.type === 'native_video_state') {
+        const callNow = activeCallRef.current;
+        if (!callNow || (ev.callId && ev.callId !== callNow.id)) return;
+        if (ev.state === 'connected') {
+          if (nativeVideoRetryTimerRef.current !== null) {
+            window.clearTimeout(nativeVideoRetryTimerRef.current);
+            nativeVideoRetryTimerRef.current = null;
+          }
+          nativeVideoRetryCountRef.current = 0;
+          nativeVideoConnectedRef.current = true;
+          videoRelayRef.current?.setSendingEnabled(callNow.videoEnabled);
+          if (callNow.videoEnabled && !videoRelayRef.current) {
+            const relay = new WifiVideoRelay({
+              onFrame: (b64) => sendNativeVideoFrame(b64),
+              onLocalStream: (stream) => setLocalStream(stream),
+              onError: (msg) => setCallMediaError(msg),
+            });
+            videoRelayRef.current = relay;
+            relay.setSendingEnabled(true);
+            void relay.start(callNow.cameraFacing);
+          }
+        } else if (ev.state === 'stopped' || ev.state === 'error') {
+          nativeVideoConnectedRef.current = false;
+          videoRelayRef.current?.setSendingEnabled(false);
+          const isCaller = callNow.fromDeviceId === activeDevice.id;
+          const peerId = isCaller ? callNow.toDeviceId : callNow.fromDeviceId;
+          const peer = peersRef.current.find((d) => d.id === peerId);
+          if (
+            isCaller &&
+            callNow.status === 'connected' &&
+            callNow.videoEnabled &&
+            peer?.ip &&
+            peer?.port &&
+            isNativeVideoCallAvailable() &&
+            nativeVideoRetryCountRef.current < 2
+          ) {
+            const attempt = nativeVideoRetryCountRef.current;
+            nativeVideoRetryCountRef.current = attempt + 1;
+            const delayMs = attempt === 0 ? 600 : 1100;
+            if (nativeVideoRetryTimerRef.current !== null) {
+              window.clearTimeout(nativeVideoRetryTimerRef.current);
+            }
+            const targetCallId = callNow.id;
+            nativeVideoRetryTimerRef.current = window.setTimeout(() => {
+              nativeVideoRetryTimerRef.current = null;
+              const current = activeCallRef.current;
+              if (!current || current.id !== targetCallId || !current.videoEnabled || nativeVideoConnectedRef.current) {
+                return;
+              }
+              const latestPeer = peersRef.current.find((d) => d.id === peerId) ?? peer;
+              if (latestPeer.ip && latestPeer.port) {
+                startNativeVideoCall(latestPeer.ip, latestPeer.port, targetCallId, activeDevice.id);
+              }
+            }, delayMs);
+          }
+        }
+        return;
+      }
+      if (ev.type === 'native_video_frame') {
+        const callNow = activeCallRef.current;
+        if (!callNow || (ev.callId && ev.callId !== callNow.id)) return;
+        setRemoteVideoFrame(`data:image/jpeg;base64,${ev.base64Jpeg}`);
         return;
       }
       if (ev.type === 'packet_result') {
@@ -1565,9 +1686,14 @@ export function App() {
           setCallMediaError(null);
           nativeAudioConnectedRef.current = false;
           setNativeAudioConnected(false);
+          nativeVideoConnectedRef.current = false;
+          setRemoteVideoFrame(null);
+          nativeAudioRetryCountRef.current = 0;
+          nativeVideoRetryCountRef.current = 0;
           rtcConnectionStateRef.current = null;
           setRtcConnectionState(null);
           setNativeAudioCallTarget(callId);
+          setNativeVideoCallTarget(callId);
           setInPipMode(false);
           activeCallRef.current = incomingCall;
           setActiveCall(incomingCall);
@@ -1597,70 +1723,89 @@ export function App() {
             setNativeMediaActive(true);
             if (callNow) {
               setNativeAudioCallTarget(callNow.id);
+              setNativeVideoCallTarget(callNow.id);
               setNativeCallAudioRoute(true, callNow.audioOutput !== 'earpiece');
             }
             setActiveCall((prev) =>
               prev ? { ...prev, status: 'connected', connectedAt: prev.connectedAt ?? Date.now() } : null
             );
-            if (peerIp && peerPort && callNow && !rtcSessionRef.current) {
-              const session = new LocalWifiRtcSession(callNow.id, {
-                onSignal: (signal) => {
-                  const latestPeer = peersRef.current.find((d) => d.id === canonicalSenderId);
-                  const outIp = latestPeer?.ip || peerIp;
-                  const outPort = latestPeer?.port || peerPort;
-                  const pkt = wrapWifiPacket(
-                    'call_signal',
-                    activeDevice.id,
-                    activeDevice.ownerName.trim() || activeDevice.assistantName,
-                    signal as unknown as Record<string, unknown>
-                  );
-                  sendNativeWifiPacket(outIp, outPort, JSON.stringify(pkt));
-                },
-                onLocalStream: (stream) => setLocalStream(stream),
-                onRemoteStream: (stream) => setRemoteStream(stream),
-                onConnectionStateChange: (st) => {
-                  rtcConnectionStateRef.current = st;
-                  setRtcConnectionState(st);
-                  if (st === 'connected' && nativeAudioFallbackTimerRef.current !== null) {
-                    window.clearTimeout(nativeAudioFallbackTimerRef.current);
-                    nativeAudioFallbackTimerRef.current = null;
-                  }
-                },
-                onError: (err) => setCallMediaError(err),
-                waitBeforeAudioCaptureMs: 100,
-                iceGatherTimeoutMs: 950,
-                localIp: localWifiAddressRef.current?.ip,
-                getLocalIp: () => getNativeWifiLocalAddress()?.ip || localWifiAddressRef.current?.ip,
-                remoteIp: peerIp,
-              });
-              rtcSessionRef.current = session;
-              session.setMicMuted(callNow.micMuted);
-              void session.createOffer(callNow.videoEnabled, callNow.cameraFacing);
+            if (peerIp && peerPort && callNow) {
+              const targetCallId = callNow.id;
+              const speakerOn = callNow.audioOutput !== 'earpiece';
 
-              // Если WebRTC не успеет соединиться за 3 секунды — автоматически включаем
-              // прямой нативный голосовой канал ALEXCALL поверх рабочего TCP-порта 8089.
               if (isNativeAudioCallAvailable()) {
+                // На Android APK используем прямой нативный TCP-канал ALEXCALL (без гонки с WebRTC-микрофоном)
+                // и лёгкий видеопоток ALEXVIDEO поверх того же рабочего порта 8089.
                 if (nativeAudioFallbackTimerRef.current !== null) {
                   window.clearTimeout(nativeAudioFallbackTimerRef.current);
                 }
-                const targetCallId = callNow.id;
-                const speakerOn = callNow.audioOutput !== 'earpiece';
+                nativeAudioRetryCountRef.current = 0;
+                nativeVideoRetryCountRef.current = 0;
                 nativeAudioFallbackTimerRef.current = window.setTimeout(() => {
                   nativeAudioFallbackTimerRef.current = null;
                   const current = activeCallRef.current;
-                  if (!current || current.id !== targetCallId) return;
-                  if (
-                    rtcConnectionStateRef.current === 'connected' ||
-                    nativeAudioConnectedRef.current
-                  ) {
-                    return;
-                  }
+                  if (!current || current.id !== targetCallId || nativeAudioConnectedRef.current) return;
                   const latestPeer = peersRef.current.find((d) => d.id === canonicalSenderId);
                   const outIp = latestPeer?.ip || peerIp;
                   const outPort = latestPeer?.port || peerPort;
-                  rtcSessionRef.current?.releaseAudioTrack();
                   startNativeAudioCall(outIp, outPort, targetCallId, activeDevice.id, speakerOn);
-                }, 3000);
+                }, 180);
+
+                if (callNow.videoEnabled && isNativeVideoCallAvailable()) {
+                  if (!videoRelayRef.current) {
+                    const relay = new WifiVideoRelay({
+                      onFrame: (b64) => sendNativeVideoFrame(b64),
+                      onLocalStream: (stream) => setLocalStream(stream),
+                      onError: (msg) => setCallMediaError(msg),
+                    });
+                    videoRelayRef.current = relay;
+                    void relay.start(callNow.cameraFacing);
+                  }
+                  if (nativeVideoRetryTimerRef.current !== null) {
+                    window.clearTimeout(nativeVideoRetryTimerRef.current);
+                  }
+                  nativeVideoRetryTimerRef.current = window.setTimeout(() => {
+                    nativeVideoRetryTimerRef.current = null;
+                    const current = activeCallRef.current;
+                    if (!current || current.id !== targetCallId || !current.videoEnabled || nativeVideoConnectedRef.current) {
+                      return;
+                    }
+                    const latestPeer = peersRef.current.find((d) => d.id === canonicalSenderId);
+                    const outIp = latestPeer?.ip || peerIp;
+                    const outPort = latestPeer?.port || peerPort;
+                    startNativeVideoCall(outIp, outPort, targetCallId, activeDevice.id);
+                  }, 260);
+                }
+              } else if (!rtcSessionRef.current) {
+                const session = new LocalWifiRtcSession(callNow.id, {
+                  onSignal: (signal) => {
+                    const latestPeer = peersRef.current.find((d) => d.id === canonicalSenderId);
+                    const outIp = latestPeer?.ip || peerIp;
+                    const outPort = latestPeer?.port || peerPort;
+                    const pkt = wrapWifiPacket(
+                      'call_signal',
+                      activeDevice.id,
+                      activeDevice.ownerName.trim() || activeDevice.assistantName,
+                      signal as unknown as Record<string, unknown>
+                    );
+                    sendNativeWifiPacket(outIp, outPort, JSON.stringify(pkt));
+                  },
+                  onLocalStream: (stream) => setLocalStream(stream),
+                  onRemoteStream: (stream) => setRemoteStream(stream),
+                  onConnectionStateChange: (st) => {
+                    rtcConnectionStateRef.current = st;
+                    setRtcConnectionState(st);
+                  },
+                  onError: (err) => setCallMediaError(err),
+                  waitBeforeAudioCaptureMs: 100,
+                  iceGatherTimeoutMs: 950,
+                  localIp: localWifiAddressRef.current?.ip,
+                  getLocalIp: () => getNativeWifiLocalAddress()?.ip || localWifiAddressRef.current?.ip,
+                  remoteIp: peerIp,
+                });
+                rtcSessionRef.current = session;
+                session.setMicMuted(callNow.micMuted);
+                void session.createOffer(callNow.videoEnabled, callNow.cameraFacing);
               }
             }
           } else {
@@ -1669,11 +1814,27 @@ export function App() {
               window.clearTimeout(nativeAudioFallbackTimerRef.current);
               nativeAudioFallbackTimerRef.current = null;
             }
+            if (nativeAudioRetryTimerRef.current !== null) {
+              window.clearTimeout(nativeAudioRetryTimerRef.current);
+              nativeAudioRetryTimerRef.current = null;
+            }
+            if (nativeVideoRetryTimerRef.current !== null) {
+              window.clearTimeout(nativeVideoRetryTimerRef.current);
+              nativeVideoRetryTimerRef.current = null;
+            }
+            nativeAudioRetryCountRef.current = 0;
+            nativeVideoRetryCountRef.current = 0;
             stopNativeAudioCall();
+            stopNativeVideoCall();
             setNativeAudioCallTarget('');
+            setNativeVideoCallTarget('');
             setNativeCallAudioRoute(false, false);
             nativeAudioConnectedRef.current = false;
+            nativeVideoConnectedRef.current = false;
             setNativeAudioConnected(false);
+            setRemoteVideoFrame(null);
+            videoRelayRef.current?.stop();
+            videoRelayRef.current = null;
             rtcSessionRef.current?.close();
             rtcSessionRef.current = null;
             setLocalStream(null);
@@ -1698,11 +1859,27 @@ export function App() {
             window.clearTimeout(nativeAudioFallbackTimerRef.current);
             nativeAudioFallbackTimerRef.current = null;
           }
+          if (nativeAudioRetryTimerRef.current !== null) {
+            window.clearTimeout(nativeAudioRetryTimerRef.current);
+            nativeAudioRetryTimerRef.current = null;
+          }
+          if (nativeVideoRetryTimerRef.current !== null) {
+            window.clearTimeout(nativeVideoRetryTimerRef.current);
+            nativeVideoRetryTimerRef.current = null;
+          }
+          nativeAudioRetryCountRef.current = 0;
+          nativeVideoRetryCountRef.current = 0;
           stopNativeAudioCall();
+          stopNativeVideoCall();
           setNativeAudioCallTarget('');
+          setNativeVideoCallTarget('');
           setNativeCallAudioRoute(false, false);
           nativeAudioConnectedRef.current = false;
+          nativeVideoConnectedRef.current = false;
           setNativeAudioConnected(false);
+          setRemoteVideoFrame(null);
+          videoRelayRef.current?.stop();
+          videoRelayRef.current = null;
           rtcSessionRef.current?.close();
           rtcSessionRef.current = null;
           setLocalStream(null);
@@ -2307,9 +2484,14 @@ export function App() {
       };
 
       nativeAudioConnectedRef.current = false;
+      nativeVideoConnectedRef.current = false;
       setNativeAudioConnected(false);
+      setRemoteVideoFrame(null);
+      nativeAudioRetryCountRef.current = 0;
+      nativeVideoRetryCountRef.current = 0;
       rtcConnectionStateRef.current = null;
       setNativeAudioCallTarget(callId);
+      setNativeVideoCallTarget(callId);
       activeCallRef.current = call;
       setActiveCall(call);
 
@@ -2368,12 +2550,26 @@ export function App() {
     }));
     setCallMediaError(null);
     nativeAudioConnectedRef.current = false;
+    nativeVideoConnectedRef.current = false;
     setNativeAudioConnected(false);
+    setRemoteVideoFrame(null);
+    nativeAudioRetryCountRef.current = 0;
+    nativeVideoRetryCountRef.current = 0;
     setNativeAudioCallTarget(callNow.id);
+    setNativeVideoCallTarget(callNow.id);
     setNativeCallAudioRoute(true, callNow.audioOutput !== 'earpiece');
     rtcConnectionStateRef.current = 'connecting';
     setRtcConnectionState('connecting');
     setNativeMediaActive(true);
+    if (callNow.videoEnabled && isNativeVideoCallAvailable() && !videoRelayRef.current) {
+      const relay = new WifiVideoRelay({
+        onFrame: (b64) => sendNativeVideoFrame(b64),
+        onLocalStream: (stream) => setLocalStream(stream),
+        onError: (msg) => setCallMediaError(msg),
+      });
+      videoRelayRef.current = relay;
+      void relay.start(callNow.cameraFacing);
+    }
     const peerId =
       callNow.fromDeviceId === activeDevice.id
         ? callNow.toDeviceId
@@ -2390,7 +2586,11 @@ export function App() {
       );
       sendNativeWifiPacket(peer.ip, peer.port, pktJson);
       window.setTimeout(() => {
-        if (activeCallRef.current?.id === callNow.id && !rtcSessionRef.current) {
+        if (
+          activeCallRef.current?.id === callNow.id &&
+          !nativeAudioConnectedRef.current &&
+          !rtcSessionRef.current
+        ) {
           const retryPeer = peersRef.current.find((d) => d.id === peerId) ?? peer;
           if (retryPeer.ip && retryPeer.port) {
             sendNativeWifiPacket(retryPeer.ip, retryPeer.port, pktJson);
@@ -2454,11 +2654,27 @@ export function App() {
         window.clearTimeout(nativeAudioFallbackTimerRef.current);
         nativeAudioFallbackTimerRef.current = null;
       }
+      if (nativeAudioRetryTimerRef.current !== null) {
+        window.clearTimeout(nativeAudioRetryTimerRef.current);
+        nativeAudioRetryTimerRef.current = null;
+      }
+      if (nativeVideoRetryTimerRef.current !== null) {
+        window.clearTimeout(nativeVideoRetryTimerRef.current);
+        nativeVideoRetryTimerRef.current = null;
+      }
+      nativeAudioRetryCountRef.current = 0;
+      nativeVideoRetryCountRef.current = 0;
       stopNativeAudioCall();
+      stopNativeVideoCall();
       setNativeAudioCallTarget('');
+      setNativeVideoCallTarget('');
       setNativeCallAudioRoute(false, false);
       nativeAudioConnectedRef.current = false;
+      nativeVideoConnectedRef.current = false;
       setNativeAudioConnected(false);
+      setRemoteVideoFrame(null);
+      videoRelayRef.current?.stop();
+      videoRelayRef.current = null;
       rtcSessionRef.current?.close();
       rtcSessionRef.current = null;
       setLocalStream(null);
@@ -2521,11 +2737,27 @@ export function App() {
       window.clearTimeout(nativeAudioFallbackTimerRef.current);
       nativeAudioFallbackTimerRef.current = null;
     }
+    if (nativeAudioRetryTimerRef.current !== null) {
+      window.clearTimeout(nativeAudioRetryTimerRef.current);
+      nativeAudioRetryTimerRef.current = null;
+    }
+    if (nativeVideoRetryTimerRef.current !== null) {
+      window.clearTimeout(nativeVideoRetryTimerRef.current);
+      nativeVideoRetryTimerRef.current = null;
+    }
+    nativeAudioRetryCountRef.current = 0;
+    nativeVideoRetryCountRef.current = 0;
     stopNativeAudioCall();
+    stopNativeVideoCall();
     setNativeAudioCallTarget('');
+    setNativeVideoCallTarget('');
     setNativeCallAudioRoute(false, false);
     nativeAudioConnectedRef.current = false;
+    nativeVideoConnectedRef.current = false;
     setNativeAudioConnected(false);
+    setRemoteVideoFrame(null);
+    videoRelayRef.current?.stop();
+    videoRelayRef.current = null;
     rtcSessionRef.current?.close();
     rtcSessionRef.current = null;
     setLocalStream(null);
@@ -3205,23 +3437,26 @@ export function App() {
         }
         if (lower.includes('задняя камера') || lower.includes('тыловая камера')) {
           setActiveCall((p) => (p ? { ...p, cameraFacing: 'environment' } : null));
+          void videoRelayRef.current?.switchFacing('environment');
+          void rtcSessionRef.current?.switchCameraFacing('environment');
           reply('Включил заднюю камеру.');
           return;
         }
         if (lower.includes('передняя камера') || lower.includes('фронтальная камера')) {
           setActiveCall((p) => (p ? { ...p, cameraFacing: 'user' } : null));
+          void videoRelayRef.current?.switchFacing('user');
+          void rtcSessionRef.current?.switchCameraFacing('user');
           reply('Включил переднюю камеру.');
           return;
         }
         if (lower.includes('переключи камеру')) {
-          setActiveCall((p) =>
-            p
-              ? {
-                  ...p,
-                  cameraFacing: p.cameraFacing === 'user' ? 'environment' : 'user',
-                }
-              : null
-          );
+          setActiveCall((p) => {
+            if (!p) return null;
+            const nextFacing = p.cameraFacing === 'user' ? 'environment' : 'user';
+            void videoRelayRef.current?.switchFacing(nextFacing);
+            void rtcSessionRef.current?.switchCameraFacing(nextFacing);
+            return { ...p, cameraFacing: nextFacing };
+          });
           reply('Переключил камеру.');
           return;
         }
@@ -4449,6 +4684,7 @@ export function App() {
           callee={callCallee}
           localStream={localStream}
           remoteStream={remoteStream}
+          remoteVideoFrame={remoteVideoFrame}
           connectionState={rtcConnectionState}
           nativeAudioConnected={nativeAudioConnected}
           mediaError={callMediaError}
@@ -4484,7 +4720,11 @@ export function App() {
             setActiveCall((p) => {
               if (!p) return null;
               const nextFacing = p.cameraFacing === 'user' ? 'environment' : 'user';
-              void rtcSessionRef.current?.switchCameraFacing(nextFacing);
+              if (videoRelayRef.current) {
+                void videoRelayRef.current.switchFacing(nextFacing);
+              } else {
+                void rtcSessionRef.current?.switchCameraFacing(nextFacing);
+              }
               return { ...p, cameraFacing: nextFacing };
             })
           }
@@ -4492,7 +4732,36 @@ export function App() {
             setActiveCall((p) => {
               if (!p) return null;
               const nextVideo = !p.videoEnabled;
-              void rtcSessionRef.current?.setVideoEnabled(nextVideo, p.cameraFacing);
+              if (isNativeVideoCallAvailable()) {
+                if (nextVideo) {
+                  if (!videoRelayRef.current) {
+                    const relay = new WifiVideoRelay({
+                      onFrame: (b64) => sendNativeVideoFrame(b64),
+                      onLocalStream: (stream) => setLocalStream(stream),
+                      onError: (msg) => setCallMediaError(msg),
+                    });
+                    videoRelayRef.current = relay;
+                    relay.setSendingEnabled(nativeVideoConnectedRef.current);
+                    void relay.start(p.cameraFacing);
+                  } else {
+                    videoRelayRef.current.setSendingEnabled(nativeVideoConnectedRef.current);
+                    void videoRelayRef.current.start(p.cameraFacing);
+                  }
+                  const peerId =
+                    p.fromDeviceId === activeDevice.id ? p.toDeviceId : p.fromDeviceId;
+                  const peer = peersRef.current.find((d) => d.id === peerId);
+                  if (peer?.ip && peer?.port && !nativeVideoConnectedRef.current) {
+                    startNativeVideoCall(peer.ip, peer.port, p.id, activeDevice.id);
+                  }
+                } else {
+                  videoRelayRef.current?.stop();
+                  videoRelayRef.current = null;
+                  setRemoteVideoFrame(null);
+                  setLocalStream(null);
+                }
+              } else {
+                void rtcSessionRef.current?.setVideoEnabled(nextVideo, p.cameraFacing);
+              }
               return { ...p, videoEnabled: nextVideo };
             })
           }
@@ -4500,25 +4769,32 @@ export function App() {
             const callNow = activeCallRef.current;
             if (!callNow) return;
             setCallMediaError(null);
-            if (rtcSessionRef.current) {
-              void rtcSessionRef.current.restartIce(
-                callNow.videoEnabled,
-                callNow.cameraFacing
-              );
-            }
+            nativeAudioRetryCountRef.current = 0;
+            nativeVideoRetryCountRef.current = 0;
+            rtcConnectionStateRef.current = 'connecting';
+            setRtcConnectionState('connecting');
             const peerId =
               callNow.fromDeviceId === activeDevice.id
                 ? callNow.toDeviceId
                 : callNow.fromDeviceId;
             const peer = peersRef.current.find((d) => d.id === peerId);
-            if (peer?.ip && peer?.port && isNativeAudioCallAvailable() && !nativeAudioConnectedRef.current) {
-              rtcSessionRef.current?.releaseAudioTrack();
-              startNativeAudioCall(
-                peer.ip,
-                peer.port,
-                callNow.id,
-                activeDevice.id,
-                callNow.audioOutput !== 'earpiece'
+            if (isNativeAudioCallAvailable()) {
+              if (peer?.ip && peer?.port) {
+                startNativeAudioCall(
+                  peer.ip,
+                  peer.port,
+                  callNow.id,
+                  activeDevice.id,
+                  callNow.audioOutput !== 'earpiece'
+                );
+                if (callNow.videoEnabled && isNativeVideoCallAvailable()) {
+                  startNativeVideoCall(peer.ip, peer.port, callNow.id, activeDevice.id);
+                }
+              }
+            } else if (rtcSessionRef.current) {
+              void rtcSessionRef.current.restartIce(
+                callNow.videoEnabled,
+                callNow.cameraFacing
               );
             }
           }}

@@ -1213,4 +1213,23 @@ Workflow `.github/workflows/build-golden-dialogue-library.yml` скачивае�
 - **Версия и тесты:** `0.20.13` (`package.json`, `src/utils/wifiProtocol.ts`, `src/utils/wifiProtocol.test.ts`), обновлены тесты в `src/utils/wifiRtc.test.ts`.
 - **Честные ограничения:** резервный канал `ALEXCALL` передаёт **гарантированный живой звук** поверх TCP `8089`; видеопоток по-прежнему идёт через WebView WebRTC (переведённый на non-trickle SDP). Если на конкретной прошивке/роутере WebView WebRTC всё же не поднимет видео — следующим шагом можно сделать нативную передачу JPEG/H.264 кадров поверх TCP. Компиляция APK через GitHub Actions и живой тест звука/видео/PiP на двух Redmi Note 8T в этом контейнере недоступны — проверить после отправки `0.20.13` в GitHub.
 
+## Текущее состояние и точка продолжения — версия 0.20.14 (2026-12-27)
 
+- **Что показало реальное тестирование `0.20.13` на двух Redmi Note 8T:**
+  - `ALEXCALL` поверх TCP `8089` **заработал с живым звуком**, но только со второго раза (после кнопки «Повторить») из-за гонки за микрофон с WebRTC, синхронного `AudioManager.setMode()` на JS/UI-потоке и преждевременного `ok:true` до инициализации `AudioRecord`.
+  - Уведомления входящего и активного звонка в шторке пропадали из-за тихих каналов `IMPORTANCE_LOW` и `setFullScreenIntent` на разблокированном экране.
+  - WebView WebRTC по-прежнему не поднимал видеопоток («Подключаю видео собеседника…»).
+- **Что исправлено в `0.20.14`:**
+  1. **Шторка уведомлений звонка как в Telegram (`android-native/AlexNativeWifiBridge.java`, `android-native/MainActivity.java`):**
+     - Каналы обновлены на `alex_incoming_call_v2` (`IMPORTANCE_HIGH`, `PRIORITY_MAX`, звонок + вибрация) и `alex_ongoing_call_v2` (`IMPORTANCE_DEFAULT`, тихий, `PRIORITY_HIGH`, хронометр разговора).
+     - `setFullScreenIntent` используется только при заблокированном экране; при разблокированном экране входящий вызов не перехватывает экран и остаётся в шторке с кнопками **«Отклонить» / «Ответить»**.
+     - Кнопки **«Отклонить»** и **«Завершить»** работают через тихий динамический `BroadcastReceiver` (`RECEIVER_NOT_EXPORTED` на Android 13+) без мигания `MainActivity`, сразу останавливая `ALEXCALL`/`ALEXVIDEO` и закрывая PiP.
+  2. **Быстрый `ALEXCALL` без гонки микрофона и без фризов (`android-native/AlexNativeWifiBridge.java`, `src/App.tsx`):**
+     - На Android APK звук больше не использует WebView WebRTC-микрофон — `ALEXCALL` стартует сразу через `180 мс` после ответа.
+     - `AudioManager` переведён в фоновый поток `executor`; `openAudioRecordWithRetry()` делает до 3 попыток (`VOICE_COMMUNICATION` → `MIC`); `ok:true` уходит только после успешного открытия `AudioRecord` + `AudioTrack`; добавлены тихие автоповторы (`450 / 850 / 1300 мс`).
+  3. **Прямой видеопоток `ALEXVIDEO` поверх TCP `8089` (`android-native/AlexNativeWifiBridge.java`, `src/utils/wifiVideoRelay.ts`, `src/utils/nativeWifi.ts`, `src/components/CallOverlay.tsx`, `src/App.tsx`):**
+     - Полнодуплексный бинарный видеоканал с однослотовым буфером (всегда отправляется самый свежий кадр, без накопления задержки), keep-alive 0 байт и лимитом отправки в WebView ~10 FPS.
+     - `WifiVideoRelay` захватывает только камеру (`audio: false`), сжимает кадры до `320 px` JPEG (`0.52`, ~8 FPS), поддерживает переворот передней/задней камеры и тумблер видео.
+     - В браузерной версии (где нет `AlexNativeWifi`) сохраняется `LocalWifiRtcSession`.
+- **Версия и тесты:** `0.20.14` (`package.json`, `src/utils/wifiProtocol.ts`, `src/utils/wifiProtocol.test.ts`), добавлен `src/utils/wifiVideoRelay.test.ts`.
+- **Честные ограничения:** качество `ALEXVIDEO` намеренно лёгкое (`320 px`, ~8 FPS JPEG) ради стабильной работы без тормозов на Snapdragon 665 и TCP `8089`. Сборка APK (GitHub Actions) и живой тест на двух Redmi Note 8T в этом контейнере недоступны — проверить после отправки `0.20.14` в GitHub.

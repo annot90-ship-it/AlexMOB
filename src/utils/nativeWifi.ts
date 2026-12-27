@@ -65,6 +65,17 @@ export type NativeWifiEvent =
       callId: string;
       error?: string;
     }
+  | {
+      type: 'native_video_state';
+      state: 'connected' | 'stopped' | 'error';
+      callId: string;
+      error?: string;
+    }
+  | {
+      type: 'native_video_frame';
+      base64Jpeg: string;
+      callId: string;
+    }
   | { type: 'file_send_start'; info: WifiFileTransferInfo }
   | { type: 'file_progress'; progress: WifiFileProgressInfo }
   | { type: 'file_sent'; info: WifiFileTransferInfo }
@@ -122,6 +133,15 @@ interface NativeWifiBridge {
     speakerOn: boolean
   ) => boolean;
   stopNativeAudioCall?: () => void;
+  setNativeVideoCallTarget?: (callId: string) => void;
+  startNativeVideoCall?: (
+    ip: string,
+    port: number,
+    callId: string,
+    senderId: string
+  ) => boolean;
+  stopNativeVideoCall?: () => void;
+  sendNativeVideoFrame?: (base64Jpeg: string) => void;
   pickAndSendFile?: (ip: string, port: number, senderId: string, senderName: string) => boolean;
   openReceivedFile?: (localPath: string, mimeType: string) => boolean;
 }
@@ -516,6 +536,59 @@ export function setNativeCallSpeakerphone(speakerOn: boolean): void {
   }
 }
 
+export function isNativeVideoCallAvailable(): boolean {
+  const bridge = getNativeWifiBridge();
+  return Boolean(
+    bridge &&
+      typeof bridge.startNativeVideoCall === 'function' &&
+      typeof bridge.sendNativeVideoFrame === 'function'
+  );
+}
+
+export function setNativeVideoCallTarget(callId: string): void {
+  try {
+    getNativeWifiBridge()?.setNativeVideoCallTarget?.(callId);
+  } catch {
+    // В браузере недоступно.
+  }
+}
+
+export function startNativeVideoCall(
+  ip: string,
+  port: number,
+  callId: string,
+  senderId: string
+): boolean {
+  const bridge = getNativeWifiBridge();
+  if (!bridge?.startNativeVideoCall || !ip.trim() || port <= 0 || !callId.trim()) {
+    return false;
+  }
+  try {
+    return Boolean(
+      bridge.startNativeVideoCall(ip.trim(), Math.round(port), callId.trim(), senderId.trim())
+    );
+  } catch {
+    return false;
+  }
+}
+
+export function stopNativeVideoCall(): void {
+  try {
+    getNativeWifiBridge()?.stopNativeVideoCall?.();
+  } catch {
+    // В браузере недоступно.
+  }
+}
+
+export function sendNativeVideoFrame(base64Jpeg: string): void {
+  if (!base64Jpeg) return;
+  try {
+    getNativeWifiBridge()?.sendNativeVideoFrame?.(base64Jpeg);
+  } catch {
+    // В браузере недоступно.
+  }
+}
+
 export function subscribeNativeWifiEvents(
   listener: (event: NativeWifiEvent) => void
 ): () => void {
@@ -618,6 +691,30 @@ export function subscribeNativeWifiEvents(
             error: parsed.error ? String(parsed.error) : undefined,
           });
         }
+      } else if (type === 'native_video_state' && payloadJson) {
+        const parsed = JSON.parse(payloadJson) as {
+          state?: string;
+          callId?: string;
+          error?: string;
+        };
+        if (
+          parsed.state === 'connected' ||
+          parsed.state === 'stopped' ||
+          parsed.state === 'error'
+        ) {
+          listener({
+            type: 'native_video_state',
+            state: parsed.state,
+            callId: String(parsed.callId || ''),
+            error: parsed.error ? String(parsed.error) : undefined,
+          });
+        }
+      } else if (type === 'native_video_frame' && payloadJson) {
+        listener({
+          type: 'native_video_frame',
+          base64Jpeg: payloadJson,
+          callId: extra || '',
+        });
       } else if (
         (type === 'file_send_start' || type === 'file_sent' || type === 'file_received') &&
         payloadJson
