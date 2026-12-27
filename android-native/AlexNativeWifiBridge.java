@@ -1879,12 +1879,9 @@ public final class AlexNativeWifiBridge {
     }
 
     private void acquireMulticastLock() {
-        Activity activity = activityRef.get();
-        if (activity == null) return;
         try {
             if (multicastLock == null) {
-                WifiManager wm = (WifiManager) activity.getApplicationContext()
-                        .getSystemService(Context.WIFI_SERVICE);
+                WifiManager wm = (WifiManager) appContext.getSystemService(Context.WIFI_SERVICE);
                 if (wm != null) {
                     multicastLock = wm.createMulticastLock("AlexMOB_NSD");
                     multicastLock.setReferenceCounted(false);
@@ -1907,12 +1904,9 @@ public final class AlexNativeWifiBridge {
     }
 
     private void acquireWifiLock() {
-        Activity activity = activityRef.get();
-        if (activity == null) return;
         try {
             if (wifiLock == null) {
-                WifiManager wm = (WifiManager) activity.getApplicationContext()
-                        .getSystemService(Context.WIFI_SERVICE);
+                WifiManager wm = (WifiManager) appContext.getSystemService(Context.WIFI_SERVICE);
                 if (wm != null) {
                     wifiLock = wm.createWifiLock(WifiManager.WIFI_MODE_FULL_HIGH_PERF, "AlexMOB_WIFI");
                     wifiLock.setReferenceCounted(false);
@@ -1935,11 +1929,8 @@ public final class AlexNativeWifiBridge {
     }
 
     private Network findWifiNetwork() {
-        Activity activity = activityRef.get();
-        if (activity == null) return null;
         try {
-            ConnectivityManager cm = (ConnectivityManager) activity.getApplicationContext()
-                    .getSystemService(Context.CONNECTIVITY_SERVICE);
+            ConnectivityManager cm = (ConnectivityManager) appContext.getSystemService(Context.CONNECTIVITY_SERVICE);
             if (cm == null) return null;
             Network active = cm.getActiveNetwork();
             if (active != null) {
@@ -1970,11 +1961,8 @@ public final class AlexNativeWifiBridge {
     }
 
     private boolean isVpnActive() {
-        Activity activity = activityRef.get();
-        if (activity == null) return false;
         try {
-            ConnectivityManager cm = (ConnectivityManager) activity.getApplicationContext()
-                    .getSystemService(Context.CONNECTIVITY_SERVICE);
+            ConnectivityManager cm = (ConnectivityManager) appContext.getSystemService(Context.CONNECTIVITY_SERVICE);
             if (cm == null) return false;
             Network[] networks = cm.getAllNetworks();
             if (networks == null) return false;
@@ -2665,12 +2653,9 @@ public final class AlexNativeWifiBridge {
     }
 
     private void applyCallAudioRouteSync(boolean active, boolean speakerOn) {
-        Activity activity = activityRef.get();
-        if (activity == null) return;
         synchronized (audioRouteLock) {
             try {
-                AudioManager am = (AudioManager) activity.getApplicationContext()
-                        .getSystemService(Context.AUDIO_SERVICE);
+                AudioManager am = (AudioManager) appContext.getSystemService(Context.AUDIO_SERVICE);
                 if (am == null) return;
                 if (active) {
                     if (!audioModeChanged) {
@@ -2735,9 +2720,7 @@ public final class AlexNativeWifiBridge {
         if (cleanIp.isEmpty() || port <= 0 || cleanCallId.isEmpty()) {
             return false;
         }
-        Activity activity = activityRef.get();
-        if (activity == null) return false;
-        if (ContextCompat.checkSelfPermission(activity, Manifest.permission.RECORD_AUDIO)
+        if (ContextCompat.checkSelfPermission(appContext, Manifest.permission.RECORD_AUDIO)
                 != PackageManager.PERMISSION_GRANTED) {
             dispatchNativeCallState("error", cleanCallId, "Нет разрешения на микрофон для прямого звонка.");
             return false;
@@ -2821,8 +2804,7 @@ public final class AlexNativeWifiBridge {
                 return;
             }
 
-            Activity activity = activityRef.get();
-            if (activity == null || ContextCompat.checkSelfPermission(activity, Manifest.permission.RECORD_AUDIO)
+            if (ContextCompat.checkSelfPermission(appContext, Manifest.permission.RECORD_AUDIO)
                     != PackageManager.PERMISSION_GRANTED) {
                 sendAudioCallAck(socket, false, "Нет разрешения на микрофон");
                 closeQuietly(socket);
