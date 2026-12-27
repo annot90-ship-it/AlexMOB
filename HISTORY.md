@@ -990,3 +990,27 @@
      - В `CallOverlay.tsx` добавлен компактный режим `inPipMode`: видео собеседника на всё мини-окно (или синяя карточка с роботом для аудиозвонка) с именем и таймером снизу.
   4. **Версия и тесты:** версия обновлена до **`0.20.8`** (`package.json`, `src/utils/wifiProtocol.ts`, `src/utils/wifiProtocol.test.ts`); добавлен новый файл unit-тестов `src/utils/wifiRtc.test.ts`.
 - **Проверки и честные ограничения:** пройдены 26/26 unit-тестов (`npx tsx --test src/utils/*.test.ts`), проверка баланса Java-скобок (`0/0/0`) на `MainActivity.java` и `AlexNativeWifiBridge.java`, проверка regex-патча `AndroidManifest.xml` из `build.yml`, `vite build`, `tsc --noEmit` и открытие окна звонка в Playwright (`390×844`). Реальный WebRTC звук/видео, звуковой сигнал отбоя на двух телефонах и системное PiP-окно на рабочем столе проверьте после пересборки Android APK `0.20.8`.
+
+## Версия 0.20.9 — входящий звонок как в Telegram, починка чёрной камеры/звука в PiP и синхронизация сброса (2026-12-27)
+
+- **Что найдено при разборе `0.20.8`:**
+  1. На входящий звонок отправлялось обычное уведомление чата (`showNativeChatNotification` без кнопок), а следом `updateCallNotification` (`IMPORTANCE_LOW`) показывало только кнопку «Завершить» — без «Ответить», «Отклонить», мелодии и `fullScreenIntent`.
+  2. В `CallOverlay.tsx` при переключении `inPipMode` и переходе своей камеры в мини-окно (`hasRemoteVideo`) элементы `<video>` и `<audio>` пересоздавались, а эффекты привязки `srcObject` не зависели от `inPipMode` и `hasRemoteVideo` — из-за этого пропадал звук и камера становилась чёрной.
+  3. В `wifiRtc.ts` выбор камеры при пустых подписях ставил индекс `videoInputs[1]` выше `facingMode`, а `localIp` для подмены mDNS `*.local` фиксировался один раз в начале звонка.
+  4. `MainActivity.java` не перехватывал кнопку «Назад» во время звонка; `handleEndCall` / `handleDeclineCall` читали устаревшие React-замыкания и слали `call_end` / `call_answer` только один раз по TCP; запоздалый `call_signal` мог создавать сессию уже после сброса.
+- **Что исправлено:**
+  1. **Уведомления и верхний баннер как в Telegram (`android-native/AlexNativeWifiBridge.java`, `android-native/AlexAccessibilityService.java`, `android-native/MainActivity.java`, `.github/workflows/build.yml`, `src/utils/nativeWifi.ts`, `src/App.tsx`):**
+     - Добавлены разрешение `USE_FULL_SCREEN_INTENT`, канал `alex_incoming_call` (`IMPORTANCE_HIGH`, рингтон, вибрация, `CATEGORY_CALL`, `setFullScreenIntent`) с кнопками **«Отклонить»** и **«Ответить»** и отдельный `updateCallNotificationState(...)` (без перегрузки `@JavascriptInterface`).
+     - Добавлен верхний всплывающий баннер входящего звонка поверх любых открытых приложений через `TYPE_ACCESSIBILITY_OVERLAY` в `AlexAccessibilityService.java` с кнопками «Отклонить» и «Ответить» (скрывается в `onResume` / `onDestroy` / при ответе или сбросе).
+     - Добавлена очередь `pendingCallAction` / `consumePendingCallAction()`, которая очищается только после подтверждённого вызова JS-обработчика `window.__alexOnWifiEvent`.
+     - Убрано дублирующее уведомление `showNativeChatNotification` при `call_invite`.
+  2. **Камера, звук и WebRTC (`src/components/CallOverlay.tsx`, `src/utils/wifiRtc.ts`):**
+     - Перепривязка `srcObject` в `CallOverlay.tsx` теперь учитывает `inPipMode` и `hasRemoteVideo`; добавлены `onCanPlay` и проверка `readyState >= 2`.
+     - `buildCameraConstraintCandidates()` выбирает сначала явную подпись (отсекая `depth/macro/bokeh/ir/mono/tof`), затем `facingMode` (`exact` → `ideal`) и только в конце индекс.
+     - Добавлен динамический `getLocalIp` для подмены `*.local` и обработчик `track.onunmute` для своевременного показа удалённого видео.
+  3. **Синхронизация звонка и кнопка «Назад» (`android-native/MainActivity.java`, `src/utils/wifiRtc.ts`, `src/App.tsx`):**
+     - `MainActivity.onBackPressed()` во время звонка переводит экран в PiP (или сворачивает задачу), не закрывая разговор.
+     - `open_chat` во время активного звонка сбрасывает `inPipMode(false)`.
+     - `handleStartCall`, `handleAcceptCall`, `handleDeclineCall` и `handleEndCall` используют `activeCallRef.current` / `peersRef.current`, сразу гасят TTS при подключении, фильтруют пакеты по `callId` (`shouldAcceptCallControlPacket`) и повторяют отправку `call_answer` / `call_end` через `450–650 мс`.
+  4. **Версия и тесты:** версия обновлена до **`0.20.9`** (`package.json`, `src/utils/wifiProtocol.ts`, `src/utils/wifiProtocol.test.ts`), добавлены 3 новых теста в `src/utils/wifiRtc.test.ts`.
+- **Проверки и честные ограничения:** пройдены **29/29** unit-тестов, проверка баланса Java-скобок (`0/0/0`) на `MainActivity.java`, `AlexNativeWifiBridge.java` и `AlexAccessibilityService.java`, проверка 24 `@JavascriptInterface` методов (0 дубликатов), `vite build` и `tsc --noEmit`. Компиляция APK через Gradle/GitHub Actions и живой тест на двух Redmi Note 8T (баннер поверх других приложений, шторка, звук, фронтальная камера, PiP и синхронный отбой) невозможны в этом веб-контейнере и требуют проверки после отправки на GitHub.

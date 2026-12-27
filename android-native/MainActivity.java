@@ -12,12 +12,16 @@ import android.os.Bundle;
 import android.util.Rational;
 import android.view.WindowManager;
 import com.getcapacitor.BridgeActivity;
+import java.lang.ref.WeakReference;
 
 public class MainActivity extends BridgeActivity {
     public static final String EXTRA_OPEN_CHAT_PEER_ID = "alex_open_chat_peer_id";
+    public static final String ACTION_ACCEPT_CALL = "com.alexmob.assistant.ACTION_ACCEPT_CALL";
+    public static final String ACTION_DECLINE_CALL = "com.alexmob.assistant.ACTION_DECLINE_CALL";
     public static final String ACTION_END_CALL = "com.alexmob.assistant.ACTION_END_CALL";
     private static volatile boolean activityAlive = false;
     private static volatile boolean activityResumed = false;
+    private static volatile WeakReference<MainActivity> activeInstanceRef = new WeakReference<>(null);
     private volatile boolean callActive = false;
     private volatile boolean callIsVideo = false;
     private AlexNativeTtsBridge ttsBridge;
@@ -28,6 +32,14 @@ public class MainActivity extends BridgeActivity {
 
     public static boolean isActivityResumed() {
         return activityResumed;
+    }
+
+    public static boolean dispatchDeclineCallDirect(String peerId) {
+        MainActivity activity = activeInstanceRef.get();
+        if (activity == null || activity.wifiBridge == null) return false;
+        activity.wifiBridge.cancelCallNotifications();
+        activity.wifiBridge.dispatchCallAction("decline_call", peerId != null ? peerId : "");
+        return true;
     }
 
     public void setCallActive(boolean active, boolean isVideo) {
@@ -46,6 +58,7 @@ public class MainActivity extends BridgeActivity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         activityAlive = true;
+        activeInstanceRef = new WeakReference<>(this);
         AlexAccessibilityService.setTaskDismissed(false);
         AlexAccessibilityService.requestOverlaySync();
         if (AlexWakeWordService.isEnabled(this) && !AlexWakeWordService.isRunning()) {
@@ -79,6 +92,7 @@ public class MainActivity extends BridgeActivity {
         super.onResume();
         activityAlive = true;
         activityResumed = true;
+        AlexAccessibilityService.hideIncomingCallBanner();
         AlexAccessibilityService.setTaskDismissed(false);
         AlexAccessibilityService.requestOverlaySync();
     }
@@ -89,10 +103,8 @@ public class MainActivity extends BridgeActivity {
         super.onPause();
     }
 
-    @Override
-    protected void onUserLeaveHint() {
-        super.onUserLeaveHint();
-        if (!callActive) return;
+    private boolean enterPipIfSupported() {
+        if (!callActive) return false;
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
                 && getPackageManager().hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)) {
             try {
@@ -100,11 +112,30 @@ public class MainActivity extends BridgeActivity {
                 PictureInPictureParams params = new PictureInPictureParams.Builder()
                         .setAspectRatio(aspect)
                         .build();
-                enterPictureInPictureMode(params);
+                return enterPictureInPictureMode(params);
             } catch (Throwable ignored) {
                 // На части прошивок PiP может быть выключен пользователем — остаётся уведомление.
             }
         }
+        return false;
+    }
+
+    @Override
+    protected void onUserLeaveHint() {
+        super.onUserLeaveHint();
+        enterPipIfSupported();
+    }
+
+    @Override
+    @SuppressWarnings("deprecation")
+    public void onBackPressed() {
+        if (callActive) {
+            if (!enterPipIfSupported()) {
+                moveTaskToBack(true);
+            }
+            return;
+        }
+        super.onBackPressed();
     }
 
     @Override
@@ -127,21 +158,43 @@ public class MainActivity extends BridgeActivity {
 
     private void handleWakeIntent(Intent intent) {
         if (intent == null) return;
-        if (ACTION_END_CALL.equals(intent.getAction())) {
-            intent.setAction(null);
-            getWindow().getDecorView().postDelayed(
-                    () -> {
-                        if (wifiBridge != null) {
-                            wifiBridge.dispatchEndCallFromNotification();
-                        }
-                    },
-                    250L
-            );
-        }
+        String action = intent.getAction();
         String openChatPeerId = intent.getStringExtra(EXTRA_OPEN_CHAT_PEER_ID);
-        if (openChatPeerId != null && !openChatPeerId.trim().isEmpty()) {
+        final String targetPeerId = openChatPeerId != null ? openChatPeerId.trim() : "";
+
+        if (ACTION_ACCEPT_CALL.equals(action)
+                || ACTION_DECLINE_CALL.equals(action)
+                || ACTION_END_CALL.equals(action)) {
+            intent.setAction(null);
             intent.removeExtra(EXTRA_OPEN_CHAT_PEER_ID);
-            final String targetPeerId = openChatPeerId.trim();
+            final String jsAction = ACTION_ACCEPT_CALL.equals(action)
+                    ? "accept_call"
+                    : ACTION_DECLINE_CALL.equals(action)
+                            ? "decline_call"
+                            : "end_call";
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1 && ACTION_ACCEPT_CALL.equals(action)) {
+                setShowWhenLocked(true);
+                setTurnScreenOn(true);
+            }
+            if (wifiBridge != null) {
+                wifiBridge.cancelCallNotifications();
+                wifiBridge.queuePendingCallAction(jsAction, targetPeerId);
+                getWindow().getDecorView().postDelayed(
+                        () -> {
+                            if (wifiBridge != null) {
+                                wifiBridge.dispatchCallAction(jsAction, targetPeerId);
+                            }
+                        },
+                        250L
+                );
+            }
+            if (ACTION_DECLINE_CALL.equals(action) && !activityResumed) {
+                moveTaskToBack(true);
+            }
+            return;
+        }
+        if (!targetPeerId.isEmpty()) {
+            intent.removeExtra(EXTRA_OPEN_CHAT_PEER_ID);
             getWindow().getDecorView().postDelayed(
                     () -> {
                         if (wifiBridge != null) {
@@ -239,6 +292,10 @@ public class MainActivity extends BridgeActivity {
     public void onDestroy() {
         activityAlive = false;
         activityResumed = false;
+        if (activeInstanceRef.get() == this) {
+            activeInstanceRef = new WeakReference<>(null);
+        }
+        AlexAccessibilityService.hideIncomingCallBanner();
         AlexNativeSpeechBridge.setExternalMediaActive(false);
         AlexAccessibilityService.requestOverlaySync();
         if (speechBridge != null) {

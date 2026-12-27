@@ -56,6 +56,8 @@ export type NativeWifiEvent =
   | { type: 'packet_result'; packetId: string; ok: boolean; error?: string; peerIp: string }
   | { type: 'open_chat'; peerId: string }
   | { type: 'pip_mode'; inPip: boolean }
+  | { type: 'accept_call'; peerId?: string }
+  | { type: 'decline_call'; peerId?: string }
   | { type: 'end_call' }
   | { type: 'file_send_start'; info: WifiFileTransferInfo }
   | { type: 'file_progress'; progress: WifiFileProgressInfo }
@@ -76,6 +78,15 @@ interface NativeWifiBridge {
     isVideo: boolean,
     peerId: string
   ) => void;
+  updateCallNotificationState?: (
+    active: boolean,
+    peerTitle: string,
+    statusText: string,
+    isVideo: boolean,
+    peerId: string,
+    callState: string
+  ) => void;
+  consumePendingCallAction?: () => string;
   getLocalIp?: () => string;
   getServerPort?: () => number;
   startServerAndAdvertise?: (deviceJson: string) => boolean;
@@ -141,17 +152,49 @@ export function showNativeChatNotification(title: string, body: string, peerId: 
   }
 }
 
+export type NativeCallNotificationState = 'incoming' | 'outgoing' | 'connected' | 'none';
+
 export function updateNativeCallNotification(
   active: boolean,
   peerTitle: string,
   statusText: string,
   isVideo: boolean,
-  peerId: string
+  peerId: string,
+  callState: NativeCallNotificationState = active ? 'connected' : 'none'
 ): void {
   try {
-    getNativeWifiBridge()?.updateCallNotification?.(active, peerTitle, statusText, isVideo, peerId);
+    const bridge = getNativeWifiBridge();
+    if (bridge?.updateCallNotificationState) {
+      bridge.updateCallNotificationState(active, peerTitle, statusText, isVideo, peerId, callState);
+    } else {
+      bridge?.updateCallNotification?.(active, peerTitle, statusText, isVideo, peerId);
+    }
   } catch {
     // В браузере системный PiP / уведомление звонка недоступны.
+  }
+}
+
+export function consumePendingNativeCallAction(): {
+  action: 'accept_call' | 'decline_call' | 'end_call';
+  peerId?: string;
+} | null {
+  try {
+    const raw = getNativeWifiBridge()?.consumePendingCallAction?.() ?? '';
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as { action?: string; peerId?: string };
+    if (
+      parsed.action === 'accept_call' ||
+      parsed.action === 'decline_call' ||
+      parsed.action === 'end_call'
+    ) {
+      return {
+        action: parsed.action,
+        peerId: parsed.peerId ? String(parsed.peerId) : undefined,
+      };
+    }
+    return null;
+  } catch {
+    return null;
   }
 }
 
@@ -433,6 +476,10 @@ export function subscribeNativeWifiEvents(
         listener({ type: 'open_chat', peerId: payloadJson });
       } else if (type === 'pip_mode') {
         listener({ type: 'pip_mode', inPip: payloadJson === 'true' });
+      } else if (type === 'accept_call') {
+        listener({ type: 'accept_call', peerId: payloadJson || undefined });
+      } else if (type === 'decline_call') {
+        listener({ type: 'decline_call', peerId: payloadJson || undefined });
       } else if (type === 'end_call') {
         listener({ type: 'end_call' });
       } else if (

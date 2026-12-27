@@ -17,7 +17,22 @@ export interface LocalWifiRtcCallbacks {
   onError?: (message: string) => void;
   waitBeforeAudioCaptureMs?: number;
   localIp?: string;
+  getLocalIp?: () => string | undefined;
   remoteIp?: string;
+}
+
+/**
+ * Защищает активный звонок от запоздалых управляющих пакетов (`call_end`, `call_answer`, `call_signal`)
+ * от предыдущего звонка с другим callId.
+ */
+export function shouldAcceptCallControlPacket(
+  activeCallId?: string | null,
+  packetCallId?: unknown
+): boolean {
+  if (!activeCallId) return false;
+  const incomingId = typeof packetCallId === 'string' ? packetCallId.trim() : '';
+  if (!incomingId) return true;
+  return incomingId === activeCallId;
 }
 
 const IPV4_REGEX = /^(?:\d{1,3}\.){3}\d{1,3}$/;
@@ -71,38 +86,62 @@ function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => window.setTimeout(resolve, ms));
 }
 
+/**
+ * Формирует порядок выбора камеры: сначала точное совпадение по подписи устройства
+ * (исключая вспомогательные датчики глубины/макро), затем `facingMode` (exact -> ideal),
+ * и только в самом конце — запасной подбор по индексу массива.
+ */
+export function buildCameraConstraintCandidates(
+  facingMode: 'user' | 'environment',
+  videoInputs: Array<{ deviceId: string; label: string }>
+): MediaTrackConstraints[] {
+  const candidates: MediaTrackConstraints[] = [];
+  const cleanInputs = videoInputs.filter((d) => Boolean(d.deviceId));
+  const backPattern = /(back|rear|environment|тыл|задн)/i;
+  const frontPattern = /(front|user|selfie|фронт|перед)/i;
+  const auxPattern = /(depth|macro|bokeh|ir|infrared|mono|tof)/i;
+
+  const primaryInputs = cleanInputs.filter((d) => !auxPattern.test(d.label));
+  const pool = primaryInputs.length > 0 ? primaryInputs : cleanInputs;
+
+  const matched = pool.find((d) =>
+    d.label &&
+    (facingMode === 'environment'
+      ? backPattern.test(d.label)
+      : frontPattern.test(d.label))
+  );
+  if (matched) {
+    candidates.push({ deviceId: { exact: matched.deviceId } });
+  }
+
+  candidates.push({ facingMode: { exact: facingMode } });
+  candidates.push({ facingMode: { ideal: facingMode } });
+
+  if (!matched && pool.length >= 2) {
+    const byIndex = facingMode === 'environment' ? pool[0] : pool[1];
+    if (byIndex?.deviceId) {
+      candidates.push({ deviceId: { exact: byIndex.deviceId } });
+    }
+  }
+  candidates.push({});
+  return candidates;
+}
+
 async function pickCameraConstraints(
   facingMode: 'user' | 'environment'
 ): Promise<MediaTrackConstraints[]> {
-  const candidates: MediaTrackConstraints[] = [];
+  let videoInputs: Array<{ deviceId: string; label: string }> = [];
   try {
     if (typeof navigator.mediaDevices?.enumerateDevices === 'function') {
       const devices = await navigator.mediaDevices.enumerateDevices();
-      const videoInputs = devices.filter((d) => d.kind === 'videoinput' && d.deviceId);
-      const backPattern = /(back|rear|environment|тыл|задн|wide)/i;
-      const frontPattern = /(front|user|selfie|фронт|перед)/i;
-      const matched = videoInputs.find((d) =>
-        facingMode === 'environment'
-          ? backPattern.test(d.label)
-          : frontPattern.test(d.label)
-      );
-      if (matched) {
-        candidates.push({ deviceId: { exact: matched.deviceId } });
-      } else if (videoInputs.length >= 2) {
-        // Часто на Android первый индекс — задняя камера, второй — фронтальная.
-        const byIndex = facingMode === 'environment' ? videoInputs[0] : videoInputs[1];
-        if (byIndex?.deviceId) {
-          candidates.push({ deviceId: { exact: byIndex.deviceId } });
-        }
-      }
+      videoInputs = devices
+        .filter((d) => d.kind === 'videoinput' && d.deviceId)
+        .map((d) => ({ deviceId: d.deviceId, label: d.label || '' }));
     }
   } catch {
     // enumerateDevices может вернуть пустые метки до выдачи разрешения.
   }
-  candidates.push({ facingMode: { exact: facingMode } });
-  candidates.push({ facingMode: { ideal: facingMode } });
-  candidates.push({});
-  return candidates;
+  return buildCameraConstraintCandidates(facingMode, videoInputs);
 }
 
 async function openVideoStreamForFacing(
@@ -141,6 +180,18 @@ export class LocalWifiRtcSession {
     );
   }
 
+  private resolveLocalIp(): string | undefined {
+    const dynamicIp = this.callbacks.getLocalIp?.();
+    if (isValidIpv4(dynamicIp)) return dynamicIp;
+    if (isValidIpv4(this.callbacks.localIp)) return this.callbacks.localIp;
+    return undefined;
+  }
+
+  private emitRemoteStream(): void {
+    if (this.closed || !this.remoteStream) return;
+    this.callbacks.onRemoteStream(new MediaStream(this.remoteStream.getTracks()));
+  }
+
   private ensurePeerConnection(): RTCPeerConnection {
     if (this.pc) return this.pc;
     // Пустой iceServers — работаем напрямую по локальной Wi-Fi / hotspot сети без интернета.
@@ -149,7 +200,7 @@ export class LocalWifiRtcSession {
       if (ev.candidate && !this.closed) {
         const raw = ev.candidate.toJSON();
         const patchedCandidate = raw.candidate
-          ? replaceMdnsInCandidate(raw.candidate, this.callbacks.localIp)
+          ? replaceMdnsInCandidate(raw.candidate, this.resolveLocalIp())
           : raw.candidate;
         this.callbacks.onSignal({
           callId: this.callId,
@@ -160,10 +211,13 @@ export class LocalWifiRtcSession {
     };
     pc.ontrack = (ev) => {
       if (this.closed) return;
+      ev.track.onunmute = () => {
+        this.emitRemoteStream();
+      };
       const incoming = ev.streams?.[0];
       if (incoming) {
         this.remoteStream = incoming;
-        this.callbacks.onRemoteStream(new MediaStream(incoming.getTracks()));
+        this.emitRemoteStream();
         return;
       }
       if (!this.remoteStream) {
@@ -172,7 +226,7 @@ export class LocalWifiRtcSession {
       if (!this.remoteStream.getTracks().some((t) => t.id === ev.track.id)) {
         this.remoteStream.addTrack(ev.track);
       }
-      this.callbacks.onRemoteStream(new MediaStream(this.remoteStream.getTracks()));
+      this.emitRemoteStream();
     };
     const reportState = () => {
       if (this.closed) return;
@@ -314,7 +368,7 @@ export class LocalWifiRtcSession {
         this.callbacks.onSignal({
           callId: this.callId,
           signalType: 'offer',
-          sdp: replaceMdnsInSdp(offer.sdp, this.callbacks.localIp),
+          sdp: replaceMdnsInSdp(offer.sdp, this.resolveLocalIp()),
           hasVideo: includeVideo || (this.localStream?.getVideoTracks().length ?? 0) > 0,
         });
       }
@@ -363,7 +417,7 @@ export class LocalWifiRtcSession {
           this.callbacks.onSignal({
             callId: this.callId,
             signalType: 'answer',
-            sdp: replaceMdnsInSdp(answer.sdp, this.callbacks.localIp),
+            sdp: replaceMdnsInSdp(answer.sdp, this.resolveLocalIp()),
           });
         }
       } catch {
@@ -469,7 +523,7 @@ export class LocalWifiRtcSession {
           this.callbacks.onSignal({
             callId: this.callId,
             signalType: 'offer',
-            sdp: replaceMdnsInSdp(offer.sdp, this.callbacks.localIp),
+            sdp: replaceMdnsInSdp(offer.sdp, this.resolveLocalIp()),
             hasVideo: true,
           });
         }

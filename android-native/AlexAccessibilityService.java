@@ -33,6 +33,7 @@ import android.view.WindowManager;
 import android.view.accessibility.AccessibilityEvent;
 import android.view.accessibility.AccessibilityNodeInfo;
 import android.widget.ImageView;
+import android.widget.LinearLayout;
 import android.widget.TextView;
 
 import androidx.core.content.ContextCompat;
@@ -129,6 +130,8 @@ public final class AlexAccessibilityService extends AccessibilityService {
     private WindowManager.LayoutParams floatingParams;
     private TextView statusPill;
     private WindowManager.LayoutParams statusParams;
+    private View callBannerView;
+    private WindowManager.LayoutParams callBannerParams;
     private SpeechRecognizer speechRecognizer;
     private boolean isListening = false;
     private boolean overlayHandOffPending = false;
@@ -256,6 +259,22 @@ public final class AlexAccessibilityService extends AccessibilityService {
         if (service != null) {
             service.handler.post(() -> service.stopAutoSwipe(false));
         }
+    }
+
+    /**
+     * Показывает верхний всплывающий баннер входящего звонка (как в Telegram)
+     * поверх любого открытого приложения на MIUI без отдельного разрешения оверлея.
+     */
+    public static void showIncomingCallBanner(String peerTitle, String statusText, boolean isVideo, String peerId) {
+        AlexAccessibilityService service = instance;
+        if (service == null) return;
+        service.handler.post(() -> service.showIncomingCallBannerInternal(peerTitle, statusText, isVideo, peerId));
+    }
+
+    public static void hideIncomingCallBanner() {
+        AlexAccessibilityService service = instance;
+        if (service == null) return;
+        service.handler.post(service::hideIncomingCallBannerInternal);
     }
 
     public static boolean isInAnotherApp() {
@@ -1013,6 +1032,7 @@ public final class AlexAccessibilityService extends AccessibilityService {
 
     private void removeOverlayViews() {
         hideStatusPill();
+        hideIncomingCallBannerInternal();
         if (windowManager != null && floatingButton != null) {
             try {
                 windowManager.removeView(floatingButton);
@@ -1021,6 +1041,155 @@ public final class AlexAccessibilityService extends AccessibilityService {
         }
         floatingButton = null;
         floatingParams = null;
+    }
+
+    private void showIncomingCallBannerInternal(String peerTitle, String statusText, boolean isVideo, String peerId) {
+        if (windowManager == null) return;
+        hideIncomingCallBannerInternal();
+        try {
+            LinearLayout card = new LinearLayout(this);
+            card.setOrientation(LinearLayout.HORIZONTAL);
+            card.setGravity(Gravity.CENTER_VERTICAL);
+            card.setPadding(dp(14), dp(12), dp(12), dp(12));
+
+            GradientDrawable cardBg = new GradientDrawable();
+            cardBg.setColor(Color.parseColor("#EE0B1B34"));
+            cardBg.setCornerRadius(dp(18));
+            cardBg.setStroke(dp(1), Color.parseColor("#44FFFFFF"));
+            card.setBackground(cardBg);
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
+                card.setElevation(dp(12));
+            }
+
+            LinearLayout textCol = new LinearLayout(this);
+            textCol.setOrientation(LinearLayout.VERTICAL);
+            LinearLayout.LayoutParams textLp = new LinearLayout.LayoutParams(
+                    0,
+                    LinearLayout.LayoutParams.WRAP_CONTENT,
+                    1f
+            );
+            textLp.setMarginEnd(dp(10));
+            textCol.setLayoutParams(textLp);
+
+            TextView titleView = new TextView(this);
+            titleView.setText((peerTitle != null && !peerTitle.trim().isEmpty()) ? peerTitle.trim() : "Входящий звонок");
+            titleView.setTextColor(Color.WHITE);
+            titleView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 15);
+            titleView.setSingleLine(true);
+
+            TextView subView = new TextView(this);
+            String defaultSub = isVideo ? "Входящий видеозвонок" : "Входящий аудиозвонок";
+            subView.setText((statusText != null && !statusText.trim().isEmpty()) ? statusText.trim() : defaultSub);
+            subView.setTextColor(Color.parseColor("#CCFFFFFF"));
+            subView.setTextSize(TypedValue.COMPLEX_UNIT_SP, 12);
+            subView.setSingleLine(true);
+
+            textCol.addView(titleView);
+            textCol.addView(subView);
+            card.addView(textCol);
+
+            TextView declineBtn = makeBannerCircleButton(
+                    "✕",
+                    "#EF4444",
+                    "Отклонить звонок"
+            );
+            LinearLayout.LayoutParams declineLp = new LinearLayout.LayoutParams(dp(42), dp(42));
+            declineLp.setMarginEnd(dp(8));
+            declineBtn.setLayoutParams(declineLp);
+            declineBtn.setOnClickListener(v -> {
+                hideIncomingCallBannerInternal();
+                if (!MainActivity.dispatchDeclineCallDirect(peerId)) {
+                    openAlexWithCallAction(MainActivity.ACTION_DECLINE_CALL, peerId);
+                }
+            });
+
+            TextView acceptBtn = makeBannerCircleButton(
+                    isVideo ? "▶" : "✆",
+                    "#10B981",
+                    "Ответить на звонок"
+            );
+            LinearLayout.LayoutParams acceptLp = new LinearLayout.LayoutParams(dp(42), dp(42));
+            acceptBtn.setLayoutParams(acceptLp);
+            acceptBtn.setOnClickListener(v -> {
+                hideIncomingCallBannerInternal();
+                openAlexWithCallAction(MainActivity.ACTION_ACCEPT_CALL, peerId);
+            });
+
+            card.addView(declineBtn);
+            card.addView(acceptBtn);
+
+            card.setOnClickListener(v -> {
+                hideIncomingCallBannerInternal();
+                openAlexWithCallAction(null, peerId);
+            });
+
+            int[] screen = getScreenSize();
+            int width = Math.max(dp(260), screen[0] - dp(20));
+            WindowManager.LayoutParams lp = new WindowManager.LayoutParams(
+                    width,
+                    WindowManager.LayoutParams.WRAP_CONTENT,
+                    WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+                    WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
+                            | WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL
+                            | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+                    PixelFormat.TRANSLUCENT
+            );
+            lp.gravity = Gravity.TOP | Gravity.CENTER_HORIZONTAL;
+            lp.y = dp(34);
+
+            windowManager.addView(card, lp);
+            callBannerView = card;
+            callBannerParams = lp;
+        } catch (Throwable t) {
+            Log.w(TAG, "Не удалось показать верхний баннер входящего звонка", t);
+            callBannerView = null;
+            callBannerParams = null;
+        }
+    }
+
+    private TextView makeBannerCircleButton(String label, String hexColor, String contentDesc) {
+        TextView btn = new TextView(this);
+        btn.setText(label);
+        btn.setTextColor(Color.WHITE);
+        btn.setTextSize(TypedValue.COMPLEX_UNIT_SP, 17);
+        btn.setGravity(Gravity.CENTER);
+        btn.setContentDescription(contentDesc);
+        GradientDrawable bg = new GradientDrawable();
+        bg.setShape(GradientDrawable.OVAL);
+        bg.setColor(Color.parseColor(hexColor));
+        btn.setBackground(bg);
+        return btn;
+    }
+
+    private void hideIncomingCallBannerInternal() {
+        if (windowManager != null && callBannerView != null) {
+            try {
+                windowManager.removeView(callBannerView);
+            } catch (Throwable ignored) {
+            }
+        }
+        callBannerView = null;
+        callBannerParams = null;
+    }
+
+    private void openAlexWithCallAction(String action, String peerId) {
+        try {
+            Intent launch = new Intent(this, MainActivity.class);
+            launch.setFlags(
+                    Intent.FLAG_ACTIVITY_NEW_TASK
+                            | Intent.FLAG_ACTIVITY_SINGLE_TOP
+                            | Intent.FLAG_ACTIVITY_CLEAR_TOP
+            );
+            if (action != null && !action.isEmpty()) {
+                launch.setAction(action);
+            }
+            if (peerId != null && !peerId.trim().isEmpty()) {
+                launch.putExtra(MainActivity.EXTRA_OPEN_CHAT_PEER_ID, peerId.trim());
+            }
+            startActivity(launch);
+        } catch (Throwable ignored) {
+            openAlexApp();
+        }
     }
 
     private GradientDrawable makeCircleDrawable(String hexColor) {

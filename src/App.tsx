@@ -54,6 +54,7 @@ import {
 } from './utils/wifiPairing';
 import {
   connectManualNativeWifiPeer,
+  consumePendingNativeCallAction,
   setNativeWifiTrustedPeers,
   connectNativeWifiDirectPeer,
   disconnectNativeWifiDirect,
@@ -76,7 +77,11 @@ import {
   type WifiP2pPeerInfo,
   type WifiPeerDiscovered,
 } from './utils/nativeWifi';
-import { LocalWifiRtcSession, type RtcSignalPayload } from './utils/wifiRtc';
+import {
+  LocalWifiRtcSession,
+  shouldAcceptCallControlPacket,
+  type RtcSignalPayload,
+} from './utils/wifiRtc';
 import {
   clickAccessibilityText,
   DEFAULT_FLOATING_BUTTON_CONFIG,
@@ -289,6 +294,8 @@ export function App() {
   const rtcSessionRef = useRef<LocalWifiRtcSession | null>(null);
   const activeCallRef = useRef<ActiveCall | null>(null);
   const localWifiAddressRef = useRef<{ ip: string; port: number } | null>(null);
+  const handleAcceptCallRef = useRef<(() => void) | null>(null);
+  const handleDeclineCallRef = useRef<((reason: string) => void) | null>(null);
   const handleEndCallRef = useRef<(() => void) | null>(null);
 
   useEffect(() => {
@@ -952,6 +959,9 @@ export function App() {
         return;
       }
       if (ev.type === 'open_chat') {
+        if (activeCallRef.current) {
+          setInPipMode(false);
+        }
         if (ev.peerId) {
           setChatOpenPeerId(ev.peerId);
           setActiveTab('chat');
@@ -960,6 +970,15 @@ export function App() {
       }
       if (ev.type === 'pip_mode') {
         setInPipMode(ev.inPip);
+        return;
+      }
+      if (ev.type === 'accept_call') {
+        setInPipMode(false);
+        handleAcceptCallRef.current?.();
+        return;
+      }
+      if (ev.type === 'decline_call') {
+        handleDeclineCallRef.current?.('вызов отклонён');
         return;
       }
       if (ev.type === 'end_call') {
@@ -1445,6 +1464,9 @@ export function App() {
 
         if (envelope.type === 'call_invite') {
           const callId = String(p.callId || `call-${Date.now()}`);
+          if (activeCallRef.current?.id === callId) {
+            return;
+          }
           const callType: CallType = p.callType === 'video' ? 'video' : 'audio';
           const callerOwner =
             String(p.ownerName || '').trim() ||
@@ -1456,22 +1478,17 @@ export function App() {
             type: callType,
             status: 'ringing_incoming',
             startedAt: Date.now(),
-            micMuted: !state.settings.micEnabled,
-            speakerMuted: !state.settings.speakerEnabled,
+            micMuted: false,
+            speakerMuted: false,
             audioOutput: 'speaker',
             cameraFacing: 'user',
             videoEnabled: callType === 'video',
           };
           setCallMediaError(null);
           setRtcConnectionState(null);
+          setInPipMode(false);
+          activeCallRef.current = incomingCall;
           setActiveCall(incomingCall);
-          if (!isNativeAppInForeground()) {
-            showNativeChatNotification(
-              callerOwner,
-              callType === 'video' ? 'Входящий видеозвонок' : 'Входящий аудиозвонок',
-              canonicalSenderId
-            );
-          }
           speakForDevice(
             activeDevice,
             `${callerOwner} звонит вам${callType === 'video' ? ' по видеосвязи' : ''}. Ответить?`,
@@ -1481,38 +1498,45 @@ export function App() {
         }
 
         if (envelope.type === 'call_answer') {
+          const callNow = activeCallRef.current;
+          if (!shouldAcceptCallControlPacket(callNow?.id, p.callId)) return;
           const accepted = Boolean(p.accepted);
           const peer = matchedPeer ?? peersRef.current.find((d) => d.id === canonicalSenderId);
+          const peerIp = ev.fromIp || peer?.ip;
+          const peerPort = peer?.port;
           const peerSpeakerName =
             String(p.ownerName || '').trim() ||
             (peer ? formatCallSpeakerName(peer) : envelope.senderName || 'Собеседник');
           if (accepted) {
+            stopSpeaking();
             setCallMediaError(null);
             setRtcConnectionState('connecting');
             setNativeMediaActive(true);
             setActiveCall((prev) =>
-              prev ? { ...prev, status: 'connected', connectedAt: Date.now() } : null
+              prev ? { ...prev, status: 'connected', connectedAt: prev.connectedAt ?? Date.now() } : null
             );
-            const callNow = activeCallRef.current;
-            if (peer?.ip && peer?.port && callNow) {
-              rtcSessionRef.current?.close();
+            if (peerIp && peerPort && callNow && !rtcSessionRef.current) {
               const session = new LocalWifiRtcSession(callNow.id, {
                 onSignal: (signal) => {
+                  const latestPeer = peersRef.current.find((d) => d.id === canonicalSenderId);
+                  const outIp = latestPeer?.ip || peerIp;
+                  const outPort = latestPeer?.port || peerPort;
                   const pkt = wrapWifiPacket(
                     'call_signal',
                     activeDevice.id,
                     activeDevice.ownerName.trim() || activeDevice.assistantName,
                     signal as unknown as Record<string, unknown>
                   );
-                  sendNativeWifiPacket(peer.ip!, peer.port!, JSON.stringify(pkt));
+                  sendNativeWifiPacket(outIp, outPort, JSON.stringify(pkt));
                 },
                 onLocalStream: (stream) => setLocalStream(stream),
                 onRemoteStream: (stream) => setRemoteStream(stream),
                 onConnectionStateChange: (st) => setRtcConnectionState(st),
                 onError: (err) => setCallMediaError(err),
-                waitBeforeAudioCaptureMs: 320,
+                waitBeforeAudioCaptureMs: 260,
                 localIp: localWifiAddressRef.current?.ip,
-                remoteIp: peer.ip,
+                getLocalIp: () => getNativeWifiLocalAddress()?.ip || localWifiAddressRef.current?.ip,
+                remoteIp: peerIp,
               });
               rtcSessionRef.current = session;
               session.setMicMuted(callNow.micMuted);
@@ -1520,10 +1544,17 @@ export function App() {
             }
           } else {
             const reason = String(p.reason || 'вызов отклонён');
+            rtcSessionRef.current?.close();
+            rtcSessionRef.current = null;
+            setLocalStream(null);
+            setRemoteStream(null);
             setNativeMediaActive(false);
             setCallMediaError(null);
             setRtcConnectionState(null);
+            setInPipMode(false);
+            activeCallRef.current = null;
             setActiveCall(null);
+            stopSpeaking();
             if (settingsRef.current.speakerEnabled) playCallEndTone();
             speakForDevice(activeDevice, `${peerSpeakerName} отклонил звонок: ${reason}.`);
           }
@@ -1531,6 +1562,7 @@ export function App() {
         }
 
         if (envelope.type === 'call_end') {
+          if (!shouldAcceptCallControlPacket(activeCallRef.current?.id, p.callId)) return;
           rtcSessionRef.current?.close();
           rtcSessionRef.current = null;
           setLocalStream(null);
@@ -1539,6 +1571,7 @@ export function App() {
           setCallMediaError(null);
           setInPipMode(false);
           setNativeMediaActive(false);
+          activeCallRef.current = null;
           setActiveCall(null);
           stopSpeaking();
           if (settingsRef.current.speakerEnabled) playCallEndTone();
@@ -1547,29 +1580,37 @@ export function App() {
 
         if (envelope.type === 'call_signal') {
           const signal = p as unknown as RtcSignalPayload;
+          const callNow = activeCallRef.current;
+          if (!shouldAcceptCallControlPacket(callNow?.id, signal.callId)) return;
           const peer = matchedPeer ?? peersRef.current.find((d) => d.id === canonicalSenderId);
-          if (!rtcSessionRef.current && peer?.ip && peer?.port && signal.callId) {
+          const peerIp = ev.fromIp || peer?.ip;
+          const peerPort = peer?.port;
+          if (!rtcSessionRef.current && peerIp && peerPort && signal.callId) {
+            stopSpeaking();
             setNativeMediaActive(true);
             setRtcConnectionState('connecting');
             rtcSessionRef.current = new LocalWifiRtcSession(signal.callId, {
               onSignal: (outSignal) => {
+                const latestPeer = peersRef.current.find((d) => d.id === canonicalSenderId);
+                const outIp = latestPeer?.ip || peerIp;
+                const outPort = latestPeer?.port || peerPort;
                 const pkt = wrapWifiPacket(
                   'call_signal',
                   activeDevice.id,
                   activeDevice.ownerName.trim() || activeDevice.assistantName,
                   outSignal as unknown as Record<string, unknown>
                 );
-                sendNativeWifiPacket(peer.ip!, peer.port!, JSON.stringify(pkt));
+                sendNativeWifiPacket(outIp, outPort, JSON.stringify(pkt));
               },
               onLocalStream: (stream) => setLocalStream(stream),
               onRemoteStream: (stream) => setRemoteStream(stream),
               onConnectionStateChange: (st) => setRtcConnectionState(st),
               onError: (err) => setCallMediaError(err),
-              waitBeforeAudioCaptureMs: 320,
+              waitBeforeAudioCaptureMs: 260,
               localIp: localWifiAddressRef.current?.ip,
-              remoteIp: ev.fromIp || peer.ip,
+              getLocalIp: () => getNativeWifiLocalAddress()?.ip || localWifiAddressRef.current?.ip,
+              remoteIp: peerIp,
             });
-            const callNow = activeCallRef.current;
             if (callNow) {
               rtcSessionRef.current.setMicMuted(callNow.micMuted);
             }
@@ -1577,11 +1618,25 @@ export function App() {
           void rtcSessionRef.current?.handleSignal(
             signal,
             activeCallRef.current?.cameraFacing ?? 'user',
-            ev.fromIp || peer?.ip
+            peerIp
           );
         }
       }
     });
+
+    const pendingCallAction = consumePendingNativeCallAction();
+    if (pendingCallAction) {
+      window.setTimeout(() => {
+        if (pendingCallAction.action === 'accept_call') {
+          setInPipMode(false);
+          handleAcceptCallRef.current?.();
+        } else if (pendingCallAction.action === 'decline_call') {
+          handleDeclineCallRef.current?.('вызов отклонён');
+        } else if (pendingCallAction.action === 'end_call') {
+          handleEndCallRef.current?.();
+        }
+      }, 60);
+    }
 
     return () => {
       unsubscribe();
@@ -2093,6 +2148,7 @@ export function App() {
         videoEnabled: type === 'video',
       };
 
+      activeCallRef.current = call;
       setActiveCall(call);
 
       if (isRemotePeer && callee.ip && callee.port) {
@@ -2130,12 +2186,15 @@ export function App() {
 
   const handleAcceptCall = useCallback(() => {
     const callNow = activeCallRef.current;
+    if (!callNow) return;
+    stopSpeaking();
+    setInPipMode(false);
     setActiveCall((prev) =>
       prev
         ? {
             ...prev,
             status: 'connected',
-            connectedAt: Date.now(),
+            connectedAt: prev.connectedAt ?? Date.now(),
             micMuted: false,
             speakerMuted: false,
           }
@@ -2145,53 +2204,64 @@ export function App() {
       ...prev,
       settings: { ...prev.settings, nightReplied: true },
     }));
-    if (callNow) {
-      setCallMediaError(null);
-      setRtcConnectionState('connecting');
-      setNativeMediaActive(true);
-      const peer = peersRef.current.find(
-        (d) =>
-          d.id ===
-          (callNow.fromDeviceId === activeDevice.id
-            ? callNow.toDeviceId
-            : callNow.fromDeviceId)
+    setCallMediaError(null);
+    setRtcConnectionState('connecting');
+    setNativeMediaActive(true);
+    const peerId =
+      callNow.fromDeviceId === activeDevice.id
+        ? callNow.toDeviceId
+        : callNow.fromDeviceId;
+    const peer = peersRef.current.find((d) => d.id === peerId);
+    if (peer?.ip && peer?.port && isNativeWifiAvailable()) {
+      const myOwner = activeDevice.ownerName.trim() || activeDevice.assistantName;
+      const pktJson = JSON.stringify(
+        wrapWifiPacket('call_answer', activeDevice.id, myOwner, {
+          callId: callNow.id,
+          accepted: true,
+          ownerName: myOwner,
+        })
       );
-      if (peer?.ip && peer?.port && isNativeWifiAvailable()) {
-        const myOwner = activeDevice.ownerName.trim() || activeDevice.assistantName;
-        const pkt = wrapWifiPacket(
-          'call_answer',
-          activeDevice.id,
-          myOwner,
-          { callId: callNow.id, accepted: true, ownerName: myOwner }
-        );
-        sendNativeWifiPacket(peer.ip, peer.port, JSON.stringify(pkt));
-      }
+      sendNativeWifiPacket(peer.ip, peer.port, pktJson);
+      window.setTimeout(() => {
+        if (activeCallRef.current?.id === callNow.id && !rtcSessionRef.current) {
+          const retryPeer = peersRef.current.find((d) => d.id === peerId) ?? peer;
+          if (retryPeer.ip && retryPeer.port) {
+            sendNativeWifiPacket(retryPeer.ip, retryPeer.port, pktJson);
+          }
+        }
+      }, 650);
     }
-    speakForDevice(activeDevice, 'Соединяю.', false);
-  }, [activeDevice, speakForDevice]);
+  }, [activeDevice.id, activeDevice.ownerName, activeDevice.assistantName]);
 
   const handleDeclineCall = useCallback(
     (reason: string) => {
-      if (!activeCall) return;
+      const callNow = activeCallRef.current;
+      if (!callNow) return;
+      activeCallRef.current = null;
       const caller = activeDevice;
       const peerId =
-        activeCall.fromDeviceId === activeDevice.id
-          ? activeCall.toDeviceId
-          : activeCall.fromDeviceId;
-      const callee = state.peers.find((d) => d.id === peerId);
+        callNow.fromDeviceId === activeDevice.id
+          ? callNow.toDeviceId
+          : callNow.fromDeviceId;
+      const callee = peersRef.current.find((d) => d.id === peerId);
       if (callee?.ip && callee?.port && isNativeWifiAvailable()) {
-        const pkt = wrapWifiPacket(
-          'call_answer',
-          activeDevice.id,
-          activeDevice.ownerName.trim() || activeDevice.assistantName,
-          { callId: activeCall.id, accepted: false, reason }
+        const pktJson = JSON.stringify(
+          wrapWifiPacket(
+            'call_answer',
+            activeDevice.id,
+            activeDevice.ownerName.trim() || activeDevice.assistantName,
+            { callId: callNow.id, accepted: false, reason }
+          )
         );
-        sendNativeWifiPacket(callee.ip, callee.port, JSON.stringify(pkt));
+        sendNativeWifiPacket(callee.ip, callee.port, pktJson);
+        window.setTimeout(() => {
+          sendNativeWifiPacket(callee.ip!, callee.port!, pktJson);
+        }, 450);
       }
       if (callee) {
         const calleeLabel = callee.ownerName.trim() || callee.assistantName;
         const feedback = `${calleeLabel} отклонил ${
-          activeCall.type === 'video' ? 'видеозвонок' : 'звонок'
+          callNow.type === 'video' ? 'видеозвонок' : 'звонок'
         }: ${reason}.`;
         setState((prev) => ({
           ...prev,
@@ -2212,7 +2282,6 @@ export function App() {
             },
           ],
         }));
-        speakForDevice(caller, feedback);
       }
       rtcSessionRef.current?.close();
       rtcSessionRef.current = null;
@@ -2223,29 +2292,34 @@ export function App() {
       setInPipMode(false);
       setNativeMediaActive(false);
       setActiveCall(null);
+      stopSpeaking();
       if (settingsRef.current.speakerEnabled) playCallEndTone();
     },
-    [activeCall, activeDevice, state.peers, speakForDevice]
+    [activeDevice]
   );
 
   const handleEndCall = useCallback(() => {
-    if (!activeCall) return;
+    const callNow = activeCallRef.current;
+    if (!callNow) return;
+    activeCallRef.current = null;
     const peerId =
-      activeCall.fromDeviceId === activeDevice.id
-        ? activeCall.toDeviceId
-        : activeCall.fromDeviceId;
-    const callee = state.peers.find((d) => d.id === peerId);
+      callNow.fromDeviceId === activeDevice.id
+        ? callNow.toDeviceId
+        : callNow.fromDeviceId;
+    const callee = peersRef.current.find((d) => d.id === peerId);
     if (callee?.ip && callee?.port && isNativeWifiAvailable()) {
-      const pkt = wrapWifiPacket(
-        'call_end',
-        activeDevice.id,
-        activeDevice.assistantName,
-        { callId: activeCall.id }
+      const pktJson = JSON.stringify(
+        wrapWifiPacket('call_end', activeDevice.id, activeDevice.assistantName, {
+          callId: callNow.id,
+        })
       );
-      sendNativeWifiPacket(callee.ip, callee.port, JSON.stringify(pkt));
+      sendNativeWifiPacket(callee.ip, callee.port, pktJson);
+      window.setTimeout(() => {
+        sendNativeWifiPacket(callee.ip!, callee.port!, pktJson);
+      }, 450);
     }
     if (callee) {
-      const text = `${activeCall.type === 'video' ? 'Видеозвонок' : 'Звонок'} завершён.`;
+      const text = `${callNow.type === 'video' ? 'Видеозвонок' : 'Звонок'} завершён.`;
       setState((prev) => ({
         ...prev,
         messages: [
@@ -2277,15 +2351,17 @@ export function App() {
     setActiveCall(null);
     stopSpeaking();
     if (settingsRef.current.speakerEnabled) playCallEndTone();
-  }, [activeCall, state.peers, activeDevice.id, activeDevice.assistantName]);
+  }, [activeDevice.id, activeDevice.assistantName]);
 
   useEffect(() => {
+    handleAcceptCallRef.current = handleAcceptCall;
+    handleDeclineCallRef.current = handleDeclineCall;
     handleEndCallRef.current = handleEndCall;
-  }, [handleEndCall]);
+  }, [handleAcceptCall, handleDeclineCall, handleEndCall]);
 
   useEffect(() => {
     if (!activeCall) {
-      updateNativeCallNotification(false, '', '', false, '');
+      updateNativeCallNotification(false, '', '', false, '', 'none');
       setInPipMode(false);
       return;
     }
@@ -2295,6 +2371,13 @@ export function App() {
         : activeCall.fromDeviceId;
     const peer = state.peers.find((d) => d.id === peerId);
     const peerLabel = peer ? formatCallSpeakerName(peer) : 'Собеседник';
+    const isVideo = activeCall.type === 'video' || activeCall.videoEnabled;
+    const callState =
+      activeCall.status === 'connected'
+        ? 'connected'
+        : activeCall.status === 'outgoing'
+          ? 'outgoing'
+          : 'incoming';
     const statusText =
       activeCall.status === 'connected'
         ? activeCall.videoEnabled
@@ -2302,14 +2385,10 @@ export function App() {
           : 'Идёт аудиозвонок — нажмите, чтобы вернуться'
         : activeCall.status === 'outgoing'
           ? 'Исходящий вызов…'
-          : 'Входящий вызов…';
-    updateNativeCallNotification(
-      true,
-      peerLabel,
-      statusText,
-      activeCall.type === 'video' || activeCall.videoEnabled,
-      peerId
-    );
+          : isVideo
+            ? 'Входящий видеозвонок'
+            : 'Входящий аудиозвонок';
+    updateNativeCallNotification(true, peerLabel, statusText, isVideo, peerId, callState);
   }, [activeCall, activeDevice.id, state.peers]);
 
   useEffect(() => {

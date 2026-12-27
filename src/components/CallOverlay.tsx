@@ -147,15 +147,20 @@ export function CallOverlay({
     } else {
       audioEl.srcObject = null;
     }
-  }, [isConnected, remoteStream, call.speakerMuted]);
+  }, [isConnected, remoteStream, call.speakerMuted, inPipMode]);
 
   useEffect(() => {
     const videoEl = remoteVideoRef.current;
-    if (!videoEl) return;
-    if (hasRemoteVideo && remoteStream) {
+    if (!videoEl) {
       setRemoteVideoReady(false);
+      return;
+    }
+    if (hasRemoteVideo && remoteStream) {
       if (videoEl.srcObject !== remoteStream) {
+        setRemoteVideoReady(false);
         videoEl.srcObject = remoteStream;
+      } else if (videoEl.readyState >= 2) {
+        setRemoteVideoReady(true);
       }
       videoEl.muted = true; // звук идёт через отдельный <audio>, чтобы не двоился
       void videoEl.play().catch(() => {});
@@ -163,7 +168,7 @@ export function CallOverlay({
       setRemoteVideoReady(false);
       videoEl.srcObject = null;
     }
-  }, [hasRemoteVideo, remoteStream]);
+  }, [hasRemoteVideo, remoteStream, inPipMode]);
 
   useEffect(() => {
     const localEl = localVideoRef.current;
@@ -177,7 +182,7 @@ export function CallOverlay({
     } else {
       localEl.srcObject = null;
     }
-  }, [hasLocalVideo, localStream]);
+  }, [hasLocalVideo, localStream, hasRemoteVideo, inPipMode]);
 
   const handlePipPointerDown = (e: PointerEvent<HTMLDivElement>) => {
     e.stopPropagation();
@@ -255,6 +260,7 @@ export function CallOverlay({
               poster={TRANSPARENT_POSTER}
               disablePictureInPicture
               onLoadedData={() => setRemoteVideoReady(true)}
+              onCanPlay={() => setRemoteVideoReady(true)}
               onPlaying={() => setRemoteVideoReady(true)}
               className={`absolute inset-0 h-full w-full object-cover ${
                 remoteVideoReady ? 'opacity-100' : 'opacity-0'
@@ -440,6 +446,7 @@ export function CallOverlay({
               poster={TRANSPARENT_POSTER}
               disablePictureInPicture
               onLoadedData={() => setRemoteVideoReady(true)}
+              onCanPlay={() => setRemoteVideoReady(true)}
               onPlaying={() => setRemoteVideoReady(true)}
               className={`absolute inset-0 h-full w-full object-cover transition-opacity duration-200 ${
                 remoteVideoReady ? 'opacity-100' : 'opacity-0'

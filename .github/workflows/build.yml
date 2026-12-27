@@ -297,6 +297,7 @@ jobs:
               "android.permission.FOREGROUND_SERVICE_MICROPHONE",
               "android.permission.WAKE_LOCK",
               "android.permission.POST_NOTIFICATIONS",
+              "android.permission.USE_FULL_SCREEN_INTENT",
               "android.permission.NEARBY_WIFI_DEVICES",
               "android.permission.CHANGE_WIFI_STATE",
               "android.permission.CHANGE_NETWORK_STATE",

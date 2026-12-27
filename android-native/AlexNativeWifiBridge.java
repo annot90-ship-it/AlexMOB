@@ -114,7 +114,11 @@ public final class AlexNativeWifiBridge {
     private static final int REQ_WIFI_PERMISSIONS = 47382;
     private static final String CHAT_NOTIFICATION_CHANNEL_ID = "alex_chat_messages";
     private static final String CALL_NOTIFICATION_CHANNEL_ID = "alex_ongoing_call";
+    private static final String INCOMING_CALL_CHANNEL_ID = "alex_incoming_call";
     private static final int CALL_NOTIFICATION_ID = 50999;
+    private static final int INCOMING_CALL_NOTIFICATION_ID = 50998;
+    private volatile String pendingCallAction = "";
+    private volatile String pendingCallPeerId = "";
 
     private final WeakReference<Activity> activityRef;
     private final WeakReference<WebView> webViewRef;
@@ -276,11 +280,82 @@ public final class AlexNativeWifiBridge {
     }
 
     public void dispatchEndCallFromNotification() {
-        dispatchEvent("end_call", "notification", "");
+        dispatchCallAction("end_call", "");
+    }
+
+    public void queuePendingCallAction(String action, String peerId) {
+        this.pendingCallAction = action != null ? action : "";
+        this.pendingCallPeerId = peerId != null ? peerId : "";
+    }
+
+    public void dispatchCallAction(String action, String peerId) {
+        if (action == null || action.trim().isEmpty()) return;
+        final String cleanAction = action.trim();
+        final String cleanPeerId = peerId != null ? peerId.trim() : "";
+        mainHandler.post(() -> {
+            WebView wv = webViewRef.get();
+            if (wv == null) return;
+            String js = "(function(){if(typeof window.__alexOnWifiEvent==='function'){window.__alexOnWifiEvent("
+                    + JSONObject.quote(cleanAction) + ","
+                    + JSONObject.quote(cleanPeerId) + ",'');return 'ok';}return 'missing';})()";
+            try {
+                wv.evaluateJavascript(js, value -> {
+                    if ("\"ok\"".equals(value) && cleanAction.equals(pendingCallAction)) {
+                        pendingCallAction = "";
+                        pendingCallPeerId = "";
+                    }
+                });
+            } catch (Throwable ignored) {
+            }
+        });
+    }
+
+    @JavascriptInterface
+    public String consumePendingCallAction() {
+        String action = pendingCallAction;
+        String peerId = pendingCallPeerId;
+        pendingCallAction = "";
+        pendingCallPeerId = "";
+        if (action == null || action.isEmpty()) return "";
+        try {
+            JSONObject obj = new JSONObject();
+            obj.put("action", action);
+            obj.put("peerId", peerId != null ? peerId : "");
+            return obj.toString();
+        } catch (Throwable ignored) {
+            return "";
+        }
+    }
+
+    public void cancelCallNotifications() {
+        AlexAccessibilityService.hideIncomingCallBanner();
+        Activity activity = activityRef.get();
+        if (activity == null) return;
+        try {
+            NotificationManager nm = (NotificationManager) activity.getApplicationContext()
+                    .getSystemService(Context.NOTIFICATION_SERVICE);
+            if (nm != null) {
+                nm.cancel(INCOMING_CALL_NOTIFICATION_ID);
+                nm.cancel(CALL_NOTIFICATION_ID);
+            }
+        } catch (Throwable ignored) {
+        }
     }
 
     @JavascriptInterface
     public void updateCallNotification(boolean active, String peerTitle, String statusText, boolean isVideo, String peerId) {
+        updateCallNotificationState(active, peerTitle, statusText, isVideo, peerId, active ? "connected" : "none");
+    }
+
+    @JavascriptInterface
+    public void updateCallNotificationState(
+            boolean active,
+            String peerTitle,
+            String statusText,
+            boolean isVideo,
+            String peerId,
+            String callState
+    ) {
         Activity activity = activityRef.get();
         if (activity == null) return;
         if (activity instanceof MainActivity) {
@@ -291,14 +366,114 @@ public final class AlexNativeWifiBridge {
             NotificationManager nm = (NotificationManager) ctx.getSystemService(Context.NOTIFICATION_SERVICE);
             if (nm == null) return;
             if (!active) {
+                nm.cancel(INCOMING_CALL_NOTIFICATION_ID);
                 nm.cancel(CALL_NOTIFICATION_ID);
+                AlexAccessibilityService.hideIncomingCallBanner();
                 return;
+            }
+            boolean isIncoming = "incoming".equals(callState);
+            if (!isIncoming) {
+                nm.cancel(INCOMING_CALL_NOTIFICATION_ID);
+                AlexAccessibilityService.hideIncomingCallBanner();
+            } else if (!MainActivity.isActivityResumed()) {
+                AlexAccessibilityService.showIncomingCallBanner(peerTitle, statusText, isVideo, peerId);
+            } else {
+                AlexAccessibilityService.hideIncomingCallBanner();
             }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU
                     && ContextCompat.checkSelfPermission(ctx, Manifest.permission.POST_NOTIFICATIONS)
                     != PackageManager.PERMISSION_GRANTED) {
                 return;
             }
+
+            int flags = PendingIntent.FLAG_UPDATE_CURRENT;
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                flags |= PendingIntent.FLAG_IMMUTABLE;
+            }
+
+            Intent openIntent = new Intent(ctx, MainActivity.class);
+            openIntent.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+            if (peerId != null && !peerId.trim().isEmpty()) {
+                openIntent.putExtra(MainActivity.EXTRA_OPEN_CHAT_PEER_ID, peerId.trim());
+            }
+            PendingIntent openPi = PendingIntent.getActivity(ctx, 50991, openIntent, flags);
+
+            String safeTitle = (peerTitle != null && !peerTitle.trim().isEmpty())
+                    ? peerTitle.trim()
+                    : (isVideo ? "Видеозвонок" : "Аудиозвонок");
+            int icon = ctx.getApplicationInfo().icon != 0
+                    ? ctx.getApplicationInfo().icon
+                    : android.R.drawable.stat_sys_phone_call;
+
+            if (isIncoming) {
+                nm.cancel(CALL_NOTIFICATION_ID);
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                    NotificationChannel existing = nm.getNotificationChannel(INCOMING_CALL_CHANNEL_ID);
+                    if (existing == null) {
+                        NotificationChannel ch = new NotificationChannel(
+                                INCOMING_CALL_CHANNEL_ID,
+                                "Входящие звонки",
+                                NotificationManager.IMPORTANCE_HIGH
+                        );
+                        ch.setDescription("Всплывающие уведомления входящих аудио- и видеозвонков");
+                        Uri ringtoneUri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE);
+                        if (ringtoneUri != null) {
+                            ch.setSound(
+                                    ringtoneUri,
+                                    new AudioAttributes.Builder()
+                                            .setUsage(AudioAttributes.USAGE_NOTIFICATION_RINGTONE)
+                                            .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+                                            .build()
+                            );
+                        }
+                        ch.enableVibration(true);
+                        ch.setVibrationPattern(new long[]{0L, 600L, 400L, 600L});
+                        ch.setLockscreenVisibility(Notification.VISIBILITY_PUBLIC);
+                        nm.createNotificationChannel(ch);
+                    }
+                }
+
+                Intent acceptIntent = new Intent(ctx, MainActivity.class);
+                acceptIntent.setAction(MainActivity.ACTION_ACCEPT_CALL);
+                acceptIntent.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+                if (peerId != null && !peerId.trim().isEmpty()) {
+                    acceptIntent.putExtra(MainActivity.EXTRA_OPEN_CHAT_PEER_ID, peerId.trim());
+                }
+                PendingIntent acceptPi = PendingIntent.getActivity(ctx, 50993, acceptIntent, flags);
+
+                Intent declineIntent = new Intent(ctx, MainActivity.class);
+                declineIntent.setAction(MainActivity.ACTION_DECLINE_CALL);
+                declineIntent.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP);
+                if (peerId != null && !peerId.trim().isEmpty()) {
+                    declineIntent.putExtra(MainActivity.EXTRA_OPEN_CHAT_PEER_ID, peerId.trim());
+                }
+                PendingIntent declinePi = PendingIntent.getActivity(ctx, 50994, declineIntent, flags);
+
+                String safeStatus = (statusText != null && !statusText.trim().isEmpty())
+                        ? statusText.trim()
+                        : (isVideo ? "Входящий видеозвонок" : "Входящий аудиозвонок");
+
+                Notification incomingNotification = new NotificationCompat.Builder(ctx, INCOMING_CALL_CHANNEL_ID)
+                        .setSmallIcon(icon)
+                        .setContentTitle(safeTitle)
+                        .setContentText(safeStatus)
+                        .setPriority(NotificationCompat.PRIORITY_MAX)
+                        .setCategory(NotificationCompat.CATEGORY_CALL)
+                        .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+                        .setOngoing(true)
+                        .setAutoCancel(false)
+                        .setOnlyAlertOnce(true)
+                        .setContentIntent(openPi)
+                        .setFullScreenIntent(openPi, true)
+                        .addAction(android.R.drawable.ic_menu_close_clear_cancel, "Отклонить", declinePi)
+                        .addAction(android.R.drawable.sym_call_incoming, "Ответить", acceptPi)
+                        .build();
+                incomingNotification.flags |= Notification.FLAG_INSISTENT;
+
+                nm.notify(INCOMING_CALL_NOTIFICATION_ID, incomingNotification);
+                return;
+            }
+
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
                 NotificationChannel existing = nm.getNotificationChannel(CALL_NOTIFICATION_CHANNEL_ID);
                 if (existing == null) {
@@ -314,31 +489,14 @@ public final class AlexNativeWifiBridge {
                 }
             }
 
-            Intent openIntent = new Intent(ctx, MainActivity.class);
-            openIntent.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP);
-            if (peerId != null && !peerId.trim().isEmpty()) {
-                openIntent.putExtra(MainActivity.EXTRA_OPEN_CHAT_PEER_ID, peerId.trim());
-            }
-            int flags = PendingIntent.FLAG_UPDATE_CURRENT;
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-                flags |= PendingIntent.FLAG_IMMUTABLE;
-            }
-            PendingIntent openPi = PendingIntent.getActivity(ctx, 50991, openIntent, flags);
-
             Intent endIntent = new Intent(ctx, MainActivity.class);
             endIntent.setAction(MainActivity.ACTION_END_CALL);
             endIntent.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP);
             PendingIntent endPi = PendingIntent.getActivity(ctx, 50992, endIntent, flags);
 
-            String safeTitle = (peerTitle != null && !peerTitle.trim().isEmpty())
-                    ? peerTitle.trim()
-                    : (isVideo ? "Видеозвонок" : "Аудиозвонок");
             String safeStatus = (statusText != null && !statusText.trim().isEmpty())
                     ? statusText.trim()
                     : (isVideo ? "Идёт видеозвонок — нажмите, чтобы вернуться" : "Идёт аудиозвонок — нажмите, чтобы вернуться");
-            int icon = ctx.getApplicationInfo().icon != 0
-                    ? ctx.getApplicationInfo().icon
-                    : android.R.drawable.stat_sys_phone_call;
 
             Notification notification = new NotificationCompat.Builder(ctx, CALL_NOTIFICATION_CHANNEL_ID)
                     .setSmallIcon(icon)
@@ -346,6 +504,7 @@ public final class AlexNativeWifiBridge {
                     .setContentText(safeStatus)
                     .setPriority(NotificationCompat.PRIORITY_LOW)
                     .setCategory(NotificationCompat.CATEGORY_CALL)
+                    .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
                     .setOngoing(true)
                     .setOnlyAlertOnce(true)
                     .setContentIntent(openPi)
@@ -354,7 +513,7 @@ public final class AlexNativeWifiBridge {
 
             nm.notify(CALL_NOTIFICATION_ID, notification);
         } catch (Throwable t) {
-            Log.w(TAG, "Не удалось обновить уведомление активного звонка", t);
+            Log.w(TAG, "Не удалось обновить уведомление звонка", t);
         }
     }
 

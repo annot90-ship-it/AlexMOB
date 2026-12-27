@@ -1,9 +1,11 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  buildCameraConstraintCandidates,
   isValidIpv4,
   replaceMdnsInCandidate,
   replaceMdnsInSdp,
+  shouldAcceptCallControlPacket,
 } from './wifiRtc';
 
 describe('wifiRtc mDNS rewriting', () => {
@@ -41,5 +43,34 @@ describe('wifiRtc mDNS rewriting', () => {
     assert.ok(
       patched.includes('a=candidate:1 1 udp 2122260223 192.168.0.100 40000 typ host')
     );
+  });
+});
+
+describe('wifiRtc call control & camera selection', () => {
+  it('accepts call control packets only for the active callId', () => {
+    assert.equal(shouldAcceptCallControlPacket(null, 'call-1'), false);
+    assert.equal(shouldAcceptCallControlPacket('call-2', 'call-1'), false);
+    assert.equal(shouldAcceptCallControlPacket('call-2', 'call-2'), true);
+    assert.equal(shouldAcceptCallControlPacket('call-2', undefined), true);
+  });
+
+  it('prefers facingMode over blind index guessing when camera labels are empty', () => {
+    const list = buildCameraConstraintCandidates('user', [
+      { deviceId: 'cam-0', label: '' },
+      { deviceId: 'cam-1', label: '' },
+    ]);
+    assert.deepEqual(list[0], { facingMode: { exact: 'user' } });
+    assert.deepEqual(list[1], { facingMode: { ideal: 'user' } });
+    assert.deepEqual(list[2], { deviceId: { exact: 'cam-1' } });
+  });
+
+  it('matches labeled front camera while skipping auxiliary depth/macro sensors', () => {
+    const list = buildCameraConstraintCandidates('user', [
+      { deviceId: 'cam-depth', label: 'Depth sensor front' },
+      { deviceId: 'cam-back', label: 'camera2 0, facing back' },
+      { deviceId: 'cam-front', label: 'camera2 1, facing front' },
+    ]);
+    assert.deepEqual(list[0], { deviceId: { exact: 'cam-front' } });
+    assert.deepEqual(list[1], { facingMode: { exact: 'user' } });
   });
 });
