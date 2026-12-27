@@ -26,6 +26,7 @@ import type {
 } from './types';
 import {
   buildPublicLibraryBundle,
+  findKnowledgeMatches,
   findKnowledgeReply,
   importPublicLibraryJson,
   initializeKnowledgeStore,
@@ -3644,10 +3645,31 @@ export function App() {
           return;
         }
 
+        const lookupKnowledgeMatches = (query: string, limit: number, minScore: number) =>
+          Promise.race([
+            findKnowledgeMatches(query, { limit, minScore }).catch(() => []),
+            new Promise<never[]>((resolve) => window.setTimeout(() => resolve([]), 1500)),
+          ]);
+
         const previousUserTurn = previousConversation.find((entry) => entry.role === 'user');
-        const contextualKnowledgeMatch = previousUserTurn
-          ? await lookupKnowledge(`${previousUserTurn.text} ${cleaned}`)
-          : null;
+        const [directRagMatches, contextualRagMatches] = await Promise.all([
+          lookupKnowledgeMatches(cleaned, 3, 0.36),
+          previousUserTurn
+            ? lookupKnowledgeMatches(`${previousUserTurn.text} ${cleaned}`, 2, 0.42)
+            : Promise.resolve([]),
+        ]);
+
+        const mergedRagMap = new Map<string, typeof directRagMatches[number]>();
+        for (const match of [...directRagMatches, ...contextualRagMatches]) {
+          const prev = mergedRagMap.get(match.entry.id);
+          if (!prev || match.score > prev.score) {
+            mergedRagMap.set(match.entry.id, match);
+          }
+        }
+        const topRagMatches = Array.from(mergedRagMap.values())
+          .sort((a, b) => b.score - a.score)
+          .slice(0, 3);
+
         const recentTurns = previousConversation
           .slice(0, 2)
           .reverse()
@@ -3655,21 +3677,19 @@ export function App() {
         const llmResult = await generateLocalReply({
           prompt: cleaned,
           assistantName: activeDevice.assistantName,
-          ragContext: contextualKnowledgeMatch
-            ? [{
-                query: contextualKnowledgeMatch.query,
-                answer: contextualKnowledgeMatch.answer,
-                scope: contextualKnowledgeMatch.scope,
-              }]
-            : [],
+          ragContext: topRagMatches.map((match) => ({
+            query: match.entry.query,
+            answer: match.entry.answer,
+            scope: match.entry.scope,
+          })),
           history: recentTurns,
         }).catch(() => ({ status: 'error' as const }));
         if (llmResult.status === 'success') {
           reply(llmResult.text, 'local');
           return;
         }
-        if (contextualKnowledgeMatch) {
-          reply(contextualKnowledgeMatch.answer, 'local');
+        if (topRagMatches[0] && topRagMatches[0].rawScore >= 0.48) {
+          reply(topRagMatches[0].entry.answer, 'local');
           return;
         }
 

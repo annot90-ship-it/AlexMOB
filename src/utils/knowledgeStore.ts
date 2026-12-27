@@ -394,26 +394,78 @@ function extractStems(text: string): Set<string> {
   return stems;
 }
 
-export function matchKnowledgeReply(
+export interface KnowledgeMatch {
+  entry: KnowledgeEntry;
+  score: number;
+  rawScore: number;
+}
+
+export interface MatchKnowledgeOptions {
+  limit?: number;
+  minScore?: number;
+}
+
+export type DictionaryTab = 'all' | 'public' | 'private' | 'starter';
+
+export function filterDictionaryEntries(
+  entries: KnowledgeEntry[],
+  options: { tab: DictionaryTab; query: string }
+): KnowledgeEntry[] {
+  const normQuery = normalizeText(options.query);
+  const filtered = entries.filter((entry) => {
+    if (options.tab === 'private' && entry.scope !== 'private') return false;
+    if (options.tab === 'public' && entry.scope !== 'public') return false;
+    if (options.tab === 'starter' && entry.source !== 'starter') return false;
+    if (!normQuery) return true;
+    const haystack = normalizeText(
+      `${entry.query} ${entry.triggers.join(' ')} ${entry.answer} ${entry.category}`
+    );
+    return haystack.includes(normQuery);
+  });
+
+  // Личные и изменённые владельцем записи показываем выше стартовых
+  return filtered.sort((a, b) => {
+    const rank = (e: KnowledgeEntry) =>
+      e.scope === 'private' ? 0 : e.source === 'owner' ? 1 : e.source === 'imported' ? 2 : 3;
+    const diff = rank(a) - rank(b);
+    if (diff !== 0) return diff;
+    if (b.updatedAt !== a.updatedAt) return b.updatedAt - a.updatedAt;
+    return a.query.localeCompare(b.query, 'ru');
+  });
+}
+
+export function matchKnowledgeEntries(
   input: string,
-  entries: KnowledgeEntry[]
-): KnowledgeEntry | null {
+  entries: KnowledgeEntry[],
+  options?: MatchKnowledgeOptions
+): KnowledgeMatch[] {
+  const limit = Math.max(1, options?.limit ?? 3);
+  const minScore = options?.minScore ?? 0.55;
   const normInput = normalizeText(input);
-  if (!normInput || normInput.length < 2) return null;
+  if (!normInput || normInput.length < 2) return [];
 
   const inputStems = extractStems(normInput);
   if (inputStems.size === 0) {
     // Например, короткое слово «да», «нет», «ок»
-    const exact = entries.find(
-      (e) =>
-        normalizeText(e.query) === normInput ||
-        e.triggers.some((t) => normalizeText(t) === normInput)
-    );
-    return exact ?? null;
+    const exactMatches: KnowledgeMatch[] = [];
+    for (const entry of entries) {
+      const matched =
+        normalizeText(entry.query) === normInput ||
+        entry.triggers.some((t) => normalizeText(t) === normInput);
+      if (matched) {
+        exactMatches.push({
+          entry,
+          rawScore: 1,
+          score: entry.scope === 'private' ? 1.08 : 1,
+        });
+      }
+    }
+    return exactMatches
+      .sort((a, b) => b.score - a.score)
+      .slice(0, limit);
   }
 
-  let best: KnowledgeEntry | null = null;
-  let bestScore = 0;
+  const matches: KnowledgeMatch[] = [];
 
   for (const entry of entries) {
     const candidates = [entry.query, ...entry.triggers];
@@ -434,7 +486,7 @@ export function matchKnowledgeReply(
         const lenRatio =
           Math.min(normPhrase.length, normInput.length) /
           Math.max(normPhrase.length, normInput.length);
-        if (lenRatio >= 0.55) {
+        if (lenRatio >= 0.45) {
           entryBest = Math.max(entryBest, 0.72 + lenRatio * 0.2);
         }
       }
@@ -454,21 +506,34 @@ export function matchKnowledgeReply(
       if (f1 > entryBest) entryBest = f1;
     }
 
-    // Личная память владельца всегда имеет приоритет над общей библиотекой
-    const weightedScore = entry.scope === 'private' ? entryBest + 0.08 : entryBest;
-    if (entryBest >= 0.55 && weightedScore > bestScore) {
-      bestScore = weightedScore;
-      best = entry;
+    if (entryBest >= minScore) {
+      // Личная память владельца всегда имеет приоритет над общей библиотекой
+      const weightedScore = entry.scope === 'private' ? entryBest + 0.08 : entryBest;
+      matches.push({ entry, rawScore: entryBest, score: weightedScore });
     }
   }
 
-  return best;
+  return matches
+    .sort((a, b) => b.score - a.score)
+    .slice(0, limit);
 }
 
-export async function findKnowledgeReply(input: string): Promise<KnowledgeEntry | null> {
+export function matchKnowledgeReply(
+  input: string,
+  entries: KnowledgeEntry[]
+): KnowledgeEntry | null {
+  return matchKnowledgeEntries(input, entries, { limit: 1, minScore: 0.55 })[0]?.entry ?? null;
+}
+
+export async function findKnowledgeMatches(
+  input: string,
+  options?: MatchKnowledgeOptions
+): Promise<KnowledgeMatch[]> {
   const normInput = normalizeText(input);
-  if (!normInput || normInput.length < 2) return null;
-  const tokens = Array.from(extractStems(normInput)).slice(0, 5);
+  if (!normInput || normInput.length < 2) return [];
+  const limit = Math.max(1, options?.limit ?? 3);
+  const minScore = options?.minScore ?? 0.36;
+  const tokens = Array.from(extractStems(normInput)).slice(0, 6);
   try {
     const db = await openDb();
     const candidates = new Map<string, KnowledgeEntry>();
@@ -523,11 +588,16 @@ export async function findKnowledgeReply(input: string): Promise<KnowledgeEntry 
         request.onerror = () => reject(request.error);
       })));
     }
-    return matchKnowledgeReply(input, Array.from(candidates.values()));
+    return matchKnowledgeEntries(input, Array.from(candidates.values()), { limit, minScore });
   } catch {
     const fallbackEntries = await ensureKnowledgeInitialized();
-    return matchKnowledgeReply(input, fallbackEntries);
+    return matchKnowledgeEntries(input, fallbackEntries, { limit, minScore });
   }
+}
+
+export async function findKnowledgeReply(input: string): Promise<KnowledgeEntry | null> {
+  const matches = await findKnowledgeMatches(input, { limit: 1, minScore: 0.55 });
+  return matches[0]?.entry ?? null;
 }
 
 export async function saveOwnerKnowledgePair(params: {
@@ -535,9 +605,17 @@ export async function saveOwnerKnowledgePair(params: {
   answer: string;
   scope: KnowledgeScope;
   category?: string;
+  triggers?: string[];
 }): Promise<KnowledgeEntry> {
   const cleanQuery = params.query.trim();
   const cleanAnswer = params.answer.trim();
+  const cleanTriggers = Array.from(
+    new Set(
+      (params.triggers ?? [])
+        .map((t) => t.trim())
+        .filter((t) => t.length > 0)
+    )
+  );
   const normQuery = normalizeText(cleanQuery);
   const all = await ensureKnowledgeInitialized();
 
@@ -553,6 +631,7 @@ export async function saveOwnerKnowledgePair(params: {
     ? {
         ...existing,
         answer: cleanAnswer,
+        triggers: cleanTriggers.length > 0 ? cleanTriggers : existing.triggers,
         category: params.category?.trim() || existing.category,
         updatedAt: Date.now(),
       }
@@ -565,7 +644,7 @@ export async function saveOwnerKnowledgePair(params: {
           params.category?.trim() ||
           (params.scope === 'private' ? 'Личное' : 'Своё обучение'),
         query: cleanQuery,
-        triggers: [],
+        triggers: cleanTriggers,
         answer: cleanAnswer,
         source: 'owner',
         updatedAt: Date.now(),
@@ -573,6 +652,43 @@ export async function saveOwnerKnowledgePair(params: {
 
   await idbPutEntries([entry]);
   return entry;
+}
+
+export async function updateKnowledgeEntry(
+  id: string,
+  updates: {
+    query: string;
+    answer: string;
+    scope: KnowledgeScope;
+    category?: string;
+    triggers?: string[];
+  }
+): Promise<KnowledgeEntry> {
+  const all = await ensureKnowledgeInitialized();
+  const existing = all.find((e) => e.id === id);
+  if (!existing) {
+    throw new Error('Запись не найдена в библиотеке.');
+  }
+  const cleanTriggers = Array.from(
+    new Set(
+      (updates.triggers ?? [])
+        .map((t) => t.trim())
+        .filter((t) => t.length > 0)
+    )
+  );
+  const updated: KnowledgeEntry = {
+    ...existing,
+    query: updates.query.trim(),
+    answer: updates.answer.trim(),
+    scope: updates.scope,
+    category: updates.category?.trim() || existing.category || 'Своё обучение',
+    triggers: cleanTriggers,
+    // Любую правленную владельцем запись помечаем как owner, чтобы не терялась при обновлении
+    source: 'owner',
+    updatedAt: Date.now(),
+  };
+  await idbPutEntries([updated]);
+  return updated;
 }
 
 export async function deleteKnowledgeEntry(id: string): Promise<void> {
