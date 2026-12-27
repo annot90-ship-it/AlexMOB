@@ -38,33 +38,59 @@ export function loadAppState(): PersistedState {
   }
 }
 
+export function prepareStateForStorage(
+  state: PersistedState,
+  stripDataUrls = false
+): PersistedState {
+  const safeMessages = state.messages.map((m) => {
+    if (!m.attachment) return m;
+    const isBlobUrl = m.attachment.url.startsWith('blob:');
+    const isHeavyDataUrl = stripDataUrls && m.attachment.url.startsWith('data:');
+    if (isBlobUrl || isHeavyDataUrl) {
+      return {
+        ...m,
+        attachment: {
+          ...m.attachment,
+          url: '',
+        },
+      };
+    }
+    return m;
+  });
+  const safeDevices = state.devices.map((d) =>
+    d.voiceSamples
+      ? {
+          ...d,
+          voiceSamples: d.voiceSamples.filter(
+            (s) => s.dataUrl && !s.dataUrl.startsWith('blob:')
+          ),
+        }
+      : d
+  );
+  return {
+    ...state,
+    devices: safeDevices,
+    messages: safeMessages,
+  };
+}
+
 export function saveAppState(state: PersistedState): void {
   if (typeof window === 'undefined') return;
   try {
-    const safeMessages = state.messages.map((m) => {
-      if (m.attachment && m.attachment.url.startsWith('blob:')) {
-        return { ...m, attachment: undefined };
-      }
-      return m;
-    });
-    const safeDevices = state.devices.map((d) =>
-      d.voiceSamples
-        ? {
-            ...d,
-            voiceSamples: d.voiceSamples.filter(
-              (s) => s.dataUrl && !s.dataUrl.startsWith('blob:')
-            ),
-          }
-        : d
+    window.localStorage.setItem(
+      STORAGE_KEY,
+      JSON.stringify(prepareStateForStorage(state, false))
     );
-    const toStore: PersistedState = {
-      ...state,
-      devices: safeDevices,
-      messages: safeMessages,
-    };
-    window.localStorage.setItem(STORAGE_KEY, JSON.stringify(toStore));
   } catch {
-    // Игнорируем переполнение хранилища
+    try {
+      // При переполнении сохраняем всю текстовую историю, таймеры и ссылки localPath без тяжёлых data: URL.
+      window.localStorage.setItem(
+        STORAGE_KEY,
+        JSON.stringify(prepareStateForStorage(state, true))
+      );
+    } catch {
+      // Хранилище полностью недоступно.
+    }
   }
 }
 

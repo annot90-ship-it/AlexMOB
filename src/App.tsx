@@ -55,7 +55,7 @@ import {
 import {
   connectManualNativeWifiPeer,
   consumePendingNativeCallAction,
-  setNativeWifiTrustedPeers,
+  setNativeWifiTrustedPeerMap,
   connectNativeWifiDirectPeer,
   disconnectNativeWifiDirect,
   discoverNativeWifiPeers,
@@ -485,10 +485,10 @@ export function App() {
   }, [state.peers]);
 
   useEffect(() => {
-    setNativeWifiTrustedPeers(
+    setNativeWifiTrustedPeerMap(
       state.peers
-        .filter((peer) => peer.isNativePeer && peer.allowed && peer.pairStatus === 'paired')
-        .map((peer) => peer.id)
+        .filter((peer) => peer.allowed)
+        .map((peer) => ({ id: peer.id, ip: peer.ip }))
     );
   }, [state.peers]);
 
@@ -843,6 +843,22 @@ export function App() {
       }
       if (ev.type === 'file_received') {
         const { info } = ev;
+        const ownAddr = getNativeWifiLocalAddress();
+        const resolvedSenderId = info.senderId
+          ? resolveRemotePeerId({
+              peerId: info.senderId,
+              peerIp: info.peerIp || '',
+              ownDeviceId: activeDevice.id,
+              ownIp: ownAddr?.ip,
+              ownPort: ownAddr?.port,
+            }) ?? info.senderId
+          : `peer-${info.peerIp ?? 'wifi'}`;
+        const matchedPeer = findPeerForIncomingPacket(
+          peersRef.current,
+          resolvedSenderId,
+          info.peerIp
+        );
+        const canonicalSenderId = matchedPeer?.id ?? resolvedSenderId;
         const kind: ChatMessage['kind'] = info.mimeType.startsWith('image/')
           ? 'image'
           : info.mimeType.startsWith('video/')
@@ -854,22 +870,24 @@ export function App() {
         setState((prev) => {
           const existing = prev.messages.find((m) => m.id === info.transferId);
           if (existing) {
+            const alreadyDone = Boolean(existing.attachment?.localPath) || existing.attachment?.transferState === 'done';
+            const nextDone = isDone || alreadyDone;
             return {
               ...prev,
               messages: prev.messages.map((m) =>
                 m.id === info.transferId
                   ? {
                       ...m,
-                      delivered: isDone,
+                      delivered: nextDone,
                       attachment: {
                         name: info.fileName,
                         mimeType: info.mimeType,
                         url: m.attachment?.url ?? '',
-                        sizeBytes: Math.max(0, info.size),
+                        sizeBytes: info.size > 0 ? info.size : (m.attachment?.sizeBytes ?? 0),
                         localPath: info.localPath ?? m.attachment?.localPath,
                         transferId: info.transferId,
-                        transferProgress: isDone ? 100 : (m.attachment?.transferProgress ?? 0),
-                        transferState: isDone ? 'done' : 'receiving',
+                        transferProgress: nextDone ? 100 : (m.attachment?.transferProgress ?? 0),
+                        transferState: nextDone ? 'done' : 'receiving',
                       },
                     }
                   : m
@@ -878,7 +896,7 @@ export function App() {
           }
           const msg: ChatMessage = {
             id: info.transferId,
-            fromDeviceId: info.senderId || `peer-${info.peerIp ?? 'wifi'}`,
+            fromDeviceId: canonicalSenderId,
             toDeviceId: activeDevice.id,
             kind,
             rawText: `Файл: ${info.fileName}`,
@@ -901,6 +919,25 @@ export function App() {
           };
           return { ...prev, messages: [...prev.messages, msg] };
         });
+        if (isDone) {
+          if (settingsRef.current.speakerEnabled) {
+            playIncomingMessageChime();
+          }
+          const senderTitle = matchedPeer
+            ? formatCallSpeakerName(matchedPeer)
+            : info.senderName || 'Собеседник';
+          const viewingThisThread =
+            isNativeAppInForeground() &&
+            activeTabRef.current === 'chat' &&
+            openChatThreadIdRef.current === canonicalSenderId;
+          if (!viewingThisThread) {
+            showNativeChatNotification(
+              senderTitle,
+              `Получен файл: ${info.fileName}`,
+              canonicalSenderId
+            );
+          }
+        }
         return;
       }
       if (ev.type === 'file_sent') {
@@ -2022,7 +2059,21 @@ export function App() {
       const target = state.peers.find((d) => d.id === peerId);
       if (!target || !target.allowed) return;
       const { bundle, json } = await buildPublicLibraryBundle();
-      const msgId = `msg-lib-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+      const hasNetworkPeer = Boolean(target.ip && target.port && isNativeWifiAvailable());
+      const pkt = hasNetworkPeer
+        ? wrapWifiPacket(
+            'library_share',
+            activeDevice.id,
+            activeDevice.ownerName.trim() || activeDevice.assistantName,
+            {
+              bundleJson: json,
+              entryCount: bundle.entryCount,
+            }
+          )
+        : null;
+      const msgId = pkt?.packetId ?? `msg-lib-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+      const serialized = pkt ? JSON.stringify(pkt) : '';
+      const tooLarge = Boolean(pkt && serialized.length > 7_500_000);
       const msg: ChatMessage = {
         id: msgId,
         fromDeviceId: activeDevice.id,
@@ -2032,7 +2083,10 @@ export function App() {
         spokenText: `Отправил общую библиотеку знаний (${bundle.entryCount} записей).`,
         politeness: 'polite',
         timestamp: Date.now(),
-        delivered: !target.ip,
+        delivered: !hasNetworkPeer,
+        deliveryError: tooLarge
+          ? 'Библиотека слишком большая для отправки одним пакетом по Wi-Fi.'
+          : undefined,
         announced: false,
         protocolVersion: ALEX_WIFI_PROTOCOL_VERSION,
         libraryShare: {
@@ -2048,22 +2102,15 @@ export function App() {
       }));
       seenIncomingIdsRef.current.add(msgId);
 
-      if (target.ip && target.port && isNativeWifiAvailable()) {
-        const pkt = wrapWifiPacket(
-          'library_share',
-          activeDevice.id,
-          activeDevice.ownerName.trim() || activeDevice.assistantName,
-          {
-            bundleJson: json,
-            entryCount: bundle.entryCount,
-          }
-        );
-        const sent = sendNativeWifiPacket(target.ip, target.port, JSON.stringify(pkt));
-        if (sent) {
+      if (hasNetworkPeer && target.ip && target.port && pkt && !tooLarge) {
+        const started = sendNativeWifiPacket(target.ip, target.port, serialized);
+        if (!started) {
           setState((prev) => ({
             ...prev,
             messages: prev.messages.map((m) =>
-              m.id === msgId ? { ...m, delivered: true } : m
+              m.id === msgId
+                ? { ...m, delivered: false, deliveryError: 'Нет активного Wi-Fi соединения' }
+                : m
             ),
           }));
         }

@@ -47,6 +47,7 @@ import androidx.core.content.FileProvider;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
+import java.io.BufferedInputStream;
 import java.io.BufferedOutputStream;
 import java.io.BufferedReader;
 import java.io.BufferedWriter;
@@ -75,6 +76,7 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Enumeration;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
@@ -135,6 +137,7 @@ public final class AlexNativeWifiBridge {
     private final Runnable discoveryResetRunnable = () -> activeDiscovery.set(false);
     private final Set<String> resolvingServices = ConcurrentHashMap.newKeySet();
     private final Set<String> trustedPeerIds = ConcurrentHashMap.newKeySet();
+    private final Map<String, String> trustedPeerIps = new ConcurrentHashMap<>();
 
     private NsdManager nsdManager;
     private NsdManager.RegistrationListener registrationListener;
@@ -528,6 +531,29 @@ public final class AlexNativeWifiBridge {
             }
         } catch (Throwable t) {
             Log.w(TAG, "Не удалось обновить список подтверждённых Wi-Fi устройств", t);
+        }
+    }
+
+    @JavascriptInterface
+    public void setTrustedPeerMap(String peersJson) {
+        trustedPeerIds.clear();
+        trustedPeerIps.clear();
+        try {
+            JSONArray arr = new JSONArray(peersJson);
+            for (int i = 0; i < arr.length(); i++) {
+                JSONObject obj = arr.optJSONObject(i);
+                if (obj == null) continue;
+                String id = obj.optString("id", "").trim();
+                String ip = obj.optString("ip", "").trim();
+                if (!id.isEmpty()) {
+                    trustedPeerIds.add(id);
+                    if (!ip.isEmpty()) {
+                        trustedPeerIps.put(id, ip);
+                    }
+                }
+            }
+        } catch (Throwable t) {
+            Log.w(TAG, "Не удалось обновить карту подтверждённых Wi-Fi устройств", t);
         }
     }
 
@@ -1031,13 +1057,29 @@ public final class AlexNativeWifiBridge {
             } catch (Throwable ignored) {
             }
 
-            // Ждём короткое подтверждение от получателя.
+            // Ждём подтверждение от получателя: отказ/ошибка НЕ должны проглатываться!
+            String ack = null;
             try {
-                String ack = readRawLineUtf8(socket.getInputStream(), 4096);
-                if (ack != null && ack.contains("\"error\"")) {
+                BufferedInputStream ackIn = new BufferedInputStream(socket.getInputStream(), 4096);
+                ack = readRawLineUtf8(ackIn, 4096);
+            } catch (Throwable readErr) {
+                throw new IllegalStateException("Нет подтверждения приёма файла от получателя");
+            }
+            if (ack == null || ack.trim().isEmpty()) {
+                throw new IllegalStateException("Получатель закрыл соединение до подтверждения файла");
+            }
+            try {
+                JSONObject ackObj = new JSONObject(ack.trim());
+                if (!ackObj.optBoolean("ok", true) || ackObj.has("error")) {
+                    String reason = ackObj.optString("error", "Получатель отклонил файл");
+                    throw new IllegalStateException(reason);
+                }
+            } catch (IllegalStateException rejectErr) {
+                throw rejectErr;
+            } catch (Throwable ignored) {
+                if (ack.contains("\"error\"") || ack.contains("\"ok\":false")) {
                     throw new IllegalStateException("Получатель отклонил файл");
                 }
-            } catch (Throwable ignored) {
             }
 
             emitFileProgress(transferId, "send", transferred, totalSize >= 0 ? totalSize : transferred, "done", null, target.ip);
@@ -1168,9 +1210,9 @@ public final class AlexNativeWifiBridge {
             if (remote != null) {
                 remoteIp = remote.getHostAddress() != null ? remote.getHostAddress() : "";
             }
-            // Важно: читаем первую строку напрямую из сырого InputStream без BufferedReader,
-            // чтобы не "съесть" первые бинарные байты файла при потоковой передаче ALEXFILE.
-            InputStream rawIn = socket.getInputStream();
+            // Важно: используем один BufferedInputStream и для первой строки, и для потока ALEXFILE,
+            // чтобы не терять байты и не читать пакеты по одному байту за системный вызов.
+            InputStream rawIn = new BufferedInputStream(socket.getInputStream(), STREAM_BUFFER_BYTES);
             String firstLine = readRawLineUtf8(rawIn, MAX_LINE_BYTES);
             if (firstLine == null || firstLine.trim().isEmpty()) {
                 return;
@@ -1244,7 +1286,9 @@ public final class AlexNativeWifiBridge {
             String mimeType = meta.optString("mimeType", "application/octet-stream");
             expectedSize = meta.optLong("size", -1L);
             String senderId = meta.optString("senderId", "peer-" + remoteIp);
-            if (!trustedPeerIds.contains(senderId)) {
+            String expectedIp = trustedPeerIps.get(senderId);
+            boolean ipMatches = expectedIp == null || expectedIp.isEmpty() || expectedIp.equals(remoteIp);
+            if (!trustedPeerIds.contains(senderId) || !ipMatches) {
                 throw new IllegalStateException("Файл отклонён: устройство не подтверждено владельцем.");
             }
             String senderName = meta.optString("senderName", "Устройство");

@@ -1014,3 +1014,19 @@
      - `handleStartCall`, `handleAcceptCall`, `handleDeclineCall` и `handleEndCall` используют `activeCallRef.current` / `peersRef.current`, сразу гасят TTS при подключении, фильтруют пакеты по `callId` (`shouldAcceptCallControlPacket`) и повторяют отправку `call_answer` / `call_end` через `450–650 мс`.
   4. **Версия и тесты:** версия обновлена до **`0.20.9`** (`package.json`, `src/utils/wifiProtocol.ts`, `src/utils/wifiProtocol.test.ts`), добавлены 3 новых теста в `src/utils/wifiRtc.test.ts`.
 - **Проверки и честные ограничения:** пройдены **29/29** unit-тестов, проверка баланса Java-скобок (`0/0/0`) на `MainActivity.java`, `AlexNativeWifiBridge.java` и `AlexAccessibilityService.java`, проверка 24 `@JavascriptInterface` методов (0 дубликатов), `vite build` и `tsc --noEmit`. Компиляция APK через Gradle/GitHub Actions и живой тест на двух Redmi Note 8T (баннер поверх других приложений, шторка, звук, фронтальная камера, PiP и синхронный отбой) невозможны в этом веб-контейнере и требуют проверки после отправки на GitHub.
+
+## Версия 0.20.10 — исправления по итогам глубокой проверки репозитория и передачи файлов по Wi-Fi (2026-12-27)
+
+- **Что исправлено:**
+  1. **Передача файлов `ALEXFILE` (`android-native/AlexNativeWifiBridge.java`, `src/utils/nativeWifi.ts`, `src/App.tsx`):**
+     - В `streamFileUriToPeer()` отказ получателя или обрыв до подтверждения больше не проглатываются пустым `catch` — отправитель получает реальную ошибку вместо ложного `100% / отправлено`.
+     - В `handleIncomingSocket()` подключён общий `BufferedInputStream` (`64 КБ`) для первой строки и потока `ALEXFILE` (устранено чтение по 1 байту без потери байтов файла).
+     - Добавлены `setTrustedPeerMap` / `trustedPeerIps` для проверки совпадения IP при приёме `ALEXFILE`, а доверенный список в `App.tsx` синхронизирован с правилом чата (`peer.allowed`).
+     - В `file_received` добавлены `resolveRemotePeerId` / `findPeerForIncomingPacket`, защита от отката `done` → `receiving`, звуковой сигнал и уведомление в фоне.
+  2. **Отправка общей библиотеки (`src/App.tsx`):** `handleShareLibraryInChat()` использует `pkt.packetId` для реального `packet_result` (убран оптимистичный `delivered: true`) и ограничивает размер пакета (`7.5 МБ`).
+  3. **Java-мост отклика, `localStorage` и CI (`android-native/AlexNativeWakeBridge.java`, `src/utils/storage.ts`, `src/utils/storage.test.ts`, `.github/workflows/build.yml`):**
+     - Убрана дублирующая перегрузка `@JavascriptInterface configure` (5 аргументов) в `AlexNativeWakeBridge.java`.
+     - Добавлена `prepareStateForStorage()`: сохранение метаданных/ссылки `localPath` при очистке временных `blob:`-URL и резервное сохранение без тяжёлых `data:`-URL при переполнении `localStorage`.
+     - В `.github/workflows/build.yml` добавлен шаг запуска `src/utils/*.test.ts`.
+  4. **Версия и тесты:** обновлена до **`0.20.10`** (`package.json`, `src/utils/wifiProtocol.ts`, `src/utils/wifiProtocol.test.ts`), добавлен `src/utils/storage.test.ts`.
+- **Проверки и честные ограничения:** пройдены **31/31** unit-тестов, проверка всех 11 Java-файлов (`0/0/0`, `@Override` visibility, 0 дублей `@JavascriptInterface`), `vite build` и `tsc --noEmit`. Реальная сборка APK через GitHub Actions и живой обмен файлами между двумя Redmi Note 8T требуют проверки после отправки `0.20.10` в GitHub.

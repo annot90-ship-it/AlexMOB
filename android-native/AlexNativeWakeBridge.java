@@ -89,7 +89,6 @@ public final class AlexNativeWakeBridge {
         return activity != null ? AlexWakeWordService.getCustomCommandsJson(activity) : "[]";
     }
 
-    @JavascriptInterface
     public boolean configure(boolean enabled, String wakeWord, boolean chargingOnly, String voiceId, float voiceVolume) {
         Activity activity = activityRef.get();
         if (activity == null) return false;

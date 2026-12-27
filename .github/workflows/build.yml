@@ -27,6 +27,9 @@ jobs:
       - name: Проверка типов TypeScript
         run: npm run lint
 
+      - name: Запуск модульных тестов
+        run: npx --yes tsx --test src/utils/*.test.ts
+
       - name: Сборка веб-версии
         run: npm run build
 
