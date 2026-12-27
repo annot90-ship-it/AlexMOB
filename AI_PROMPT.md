@@ -1341,3 +1341,5 @@ Workflow `.github/workflows/build-golden-dialogue-library.yml` скачивае�
 
 - Плавающий баннер входящего звонка вызывается из `updateCallNotificationState` для всех неактивных состояний Activity (свёрнутое приложение и закрытое окно); при активном Activity показывается обычный экран звонка.
 - В `.github/workflows/build.yml` добавлена concurrency-группа по workflow/ref с `cancel-in-progress: true`, поскольку параллельные запуски вызвали Maven Central HTTP 429. Окончательно проверять последний run после последнего документационного коммита.
+
+- **Сборка приложения:** GitHub Actions run #302 успешно завершился. TypeScript, тесты, web build и Android release APK — success. Готовый артефакт `AlexMOB-v0.20.20-b302`, artifact ID `17997311550`, run URL: `https://github.com/annot90-ship-it/AlexMOB/actions/runs/52162044452`. APK собран из `37319c2f9ab2c2fde2826ffc05d79ee42ea0be92`; после этого менялись только workflow concurrency и документация, не исходники приложения. Физические тесты двух телефонов остаются обязательными.
