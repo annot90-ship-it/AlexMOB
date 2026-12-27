@@ -72,6 +72,7 @@ import {
   startNativeWifiServer,
   stopNativeWifiServer,
   subscribeNativeWifiEvents,
+  updateNativeCallNotification,
   type WifiP2pPeerInfo,
   type WifiPeerDiscovered,
 } from './utils/nativeWifi';
@@ -189,6 +190,39 @@ function playIncomingMessageChime(): void {
   }
 }
 
+function playCallEndTone(): void {
+  try {
+    const AudioCtx =
+      window.AudioContext ||
+      (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+    if (!AudioCtx) return;
+    const ctx = new AudioCtx();
+    const now = ctx.currentTime;
+    const notes = [
+      { freq: 520, start: 0, dur: 0.14 },
+      { freq: 380, start: 0.18, dur: 0.18 },
+    ];
+    for (const note of notes) {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(note.freq, now + note.start);
+      gain.gain.setValueAtTime(0.001, now + note.start);
+      gain.gain.exponentialRampToValueAtTime(0.22, now + note.start + 0.015);
+      gain.gain.exponentialRampToValueAtTime(0.001, now + note.start + note.dur);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(now + note.start);
+      osc.stop(now + note.start + note.dur + 0.02);
+    }
+    window.setTimeout(() => {
+      void ctx.close().catch(() => {});
+    }, 650);
+  } catch {
+    // Web Audio может быть недоступен в фоновом режиме.
+  }
+}
+
 export function App() {
   const [state, setState] = useState<PersistedState>(() => {
     const loaded = ensureUniqueDeviceIds(loadAppState());
@@ -251,8 +285,15 @@ export function App() {
   const [rtcConnectionState, setRtcConnectionState] =
     useState<RTCPeerConnectionState | null>(null);
   const [callMediaError, setCallMediaError] = useState<string | null>(null);
+  const [inPipMode, setInPipMode] = useState(false);
   const rtcSessionRef = useRef<LocalWifiRtcSession | null>(null);
   const activeCallRef = useRef<ActiveCall | null>(null);
+  const localWifiAddressRef = useRef<{ ip: string; port: number } | null>(null);
+  const handleEndCallRef = useRef<(() => void) | null>(null);
+
+  useEffect(() => {
+    localWifiAddressRef.current = localWifiAddress;
+  }, [localWifiAddress]);
   const activeTabRef = useRef<TabId>(activeTab);
   const openChatThreadIdRef = useRef<string | null>(null);
   const wifiObjectUrlsRef = useRef<Set<string>>(new Set());
@@ -917,6 +958,14 @@ export function App() {
         }
         return;
       }
+      if (ev.type === 'pip_mode') {
+        setInPipMode(ev.inPip);
+        return;
+      }
+      if (ev.type === 'end_call') {
+        handleEndCallRef.current?.();
+        return;
+      }
       if (ev.type === 'packet_result') {
         setState((prev) => ({
           ...prev,
@@ -1462,6 +1511,8 @@ export function App() {
                 onConnectionStateChange: (st) => setRtcConnectionState(st),
                 onError: (err) => setCallMediaError(err),
                 waitBeforeAudioCaptureMs: 320,
+                localIp: localWifiAddressRef.current?.ip,
+                remoteIp: peer.ip,
               });
               rtcSessionRef.current = session;
               session.setMicMuted(callNow.micMuted);
@@ -1473,6 +1524,7 @@ export function App() {
             setCallMediaError(null);
             setRtcConnectionState(null);
             setActiveCall(null);
+            if (settingsRef.current.speakerEnabled) playCallEndTone();
             speakForDevice(activeDevice, `${peerSpeakerName} отклонил звонок: ${reason}.`);
           }
           return;
@@ -1485,9 +1537,11 @@ export function App() {
           setRemoteStream(null);
           setRtcConnectionState(null);
           setCallMediaError(null);
+          setInPipMode(false);
           setNativeMediaActive(false);
           setActiveCall(null);
           stopSpeaking();
+          if (settingsRef.current.speakerEnabled) playCallEndTone();
           return;
         }
 
@@ -1512,6 +1566,8 @@ export function App() {
               onConnectionStateChange: (st) => setRtcConnectionState(st),
               onError: (err) => setCallMediaError(err),
               waitBeforeAudioCaptureMs: 320,
+              localIp: localWifiAddressRef.current?.ip,
+              remoteIp: ev.fromIp || peer.ip,
             });
             const callNow = activeCallRef.current;
             if (callNow) {
@@ -1520,7 +1576,8 @@ export function App() {
           }
           void rtcSessionRef.current?.handleSignal(
             signal,
-            activeCallRef.current?.cameraFacing ?? 'user'
+            activeCallRef.current?.cameraFacing ?? 'user',
+            ev.fromIp || peer?.ip
           );
         }
       }
@@ -2163,8 +2220,10 @@ export function App() {
       setRemoteStream(null);
       setRtcConnectionState(null);
       setCallMediaError(null);
+      setInPipMode(false);
       setNativeMediaActive(false);
       setActiveCall(null);
+      if (settingsRef.current.speakerEnabled) playCallEndTone();
     },
     [activeCall, activeDevice, state.peers, speakForDevice]
   );
@@ -2213,10 +2272,45 @@ export function App() {
     setRemoteStream(null);
     setRtcConnectionState(null);
     setCallMediaError(null);
+    setInPipMode(false);
     setNativeMediaActive(false);
     setActiveCall(null);
     stopSpeaking();
+    if (settingsRef.current.speakerEnabled) playCallEndTone();
   }, [activeCall, state.peers, activeDevice.id, activeDevice.assistantName]);
+
+  useEffect(() => {
+    handleEndCallRef.current = handleEndCall;
+  }, [handleEndCall]);
+
+  useEffect(() => {
+    if (!activeCall) {
+      updateNativeCallNotification(false, '', '', false, '');
+      setInPipMode(false);
+      return;
+    }
+    const peerId =
+      activeCall.fromDeviceId === activeDevice.id
+        ? activeCall.toDeviceId
+        : activeCall.fromDeviceId;
+    const peer = state.peers.find((d) => d.id === peerId);
+    const peerLabel = peer ? formatCallSpeakerName(peer) : 'Собеседник';
+    const statusText =
+      activeCall.status === 'connected'
+        ? activeCall.videoEnabled
+          ? 'Идёт видеозвонок — нажмите, чтобы вернуться'
+          : 'Идёт аудиозвонок — нажмите, чтобы вернуться'
+        : activeCall.status === 'outgoing'
+          ? 'Исходящий вызов…'
+          : 'Входящий вызов…';
+    updateNativeCallNotification(
+      true,
+      peerLabel,
+      statusText,
+      activeCall.type === 'video' || activeCall.videoEnabled,
+      peerId
+    );
+  }, [activeCall, activeDevice.id, state.peers]);
 
   useEffect(() => {
     handleSendMessageRef.current = (toDeviceId, rawText, politeness) => {
@@ -4123,6 +4217,7 @@ export function App() {
               callNow.cameraFacing
             );
           }}
+          inPipMode={inPipMode}
         />
       )}
     </div>

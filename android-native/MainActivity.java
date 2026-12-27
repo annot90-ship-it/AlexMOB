@@ -1,18 +1,25 @@
 package com.alexmob.assistant;
 
 import android.app.KeyguardManager;
+import android.app.PictureInPictureParams;
 import android.content.Context;
 import android.content.Intent;
 import android.content.ComponentCallbacks2;
+import android.content.pm.PackageManager;
+import android.content.res.Configuration;
 import android.os.Build;
 import android.os.Bundle;
+import android.util.Rational;
 import android.view.WindowManager;
 import com.getcapacitor.BridgeActivity;
 
 public class MainActivity extends BridgeActivity {
     public static final String EXTRA_OPEN_CHAT_PEER_ID = "alex_open_chat_peer_id";
+    public static final String ACTION_END_CALL = "com.alexmob.assistant.ACTION_END_CALL";
     private static volatile boolean activityAlive = false;
     private static volatile boolean activityResumed = false;
+    private volatile boolean callActive = false;
+    private volatile boolean callIsVideo = false;
     private AlexNativeTtsBridge ttsBridge;
 
     public static boolean isActivityAlive() {
@@ -21,6 +28,11 @@ public class MainActivity extends BridgeActivity {
 
     public static boolean isActivityResumed() {
         return activityResumed;
+    }
+
+    public void setCallActive(boolean active, boolean isVideo) {
+        this.callActive = active;
+        this.callIsVideo = isVideo;
     }
     private AlexNativeSpeechBridge speechBridge;
     private AlexNativeAppsBridge appsBridge;
@@ -78,6 +90,32 @@ public class MainActivity extends BridgeActivity {
     }
 
     @Override
+    protected void onUserLeaveHint() {
+        super.onUserLeaveHint();
+        if (!callActive) return;
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
+                && getPackageManager().hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)) {
+            try {
+                Rational aspect = callIsVideo ? new Rational(9, 16) : new Rational(4, 3);
+                PictureInPictureParams params = new PictureInPictureParams.Builder()
+                        .setAspectRatio(aspect)
+                        .build();
+                enterPictureInPictureMode(params);
+            } catch (Throwable ignored) {
+                // На части прошивок PiP может быть выключен пользователем — остаётся уведомление.
+            }
+        }
+    }
+
+    @Override
+    public void onPictureInPictureModeChanged(boolean isInPictureInPictureMode, Configuration newConfig) {
+        super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig);
+        if (wifiBridge != null) {
+            wifiBridge.dispatchPipMode(isInPictureInPictureMode);
+        }
+    }
+
+    @Override
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
         activityAlive = true;
@@ -89,6 +127,17 @@ public class MainActivity extends BridgeActivity {
 
     private void handleWakeIntent(Intent intent) {
         if (intent == null) return;
+        if (ACTION_END_CALL.equals(intent.getAction())) {
+            intent.setAction(null);
+            getWindow().getDecorView().postDelayed(
+                    () -> {
+                        if (wifiBridge != null) {
+                            wifiBridge.dispatchEndCallFromNotification();
+                        }
+                    },
+                    250L
+            );
+        }
         String openChatPeerId = intent.getStringExtra(EXTRA_OPEN_CHAT_PEER_ID);
         if (openChatPeerId != null && !openChatPeerId.trim().isEmpty()) {
             intent.removeExtra(EXTRA_OPEN_CHAT_PEER_ID);

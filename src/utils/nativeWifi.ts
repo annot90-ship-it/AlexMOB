@@ -55,6 +55,8 @@ export type NativeWifiEvent =
   | { type: 'packet'; rawJson: string; fromIp: string }
   | { type: 'packet_result'; packetId: string; ok: boolean; error?: string; peerIp: string }
   | { type: 'open_chat'; peerId: string }
+  | { type: 'pip_mode'; inPip: boolean }
+  | { type: 'end_call' }
   | { type: 'file_send_start'; info: WifiFileTransferInfo }
   | { type: 'file_progress'; progress: WifiFileProgressInfo }
   | { type: 'file_sent'; info: WifiFileTransferInfo }
@@ -67,6 +69,13 @@ interface NativeWifiBridge {
   isAppInForeground?: () => boolean;
   setMediaActive?: (active: boolean) => void;
   showIncomingNotification?: (title: string, body: string, peerId: string) => void;
+  updateCallNotification?: (
+    active: boolean,
+    peerTitle: string,
+    statusText: string,
+    isVideo: boolean,
+    peerId: string
+  ) => void;
   getLocalIp?: () => string;
   getServerPort?: () => number;
   startServerAndAdvertise?: (deviceJson: string) => boolean;
@@ -129,6 +138,20 @@ export function showNativeChatNotification(title: string, body: string, peerId: 
     getNativeWifiBridge()?.showIncomingNotification?.(title, body, peerId);
   } catch {
     // В браузере нативные уведомления недоступны.
+  }
+}
+
+export function updateNativeCallNotification(
+  active: boolean,
+  peerTitle: string,
+  statusText: string,
+  isVideo: boolean,
+  peerId: string
+): void {
+  try {
+    getNativeWifiBridge()?.updateCallNotification?.(active, peerTitle, statusText, isVideo, peerId);
+  } catch {
+    // В браузере системный PiP / уведомление звонка недоступны.
   }
 }
 
@@ -408,6 +431,10 @@ export function subscribeNativeWifiEvents(
         }
       } else if (type === 'open_chat' && payloadJson) {
         listener({ type: 'open_chat', peerId: payloadJson });
+      } else if (type === 'pip_mode') {
+        listener({ type: 'pip_mode', inPip: payloadJson === 'true' });
+      } else if (type === 'end_call') {
+        listener({ type: 'end_call' });
       } else if (
         (type === 'file_send_start' || type === 'file_sent' || type === 'file_received') &&
         payloadJson

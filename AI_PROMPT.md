@@ -1118,3 +1118,15 @@ Workflow `.github/workflows/build-golden-dialogue-library.yml` скачивае�
   - Переворот камеры останавливает текущий трек перед открытием нового (`160 мс`), подбирает модуль через `enumerateDevices()` (`deviceId`) и подменяет поток через `replaceTrack()`.
 - **Версия:** `0.20.7` (`package.json`, `src/utils/wifiProtocol.ts`, `src/utils/wifiProtocol.test.ts`).
 - **Проверки:** 23/23 unit-тестов, `vite build`, `tsc --noEmit`, Playwright (`390×844`, 0 ошибок). Проверить живые WebRTC-звонки и переворот камеры на двух Android-телефонах после пересборки APK `0.20.7`.
+
+## Текущее состояние и точка продолжения — версия 0.20.8 (2026-12-27)
+
+- **WebRTC (`src/utils/wifiRtc.ts`, `android-native/AlexNativeWifiBridge.java`, `src/App.tsx`):**
+  - Добавлены `isValidIpv4`, `replaceMdnsInCandidate`, `replaceMdnsInSdp`: скрытые `*.local` (mDNS) адреса в исходящих/входящих SDP и ICE-кандидатах заменяются на реальные Wi-Fi IP (`localWifiAddress.ip` и TCP `fromIp`).
+  - Добавлен однопоточный `signalExecutor` для строгой FIFO-очереди пакетов `call_*` (`offer` → `answer` → `ice` → `call_end`).
+- **Звук завершения звонка (`src/App.tsx`):** `playCallEndTone()` (520 Гц → 380 Гц) звучит на обоих телефонах (`handleEndCall`, входящий `call_end`, отклонение).
+- **Системный PiP и уведомление звонка (`android-native/MainActivity.java`, `android-native/AlexNativeWifiBridge.java`, `.github/workflows/build.yml`, `src/utils/nativeWifi.ts`, `src/components/CallOverlay.tsx`, `src/App.tsx`):**
+  - `android:supportsPictureInPicture="true"` и `smallestScreenSize|screenLayout` патчатся в `AndroidManifest.xml` при сборке APK.
+  - При выходе на рабочий стол во время звонка `onUserLeaveHint()` переводит приложение в Android PiP (`pip_mode` → компактная карточка с видео/именем/таймером), плюс активно постоянное уведомление `alex_ongoing_call` с кнопкой «Завершить» (`ACTION_END_CALL` → `end_call`).
+- **Версия:** `0.20.8` (`package.json`, `src/utils/wifiProtocol.ts`, `src/utils/wifiProtocol.test.ts`).
+- **Проверки:** 26/26 unit-тестов (включая `src/utils/wifiRtc.test.ts`), лексер Java-скобок (`0/0/0`), тест патча манифеста, `vite build`, `tsc --noEmit`, Playwright (`390×844`). Проверить живой звук/видео, отбой и PiP-окно на двух телефонах после пересборки APK `0.20.8`.

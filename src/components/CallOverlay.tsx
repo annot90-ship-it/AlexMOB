@@ -32,6 +32,7 @@ interface CallOverlayProps {
   onToggleCameraFacing: () => void; // фронтальная <-> тыловая камера
   onToggleVideo: () => void;
   onRetryConnection?: () => void;
+  inPipMode?: boolean;
 }
 
 const DECLINE_REASONS = [
@@ -64,6 +65,7 @@ export function CallOverlay({
   onToggleCameraFacing,
   onToggleVideo,
   onRetryConnection,
+  inPipMode = false,
 }: CallOverlayProps) {
   const [elapsedSec, setElapsedSec] = useState(0);
   const [reason, setReason] = useState(DECLINE_REASONS[0]);
@@ -216,6 +218,78 @@ export function CallOverlay({
   };
 
   const callTypeLabel = call.type === 'video' ? 'Видеозвонок' : 'Аудиозвонок';
+
+  // Компактное плавающее окно Android «Картинка в картинке» (как в Telegram)
+  if (inPipMode) {
+    const pipPeerLabel = call.fromDeviceId === caller.id ? calleeLabel : callerLabel;
+    const pipStatus = isConnected
+      ? formatDuration(elapsedSec)
+      : isOutgoing
+        ? 'Звоню…'
+        : 'Входящий…';
+    return (
+      <div
+        className="fixed inset-0 z-50 overflow-hidden bg-[#071426] text-white"
+        role="dialog"
+        aria-modal="true"
+        aria-label={`${callTypeLabel} в мини-окне`}
+      >
+        <audio
+          ref={remoteAudioRef}
+          autoPlay
+          playsInline
+          className="pointer-events-none fixed h-px w-px opacity-0"
+        />
+        {showVideo && hasRemoteVideo ? (
+          <>
+            {!remoteVideoReady && (
+              <div className="absolute inset-0 flex items-center justify-center bg-[#071426]">
+                <RobotMascot size="md" />
+              </div>
+            )}
+            <video
+              ref={remoteVideoRef}
+              autoPlay
+              muted
+              playsInline
+              poster={TRANSPARENT_POSTER}
+              disablePictureInPicture
+              onLoadedData={() => setRemoteVideoReady(true)}
+              onPlaying={() => setRemoteVideoReady(true)}
+              className={`absolute inset-0 h-full w-full object-cover ${
+                remoteVideoReady ? 'opacity-100' : 'opacity-0'
+              }`}
+            />
+          </>
+        ) : showVideo && hasLocalVideo ? (
+          <video
+            ref={localVideoRef}
+            autoPlay
+            muted
+            playsInline
+            poster={TRANSPARENT_POSTER}
+            disablePictureInPicture
+            className={`absolute inset-0 h-full w-full object-cover ${isFrontCamera ? 'scale-x-[-1]' : ''}`}
+          />
+        ) : (
+          <div
+            className="absolute inset-0 flex flex-col items-center justify-center px-2 text-center"
+            style={{
+              background: 'linear-gradient(180deg, #4da3ff 0%, #1d7fff 52%, #0058d6 100%)',
+            }}
+          >
+            <RobotMascot size="sm" />
+          </div>
+        )}
+        <div className="pointer-events-none absolute right-0 bottom-0 left-0 bg-gradient-to-t from-black/80 via-black/45 to-transparent px-2.5 pt-6 pb-2 text-center">
+          <p className="truncate text-xs font-bold leading-tight text-white">{pipPeerLabel}</p>
+          <p className="font-mono text-[10px] font-medium text-white/90 tabular-nums">
+            {pipStatus}
+          </p>
+        </div>
+      </div>
+    );
+  }
 
   // Исходящий вызов: «Звоню…» и одна кнопка «Завершить»
   if (!isConnected && isOutgoing) {

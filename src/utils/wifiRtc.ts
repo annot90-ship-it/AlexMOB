@@ -16,6 +16,47 @@ export interface LocalWifiRtcCallbacks {
   onConnectionStateChange?: (state: RTCPeerConnectionState) => void;
   onError?: (message: string) => void;
   waitBeforeAudioCaptureMs?: number;
+  localIp?: string;
+  remoteIp?: string;
+}
+
+const IPV4_REGEX = /^(?:\d{1,3}\.){3}\d{1,3}$/;
+const MDNS_HOST_REGEX = /[a-z0-9-]+\.local\b/gi;
+
+export function isValidIpv4(ip?: string): boolean {
+  const clean = (ip ?? '').trim();
+  if (!IPV4_REGEX.test(clean)) return false;
+  return clean.split('.').every((part) => {
+    const n = Number(part);
+    return Number.isInteger(n) && n >= 0 && n <= 255;
+  });
+}
+
+/**
+ * Подменяет скрытые Chromium mDNS-адреса (`xxxx.local`) на реальный IPv4 в Wi-Fi сети,
+ * чтобы два Android WebView находили друг друга напрямую без интернета и STUN.
+ */
+export function replaceMdnsInCandidate(candidate: string, realIp?: string): string {
+  const ip = (realIp ?? '').trim();
+  if (!candidate || !isValidIpv4(ip)) return candidate;
+  return candidate.replace(MDNS_HOST_REGEX, ip);
+}
+
+/**
+ * Подменяет `*.local` в строках `a=candidate:` и `c=IN IP4` внутри SDP offer/answer.
+ */
+export function replaceMdnsInSdp(sdp: string, realIp?: string): string {
+  const ip = (realIp ?? '').trim();
+  if (!sdp || !isValidIpv4(ip)) return sdp;
+  return sdp
+    .split(/\r?\n/)
+    .map((line) => {
+      if (line.startsWith('a=candidate:') || line.startsWith('c=IN IP4 ')) {
+        return line.replace(MDNS_HOST_REGEX, ip);
+      }
+      return line;
+    })
+    .join('\r\n');
 }
 
 export function isWebRtcAvailable(): boolean {
@@ -106,10 +147,14 @@ export class LocalWifiRtcSession {
     const pc = new RTCPeerConnection({ iceServers: [] });
     pc.onicecandidate = (ev) => {
       if (ev.candidate && !this.closed) {
+        const raw = ev.candidate.toJSON();
+        const patchedCandidate = raw.candidate
+          ? replaceMdnsInCandidate(raw.candidate, this.callbacks.localIp)
+          : raw.candidate;
         this.callbacks.onSignal({
           callId: this.callId,
           signalType: 'ice',
-          candidate: ev.candidate.toJSON(),
+          candidate: { ...raw, candidate: patchedCandidate },
         });
       }
     };
@@ -269,7 +314,7 @@ export class LocalWifiRtcSession {
         this.callbacks.onSignal({
           callId: this.callId,
           signalType: 'offer',
-          sdp: offer.sdp,
+          sdp: replaceMdnsInSdp(offer.sdp, this.callbacks.localIp),
           hasVideo: includeVideo || (this.localStream?.getVideoTracks().length ?? 0) > 0,
         });
       }
@@ -289,9 +334,11 @@ export class LocalWifiRtcSession {
 
   async handleSignal(
     signal: RtcSignalPayload,
-    facingMode: 'user' | 'environment' = 'user'
+    facingMode: 'user' | 'environment' = 'user',
+    fromIp?: string
   ): Promise<void> {
     if (this.closed) return;
+    const remoteIp = isValidIpv4(fromIp) ? fromIp : this.callbacks.remoteIp;
     const pc = this.ensurePeerConnection();
 
     if (signal.signalType === 'offer') {
@@ -299,8 +346,9 @@ export class LocalWifiRtcSession {
         if (pc.signalingState !== 'stable') {
           await pc.setLocalDescription({ type: 'rollback' });
         }
-        await pc.setRemoteDescription({ type: 'offer', sdp: signal.sdp });
-        await this.flushCandidates();
+        const safeSdp = replaceMdnsInSdp(signal.sdp, remoteIp);
+        await pc.setRemoteDescription({ type: 'offer', sdp: safeSdp });
+        await this.flushCandidates(remoteIp);
         if (
           !this.localStream ||
           this.localStream.getAudioTracks().length === 0 ||
@@ -315,7 +363,7 @@ export class LocalWifiRtcSession {
           this.callbacks.onSignal({
             callId: this.callId,
             signalType: 'answer',
-            sdp: answer.sdp,
+            sdp: replaceMdnsInSdp(answer.sdp, this.callbacks.localIp),
           });
         }
       } catch {
@@ -327,8 +375,9 @@ export class LocalWifiRtcSession {
     if (signal.signalType === 'answer') {
       try {
         if (pc.signalingState === 'have-local-offer') {
-          await pc.setRemoteDescription({ type: 'answer', sdp: signal.sdp });
-          await this.flushCandidates();
+          const safeSdp = replaceMdnsInSdp(signal.sdp, remoteIp);
+          await pc.setRemoteDescription({ type: 'answer', sdp: safeSdp });
+          await this.flushCandidates(remoteIp);
         }
       } catch {
         // Игнорируем запоздалый ответ.
@@ -337,25 +386,34 @@ export class LocalWifiRtcSession {
     }
 
     if (signal.signalType === 'ice') {
+      const patched: RTCIceCandidateInit = signal.candidate.candidate
+        ? {
+            ...signal.candidate,
+            candidate: replaceMdnsInCandidate(signal.candidate.candidate, remoteIp),
+          }
+        : signal.candidate;
       if (pc.remoteDescription) {
         try {
-          await pc.addIceCandidate(signal.candidate);
+          await pc.addIceCandidate(patched);
         } catch {
           // Игнорируем устаревшие кандидаты.
         }
       } else {
-        this.pendingCandidates.push(signal.candidate);
+        this.pendingCandidates.push(patched);
       }
     }
   }
 
-  private async flushCandidates(): Promise<void> {
+  private async flushCandidates(remoteIp?: string): Promise<void> {
     const pc = this.pc;
     if (!pc || !pc.remoteDescription) return;
     const queue = this.pendingCandidates.splice(0);
     for (const c of queue) {
+      const patched: RTCIceCandidateInit = c.candidate
+        ? { ...c, candidate: replaceMdnsInCandidate(c.candidate, remoteIp ?? this.callbacks.remoteIp) }
+        : c;
       try {
-        await pc.addIceCandidate(c);
+        await pc.addIceCandidate(patched);
       } catch {
         // Игнорируем устаревшие кандидаты.
       }
@@ -411,7 +469,7 @@ export class LocalWifiRtcSession {
           this.callbacks.onSignal({
             callId: this.callId,
             signalType: 'offer',
-            sdp: offer.sdp,
+            sdp: replaceMdnsInSdp(offer.sdp, this.callbacks.localIp),
             hasVideo: true,
           });
         }
