@@ -3137,7 +3137,7 @@ export function App() {
     [activeDevice, finishSosCapture, speakForDevice]
   );
 
-  // Таймеры с голосовым повтором каждые 30 сек в течение 5 минут (300 сек) до подтверждения
+  // Таймеры с голосовым повтором каждые 30 сек в течение выбранного времени до подтверждения
   // и срочной пересылкой другому помощнику (пакет timer_escalation), если пользователь не откликнулся.
   useEffect(() => {
     const intervalId = window.setInterval(() => {
@@ -3589,7 +3589,7 @@ export function App() {
         }
       }
 
-      // Таймер (в том числе напоминание с эскалацией другому устройству по Wi-Fi через 5 мин)
+      // Таймер с независимым временем голосовых повторов и пересылки по Wi-Fi
       const parsedTimer = parseTimerCommand(cleaned);
       if (parsedTimer) {
         const matchedFallbackPeer = parsedTimer.fallbackTargetName
