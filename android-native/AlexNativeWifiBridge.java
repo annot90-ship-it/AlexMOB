@@ -1541,6 +1541,10 @@ public final class AlexNativeWifiBridge {
                 } else {
                     if ("call_invite".equals(type)) {
                         handleBackgroundCallInvite(obj, trimmed, remoteIp);
+                    } else if ("call_end".equals(type)) {
+                        cancelCallNotifications();
+                        appContext.getSharedPreferences(PENDING_CALL_PREFS, Context.MODE_PRIVATE)
+                                .edit().remove(PENDING_CALL_PACKET).apply();
                     }
                     dispatchEvent("packet", trimmed, remoteIp);
                 }
