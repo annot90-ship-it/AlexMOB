@@ -128,6 +128,7 @@ export interface TimerItem {
   escalationId?: string;
   ringStartedAt?: number;
   ringDurationSec?: number;
+  forwardDelaySec?: number;
   repeatIntervalSec?: number;
   remoteAcknowledgedBy?: string;
   sosFollowupText?: string;
@@ -214,6 +215,7 @@ export interface AppSettings {
   timerForwardEnabled?: boolean; // Автопересылка неотвеченного таймера помощникам по умолчанию
   timerForwardPeerIds?: string[]; // Выбранные Wi-Fi помощники для таймера
   timerForwardDelaySec?: number; // Через сколько секунд пересылать (по умолчанию 300 = 5 мин)
+  timerRingDurationSec?: number; // Сколько минут повторять локальное голосовое напоминание (по умолчанию 300 = 5 мин)
   sosEnabled?: boolean; // Голосовая команда SOS
   sosPeerIds?: string[]; // Фиксированные Wi-Fi помощники для тревоги SOS
 }
