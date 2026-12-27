@@ -540,6 +540,8 @@ public final class AlexNativeWifiBridge {
                     nm.cancel(CALL_NOTIFICATION_ID);
                     return;
                 }
+                AlexAccessibilityService.showIncomingCallBanner(
+                        peerTitle, statusText, isVideo, peerId);
             } else {
                 nm.cancel(INCOMING_CALL_NOTIFICATION_ID);
                 AlexAccessibilityService.hideIncomingCallBanner();
@@ -2592,13 +2594,15 @@ public final class AlexNativeWifiBridge {
 
     private void handleBackgroundCallInvite(JSONObject packet, String rawJson, String remoteIp) {
         String senderId = packet.optString("senderId", "").trim();
-        if (!isTrustedPeer(senderId, remoteIp) || MainActivity.isActivityAlive()) return;
+        if (!isTrustedPeer(senderId, remoteIp)) return;
         try {
-            JSONObject pending = new JSONObject();
-            pending.put("rawJson", rawJson);
-            pending.put("fromIp", remoteIp);
-            appContext.getSharedPreferences(PENDING_CALL_PREFS, Context.MODE_PRIVATE)
-                    .edit().putString(PENDING_CALL_PACKET, pending.toString()).apply();
+            if (!MainActivity.isActivityAlive()) {
+                JSONObject pending = new JSONObject();
+                pending.put("rawJson", rawJson);
+                pending.put("fromIp", remoteIp);
+                appContext.getSharedPreferences(PENDING_CALL_PREFS, Context.MODE_PRIVATE)
+                        .edit().putString(PENDING_CALL_PACKET, pending.toString()).apply();
+            }
             JSONObject payload = packet.optJSONObject("payload");
             boolean video = payload != null && "video".equals(payload.optString("callType", ""));
             String title = payload != null ? payload.optString("ownerName", "") : "";
@@ -2606,7 +2610,6 @@ public final class AlexNativeWifiBridge {
             String peerId = senderId;
             String status = video ? "Входящий видеозвонок" : "Входящий аудиозвонок";
             updateCallNotificationState(true, title, status, video, peerId, "incoming");
-            AlexAccessibilityService.showIncomingCallBanner(title, status, video, peerId);
         } catch (Throwable t) {
             Log.w(TAG, "Не удалось подготовить фоновое уведомление входящего звонка", t);
         }
