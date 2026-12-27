@@ -247,7 +247,12 @@ public final class AlexNativeWifiBridge {
         try {
             String trusted = appContext.getSharedPreferences("alex_call_service", Context.MODE_PRIVATE)
                     .getString("trusted_peers", "[]");
-            setTrustedPeerMap(trusted);
+            JSONArray savedPeers = new JSONArray(trusted);
+            if (savedPeers.length() > 0 && savedPeers.optJSONObject(0) != null) {
+                setTrustedPeerMap(trusted);
+            } else {
+                setTrustedPeerIds(trusted);
+            }
         } catch (Throwable ignored) {
         }
     }
@@ -872,6 +877,7 @@ public final class AlexNativeWifiBridge {
                 serverRunning.set(true);
 
                 updateOwnDeviceJsonWithPort();
+                AlexCallService.saveServerConfig(appContext, ownDeviceJson, true);
                 registerNsdService();
                 startUdpDiscoveryListener();
 
