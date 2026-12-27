@@ -184,6 +184,7 @@ jobs:
           cp android-native/AlexWakeWordService.java "$JAVA_DIR/AlexWakeWordService.java"
           cp android-native/AlexNativeWakeBridge.java "$JAVA_DIR/AlexNativeWakeBridge.java"
           cp android-native/AlexNativeWifiBridge.java "$JAVA_DIR/AlexNativeWifiBridge.java"
+          cp android-native/AlexCallService.java "$JAVA_DIR/AlexCallService.java"
           cp android-native/MainActivity.java "$JAVA_DIR/MainActivity.java"
 
           python3 - << 'PY'
@@ -298,6 +299,7 @@ jobs:
           perms = [
               "android.permission.FOREGROUND_SERVICE",
               "android.permission.FOREGROUND_SERVICE_MICROPHONE",
+              "android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE",
               "android.permission.WAKE_LOCK",
               "android.permission.POST_NOTIFICATIONS",
               "android.permission.USE_FULL_SCREEN_INTENT",
@@ -376,6 +378,16 @@ jobs:
           if "AlexWakeWordService" not in text:
               marker = "</application>"
               text = text.replace(marker, wake_service + "\n    " + marker, 1)
+          call_service = '''
+                  <service
+                      android:name=".AlexCallService"
+                      android:exported="false"
+                      android:foregroundServiceType="connectedDevice"
+                      android:stopWithTask="false" />
+          '''
+          if "AlexCallService" not in text:
+              marker = "</application>"
+              text = text.replace(marker, call_service + "\n    " + marker, 1)
           p.write_text(text, encoding="utf-8")
           PY
           if ! grep -q "androidx.core.content.FileProvider" "$MANIFEST"; then
