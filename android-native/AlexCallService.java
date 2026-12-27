@@ -46,6 +46,10 @@ public final class AlexCallService extends Service {
         return running;
     }
 
+    public static synchronized void clearBridge(AlexNativeWifiBridge expected) {
+        if (bridge == expected) bridge = null;
+    }
+
     public static void startServiceCompat(Context context) {
         try {
             Intent intent = new Intent(context, AlexCallService.class);
