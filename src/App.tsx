@@ -1828,6 +1828,7 @@ export function App() {
               nativeVideoRetryTimerRef.current = null;
             }
             nativeAudioRetryCountRef.current = 0;
+            nativeAudioStartRequestedRef.current = false;
             nativeVideoRetryCountRef.current = 0;
             stopNativeAudioCall();
             stopNativeVideoCall();
@@ -2755,6 +2756,7 @@ export function App() {
       nativeVideoRetryTimerRef.current = null;
     }
     nativeAudioRetryCountRef.current = 0;
+    nativeAudioStartRequestedRef.current = false;
     nativeVideoRetryCountRef.current = 0;
     stopNativeAudioCall();
     stopNativeVideoCall();
