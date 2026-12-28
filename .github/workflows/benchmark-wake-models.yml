@@ -31,14 +31,19 @@ jobs:
         with:
           python-version: "3.11"
           cache: pip
+      - name: Cache downloaded models and Piper voices
+        uses: actions/cache@v4
+        with:
+          path: .cache/wake-models
+          key: wake-models-v1-${{ runner.os }}
       - name: Install isolated benchmark dependencies
         run: |
           python -m pip install --upgrade pip
           python -m pip install "sherpa-onnx==1.12.29" "piper-tts==1.2.0" numpy scipy soundfile onnxruntime sentencepiece
       - name: Download optional extra negative WAV archive
-        if: \${{ github.event_name == 'workflow_dispatch' && inputs.negative_dataset_url != '' }}
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.negative_dataset_url != '' }}
         env:
-          DATASET_URL: \${{ inputs.negative_dataset_url }}
+          DATASET_URL: ${{ inputs.negative_dataset_url }}
         run: |
           mkdir -p wake-extra-negative
           curl --fail --location --retry 3 "$DATASET_URL" --output /tmp/wake-negative.zip
@@ -55,13 +60,13 @@ jobs:
           PY
       - name: Run benchmark
         env:
-          SKIP_PIPER: \${{ inputs.skip_piper || false }}
+          SKIP_PIPER: ${{ inputs.skip_piper || false }}
         run: |
           ARGS=()
           if [ "$SKIP_PIPER" = "true" ]; then ARGS+=(--skip-piper); fi
           if [ -d wake-extra-negative ]; then ARGS+=(--extra-negative-dir wake-extra-negative); fi
           python tools/benchmark_wake_models.py --output-dir wake-benchmark-results \
-            --model-dir .cache/wake-models --threads 2 "\${ARGS[@]}"
+            --model-dir .cache/wake-models --threads 2 "${ARGS[@]}"
       - name: Upload benchmark report
         uses: actions/upload-artifact@v4
         with:
