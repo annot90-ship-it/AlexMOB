@@ -1717,3 +1717,10 @@ Piper synthetic результаты отдельно: VAD+ASR 10/15 positive (D
 - Для временной защиты можно вручную переключить repo visibility в Private: Settings → General → Danger Zone → Change repository visibility → Make private. Интеграция GitHub в этом сеансе не предоставляет операцию изменения visibility или удаления Actions artifact.
 - Приложение не менялось, версия **0.20.33**.
 - Следующий шаг: владелец отправляет GitHub Support запрос на purge старого commit/blob/raw cache; после ответа проверить старый commit URL и оба raw URLs. До этого не утверждать, что записи невозможно получить вообще.
+
+
+### Итоговая проверка Git refs и benchmark artifact
+- 19 веток проверены; 18 остальных веток не содержат upload commit. Ветка main очищена; tags=0; forks_count=0.
+- Проверены 3 PR и их merge commits: текущие PR refs не содержат архивный upload commit; affected PR refs=0.
+- Старый commit SHA по-прежнему открывается напрямую через API, значит требуется GitHub Support для удаления orphaned objects и cached views.
+- Benchmark artifact содержит CSV/JSON и Piper-синтетику. Human WAV входные файлы не копируются в output-каталог; в CSV остаются только транскрипции/метрики.
