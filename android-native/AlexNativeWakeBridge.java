@@ -2,19 +2,39 @@ package com.alexmob.assistant;
 
 import android.Manifest;
 import android.app.Activity;
+import android.content.ContentValues;
+import android.content.Intent;
+import android.content.IntentFilter;
 import android.content.pm.PackageManager;
+import android.net.ConnectivityManager;
+import android.net.Network;
+import android.net.NetworkCapabilities;
+import android.net.Uri;
+import android.os.BatteryManager;
 import android.os.Build;
+import android.os.Environment;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.Process;
+import android.provider.MediaStore;
 import android.webkit.JavascriptInterface;
 import android.webkit.WebView;
+import android.widget.Toast;
 
 import androidx.core.app.ActivityCompat;
 import androidx.core.content.ContextCompat;
 
 import org.json.JSONObject;
 
+import java.io.BufferedReader;
+import java.io.File;
+import java.io.InputStreamReader;
+import java.io.OutputStream;
 import java.lang.ref.WeakReference;
+import java.text.SimpleDateFormat;
+import java.util.Date;
+import java.util.Locale;
+import java.util.concurrent.TimeUnit;
 
 /**
  * Нативный JS-мост управления фоновой службой отклика на имя (AlexWakeWordService)
@@ -87,6 +107,159 @@ public final class AlexNativeWakeBridge {
     public String getCustomCommands() {
         Activity activity = activityRef.get();
         return activity != null ? AlexWakeWordService.getCustomCommandsJson(activity) : "[]";
+    }
+
+    @JavascriptInterface
+    public String saveDiagnosticsToDownloads() {
+        Activity activity = activityRef.get();
+        if (activity == null) return "ERROR: экран приложения уже закрыт";
+
+        String timestamp = new SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(new Date());
+        String fileName = "AlexMOB-diagnostics-" + timestamp + ".txt";
+        String report = buildDiagnosticsReport(activity);
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                ContentValues values = new ContentValues();
+                values.put(MediaStore.MediaColumns.DISPLAY_NAME, fileName);
+                values.put(MediaStore.MediaColumns.MIME_TYPE, "text/plain");
+                values.put(MediaStore.MediaColumns.RELATIVE_PATH,
+                        Environment.DIRECTORY_DOWNLOADS + "/AlexMOB");
+                values.put(MediaStore.MediaColumns.IS_PENDING, 1);
+                Uri uri = activity.getContentResolver().insert(
+                        MediaStore.Downloads.EXTERNAL_CONTENT_URI, values);
+                if (uri == null) return "ERROR: Android не создал файл в Загрузках";
+                try (OutputStream output = activity.getContentResolver().openOutputStream(uri)) {
+                    if (output == null) throw new IllegalStateException("Не удалось открыть файл");
+                    output.write(report.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                    output.flush();
+                }
+                ContentValues ready = new ContentValues();
+                ready.put(MediaStore.MediaColumns.IS_PENDING, 0);
+                activity.getContentResolver().update(uri, ready, null, null);
+            } else {
+                File base = activity.getExternalFilesDir(Environment.DIRECTORY_DOCUMENTS);
+                if (base == null) return "ERROR: папка документов недоступна";
+                File folder = new File(base, "AlexMOB");
+                if (!folder.exists() && !folder.mkdirs()) {
+                    return "ERROR: не удалось создать папку журнала";
+                }
+                File target = new File(folder, fileName);
+                try (OutputStream output = new java.io.FileOutputStream(target)) {
+                    output.write(report.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                    output.flush();
+                }
+            }
+            Toast.makeText(activity, "Диагностика сохранена: " + fileName, Toast.LENGTH_LONG).show();
+            return fileName;
+        } catch (Throwable error) {
+            return "ERROR: " + error.getClass().getSimpleName() + ": "
+                    + (error.getMessage() != null ? error.getMessage() : "ошибка записи");
+        }
+    }
+
+    private String buildDiagnosticsReport(Activity activity) {
+        StringBuilder report = new StringBuilder(32768);
+        report.append("AlexMOB — диагностический журнал\n");
+        report.append("Создано: ").append(new Date()).append('\n');
+        report.append("Важно: текст разговоров и аудиозаписи не включаются.\n\n");
+        report.append("[УСТРОЙСТВО]\n");
+        report.append("Производитель: ").append(Build.MANUFACTURER).append('\n');
+        report.append("Модель: ").append(Build.MODEL).append('\n');
+        report.append("Android: ").append(Build.VERSION.RELEASE)
+                .append(" (SDK ").append(Build.VERSION.SDK_INT).append(")\n");
+        try {
+            report.append("Версия AlexMOB: ").append(
+                    activity.getPackageManager().getPackageInfo(activity.getPackageName(), 0).versionName
+            ).append('\n');
+        } catch (Throwable ignored) {
+            report.append("Версия AlexMOB: неизвестна\n");
+        }
+
+        report.append("\n[СОСТОЯНИЕ ПРИЛОЖЕНИЯ]\n");
+        report.append("Wake word включён: ").append(AlexWakeWordService.isEnabled(activity)).append('\n');
+        report.append("Фоновая служба работает: ").append(AlexWakeWordService.isRunning()).append('\n');
+        report.append("Только на зарядке: ").append(AlexWakeWordService.isChargingOnly(activity)).append('\n');
+        report.append("Распознавание доступно: ").append(
+                android.speech.SpeechRecognizer.isRecognitionAvailable(activity)).append('\n');
+        report.append("Микрофон: ").append(hasPermission(activity, Manifest.permission.RECORD_AUDIO)).append('\n');
+        report.append("Камера: ").append(hasPermission(activity, Manifest.permission.CAMERA)).append('\n');
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            report.append("Уведомления: ").append(
+                    hasPermission(activity, Manifest.permission.POST_NOTIFICATIONS)).append('\n');
+            report.append("Устройства поблизости: ").append(
+                    hasPermission(activity, Manifest.permission.NEARBY_WIFI_DEVICES)).append('\n');
+        }
+        report.append("Геолокация: ").append(
+                hasPermission(activity, Manifest.permission.ACCESS_FINE_LOCATION)).append('\n');
+
+        try {
+            ConnectivityManager connectivity = (ConnectivityManager)
+                    activity.getSystemService(Activity.CONNECTIVITY_SERVICE);
+            Network active = connectivity != null ? connectivity.getActiveNetwork() : null;
+            NetworkCapabilities caps = connectivity != null && active != null
+                    ? connectivity.getNetworkCapabilities(active) : null;
+            String transport = "нет активной сети";
+            if (caps != null) {
+                if (caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)) transport = "Wi-Fi";
+                else if (caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR)) transport = "мобильная сеть";
+                else if (caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)) transport = "Ethernet";
+                else transport = "другая сеть";
+            }
+            report.append("Сеть: ").append(transport).append('\n');
+        } catch (Throwable error) {
+            report.append("Сеть: ошибка чтения состояния (")
+                    .append(error.getClass().getSimpleName()).append(")\n");
+        }
+
+        report.append("\n[ЖУРНАЛ СОБСТВЕННЫХ ПРОЦЕССОВ ANDROID]\n");
+        report.append("Собираются диагностические теги AlexMOB; IP-адреса маскируются.\n");
+        report.append("Текст распознанной речи и содержимое команд исключаются.\n\n");
+        Process logProcess = null;
+        try {
+            logProcess = new ProcessBuilder(
+                    "logcat", "-d", "-v", "threadtime",
+                    "--uid=" + Process.myUid(), "-t", "4000"
+            ).redirectErrorStream(true).start();
+            boolean finished = logProcess.waitFor(8, TimeUnit.SECONDS);
+            if (!finished) {
+                logProcess.destroyForcibly();
+                report.append("logcat: превышено время ожидания\n");
+            } else {
+                try (BufferedReader reader = new BufferedReader(
+                        new InputStreamReader(logProcess.getInputStream()))) {
+                    String line;
+                    int included = 0;
+                    while ((line = reader.readLine()) != null && included < 2500) {
+                        boolean relevant = line.contains("AlexWakeWord")
+                                || line.contains("AlexNativeWifi")
+                                || line.contains("AlexNativeTTS")
+                                || line.contains("AlexAccessibility")
+                                || line.contains("AndroidRuntime");
+                        if (!relevant) continue;
+                        String lower = line.toLowerCase(Locale.ROOT);
+                        if (lower.contains("heard=") || lower.contains("reply=")
+                                || lower.contains("transcript") || lower.contains("recognizedtext")
+                                || lower.contains("speechtext")) continue;
+                        line = line.replaceAll("\\b(?:\\d{1,3}\\.){3}\\d{1,3}\\b", "[IP]");
+                        report.append(line).append('\n');
+                        included++;
+                    }
+                    if (included == 0) report.append("Подходящих записей logcat не найдено.\n");
+                }
+            }
+        } catch (Throwable error) {
+            report.append("Не удалось прочитать logcat: ")
+                    .append(error.getClass().getSimpleName()).append('\n');
+        } finally {
+            if (logProcess != null) logProcess.destroy();
+        }
+        report.append("\n[КОНЕЦ ЖУРНАЛА]\n");
+        return report.toString();
+    }
+
+    private boolean hasPermission(Activity activity, String permission) {
+        return androidx.core.content.ContextCompat.checkSelfPermission(activity, permission)
+                == PackageManager.PERMISSION_GRANTED;
     }
 
     public boolean configure(boolean enabled, String wakeWord, boolean chargingOnly, String voiceId, float voiceVolume) {
