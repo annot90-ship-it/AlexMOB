@@ -3,6 +3,10 @@ name: Benchmark Russian wake-word models (isolated)
 on:
   workflow_dispatch:
     inputs:
+      real_samples_zip_url:
+        description: "Optional HTTPS ZIP URL with positive/ and negative/ folders of private human WAV recordings"
+        required: false
+        type: string
       negative_dataset_url:
         description: "Optional direct HTTPS ZIP URL with extra negative-only Russian WAV files (PCM16, mono, 16 kHz)"
         required: false
@@ -39,6 +43,24 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           python -m pip install "sherpa-onnx==1.12.29" "piper-tts==1.2.0" numpy scipy soundfile onnxruntime sentencepiece
+      - name: Download private human WAV sample archive
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.real_samples_zip_url != '' }}
+        env:
+          REAL_SAMPLES_URL: ${{ inputs.real_samples_zip_url }}
+        run: |
+          mkdir -p wake-real-samples
+          curl --fail --location --retry 3 "$REAL_SAMPLES_URL" --output /tmp/wake-real-samples.zip
+          python - <<'PY'
+          from pathlib import Path
+          from zipfile import ZipFile
+          root = Path("wake-real-samples").resolve()
+          with ZipFile("/tmp/wake-real-samples.zip") as archive:
+              for item in archive.infolist():
+                  target = (root / item.filename).resolve()
+                  if target != root and root not in target.parents:
+                      raise SystemExit(f"Unsafe ZIP path: {item.filename}")
+              archive.extractall(root)
+          PY
       - name: Download optional extra negative WAV archive
         if: ${{ github.event_name == 'workflow_dispatch' && inputs.negative_dataset_url != '' }}
         env:
@@ -63,6 +85,8 @@ jobs:
         run: |
           ARGS=()
           if [ "$SKIP_PIPER" = "true" ]; then ARGS+=(--skip-piper); fi
+          if [ -d wake-real-samples/positive ]; then ARGS+=(--positive-dir wake-real-samples/positive); fi
+          if [ -d wake-real-samples/negative ]; then ARGS+=(--negative-dir wake-real-samples/negative); fi
           if [ -d wake-extra-negative ]; then ARGS+=(--extra-negative-dir wake-extra-negative); fi
           python tools/benchmark_wake_models.py --output-dir wake-benchmark-results \
             --model-dir .cache/wake-models --threads 2 "${ARGS[@]}"
