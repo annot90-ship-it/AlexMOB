@@ -8,6 +8,7 @@ interface NativeWakeBridge {
   clearRecentWakeLog?: () => void;
   saveCustomCommands?: (json: string) => void;
   getCustomCommands?: () => string;
+  saveDiagnosticsToDownloads?: () => string;
   configure?: (enabled: boolean, wakeWord: string, chargingOnly: boolean, voiceId: string, voiceVolume: number, wakeSensitivity: number) => boolean;
   enterStandby?: () => void;
 }
@@ -68,6 +69,18 @@ export function enterNativeStandby(): void {
     getNativeWakeBridge()?.enterStandby?.();
   } catch {
     // На веб-версии нативного режима ожидания нет.
+  }
+}
+
+export function saveNativeDiagnosticsToDownloads(): string {
+  const bridge = getNativeWakeBridge();
+  if (!bridge || typeof bridge.saveDiagnosticsToDownloads !== 'function') {
+    return 'ERROR: функция диагностики доступна только в установленном Android APK';
+  }
+  try {
+    return bridge.saveDiagnosticsToDownloads() || 'ERROR: Android не вернул результат сохранения';
+  } catch {
+    return 'ERROR: не удалось сформировать диагностический журнал';
   }
 }
 
