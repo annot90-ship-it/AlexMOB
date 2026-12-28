@@ -1,3 +1,16 @@
+## Изолированный wake-word benchmark (версия приложения 0.20.33 без изменений) — 2026-12-28
+
+- Репозиторий: annot90-ship-it/AlexMOB, ветка main. Исходный HEAD: 509f7f2dd90dc227e2089a2f18894bc703990737.
+- Добавлен отдельный стенд tools/benchmark_wake_models.py и workflow .github/workflows/benchmark-wake-models.yml. Сравниваются sherpa-onnx KWS GigaSpeech 3.3M INT8 и Silero VAD + русский small Zipformer INT8 ASR.
+- Piper выборка создаётся отдельно для dmitri, ruslan, irina: положительные варианты обращения «Алекс», «Алекса», «Аликс» и обычные отрицательные фразы. Результаты группируются по голосу.
+- Реальные WAV разделены: tools/wake_word_samples/real/positive/ — имя произнесено; tools/wake_word_samples/real/negative/ — обычная речь без имени. Формат проверяется строго: WAV PCM16, mono, 16 кГц. Workflow принимает необязательный HTTPS ZIP URL с дополнительными negative WAV.
+- Отчёт содержит TP/FN/FP/TN, recall, false-positive rate, per-file CSV, RTF, время обработки, инициализацию, RSS процесса и размеры файлов моделей. GitHub Actions x86 показатели не являются показателями Redmi Note 8T.
+- Важно: sherpa-onnx документирует GigaSpeech KWS как English-only. Русский на этой модели — out-of-domain стресс-тест, не подтверждение поддержки русского. Русский Zipformer тестируется как VAD+ASR.
+- Android исходники, APK workflow, package.json и версия 0.20.33 не менялись. Эталон и резервные ветки не затрагивались.
+- Статус: стенд добавлен, Actions ещё не запускался; метрики и совместимость API пока не подтверждены. Реальные записи пользователя ещё не предоставлены.
+- Следующий шаг: запустить workflow, скачать artifact alexmob-wake-model-benchmark, проверить отчёт и логи. Затем добавить WAV в две папки и повторить запуск. Приложение не менять до анализа.
+- Изменённые файлы: tools/benchmark_wake_models.py, .github/workflows/benchmark-wake-models.yml, tools/wake_word_samples/real/positive/.gitkeep, tools/wake_word_samples/real/negative/.gitkeep, HISTORY.md, AI_PROMPT.md.
+
 ## Версия 0.20.33 — исправление повторных сигналов в follow-up wake-listener (2026-12-28)
 
 - Исходная точка: `main`, commit `f06a424ff354c24ffc39998f30182a06ee8bf361`, версия 0.20.32.

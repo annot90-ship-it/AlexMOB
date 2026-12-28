@@ -1,3 +1,41 @@
+## Активный этап — изолированный benchmark фонового wake-word (версия приложения 0.20.33, 2026-12-28)
+
+Репозиторий: annot90-ship-it/AlexMOB, ветка main. HEAD до стенда: 509f7f2dd90dc227e2089a2f18894bc703990737.
+
+### Границы
+- Цель — проверить модели отдельно от Android до решения о замене фонового SpeechRecognizer.
+- Версия приложения остаётся 0.20.33. Не менять android-native, android, src, package.json, build.yml, bridges, permissions, UI, TTS, ручной микрофон, звонки и сетевой протокол.
+- Разрешённые файлы этапа: tools/benchmark_wake_models.py, .github/workflows/benchmark-wake-models.yml, tools/wake_word_samples/**, HISTORY.md, AI_PROMPT.md.
+- Не интегрировать модель автоматически по одному CI запуску.
+
+### Кандидаты и методика
+- Candidate A: sherpa-onnx KWS sherpa-onnx-kws-zipformer-gigaspeech-3.3M-2024-01-01, INT8. Официальная документация помечает его English-only. Русские слова — out-of-domain стресс-тест, не доказательство русского KWS.
+- Candidate B: Silero VAD + sherpa-onnx-small-zipformer-ru-2024-09-18, encoder INT8, decoder FP32, joiner INT8; ASR transcript проверяется на «алекс», «алекса», «аликс».
+- Piper synthetic: dmitri, ruslan, irina; положительные варианты имени и отрицательные обычные фразы. Не смешивать результаты с human WAV.
+- Реальные positive и negative WAV учитывать раздельно. Считать TP/FN/FP/TN, recall, false-positive rate.
+- CSV содержит результат каждого файла, ASR transcript, VAD segments, duration, processing time и RTF. JSON содержит точные размеры model assets, init time и RSS.
+- GitHub x86 runner не моделирует Snapdragon 665: не делать выводы о реальных RAM/CPU/latency/нагреве/батарее Redmi Note 8T без отдельного теста.
+
+### Пользовательские записи WAV
+- tools/wake_word_samples/real/positive/: пользователь произносит «Алекс» (включая варианты «Алекса», «Аликс»), несколько условий громкости, интонации и расстояния.
+- tools/wake_word_samples/real/negative/: обычная русская речь без обращения к Алексу.
+- Формат строго WAV PCM16, mono, 16 000 Hz. Названия файлов могут отражать условия: quiet_far.wav, normal_near.wav, fast_call.wav.
+- После добавления WAV push в эти каталоги автоматически запускает workflow.
+- Workflow manual dispatch имеет optional negative_dataset_url: прямой HTTPS URL ZIP архива с дополнительными negative-only WAV (PCM16, mono, 16 kHz). Не использовать приватные разговоры без согласия; не выкладывать чувствительные записи в публичный репозиторий.
+
+### Дальнейшие шаги
+1. Запустить Actions workflow «Benchmark Russian wake-word models (isolated)».
+2. Проверить установку зависимостей, загрузку моделей, KWS initialization, Silero VAD и Zipformer inference. Python API совместимость пока не подтверждена.
+3. Скачать artifact alexmob-wake-model-benchmark; изучить benchmark_report.json и sample_results.csv.
+4. Повторить запуск с реальными WAV и оценивать human метрики отдельно от Piper.
+5. При ошибке исправлять только benchmark script/workflow. Не менять app source без нового отдельного разрешения.
+6. Версию 0.20.33 не повышать на этом экспериментальном этапе.
+
+### Состояние
+- Добавлены отдельный script/workflow и две папки для пользовательских WAV.
+- CI ещё не запускался; метрики и совместимость Python API пока не подтверждены.
+- Android исходники и версия приложения 0.20.33 должны оставаться неизменными.
+
 ## Активный этап 0.20.33 — исправление повторных сигналов follow-up (2026-12-28)
 
 Репозиторий: `annot90-ship-it/AlexMOB`, ветка `main`. Исходный commit: `f06a424ff354c24ffc39998f30182a06ee8bf361`, версия 0.20.32. Эталон `golden/0.20.24-redmi-confirmed` (commit `4f75e3565ce1f67a20d97123fce16539d82dc204`) и резервные ветки защищены.

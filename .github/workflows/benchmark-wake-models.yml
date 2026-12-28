@@ -1,0 +1,71 @@
+name: Benchmark Russian wake-word models (isolated)
+
+on:
+  workflow_dispatch:
+    inputs:
+      negative_dataset_url:
+        description: "Optional direct HTTPS ZIP URL with extra negative-only Russian WAV files (PCM16, mono, 16 kHz)"
+        required: false
+        type: string
+      skip_piper:
+        description: "Skip Piper synthesis and use only checked-in recordings"
+        required: false
+        default: false
+        type: boolean
+  push:
+    paths:
+      - "tools/benchmark_wake_models.py"
+      - "tools/wake_word_samples/**"
+      - ".github/workflows/benchmark-wake-models.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  benchmark:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+      - name: Install isolated benchmark dependencies
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install "sherpa-onnx==1.12.29" "piper-tts==1.2.0" numpy scipy soundfile onnxruntime sentencepiece
+      - name: Download optional extra negative WAV archive
+        if: \${{ github.event_name == 'workflow_dispatch' && inputs.negative_dataset_url != '' }}
+        env:
+          DATASET_URL: \${{ inputs.negative_dataset_url }}
+        run: |
+          mkdir -p wake-extra-negative
+          curl --fail --location --retry 3 "$DATASET_URL" --output /tmp/wake-negative.zip
+          python - <<'PY'
+          from pathlib import Path
+          from zipfile import ZipFile
+          root = Path("wake-extra-negative").resolve()
+          with ZipFile("/tmp/wake-negative.zip") as archive:
+              for item in archive.infolist():
+                  target = (root / item.filename).resolve()
+                  if target != root and root not in target.parents:
+                      raise SystemExit(f"Unsafe ZIP path: {item.filename}")
+              archive.extractall(root)
+          PY
+      - name: Run benchmark
+        env:
+          SKIP_PIPER: \${{ inputs.skip_piper || false }}
+        run: |
+          ARGS=()
+          if [ "$SKIP_PIPER" = "true" ]; then ARGS+=(--skip-piper); fi
+          if [ -d wake-extra-negative ]; then ARGS+=(--extra-negative-dir wake-extra-negative); fi
+          python tools/benchmark_wake_models.py --output-dir wake-benchmark-results \
+            --model-dir .cache/wake-models --threads 2 "\${ARGS[@]}"
+      - name: Upload benchmark report
+        uses: actions/upload-artifact@v4
+        with:
+          name: alexmob-wake-model-benchmark
+          path: wake-benchmark-results/
+          if-no-files-found: error
+          retention-days: 30
