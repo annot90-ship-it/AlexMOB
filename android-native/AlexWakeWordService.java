@@ -28,6 +28,7 @@ import android.os.PowerManager;
 import android.speech.RecognitionListener;
 import android.speech.RecognizerIntent;
 import android.speech.SpeechRecognizer;
+import android.util.Log;
 import android.speech.tts.TextToSpeech;
 import android.speech.tts.UtteranceProgressListener;
 
@@ -51,6 +52,7 @@ import java.util.Locale;
  * «Только на зарядке». На MIUI 12.5 нужно включить «Автозапуск» и «Без ограничений».
  */
 public final class AlexWakeWordService extends Service {
+    private static final String TAG = "AlexWakeWord";
     public static final String ACTION_START = "com.alexmob.assistant.WAKE_START";
     public static final String ACTION_STOP = "com.alexmob.assistant.WAKE_STOP";
     public static final String ACTION_REFRESH = "com.alexmob.assistant.WAKE_REFRESH";
@@ -110,6 +112,7 @@ public final class AlexWakeWordService extends Service {
     private boolean powerReceiverRegistered = false;
     private boolean isListening = false;
     private boolean wakeHandledThisCycle = false;
+    private long recognizerSessionSequence = 0L;
 
     private final Runnable restartRunnable = this::ensureListeningLoop;
 
@@ -697,6 +700,8 @@ public final class AlexWakeWordService extends Service {
             delayMs = Math.max(delayMs, APP_LAUNCH_RESTART_DELAY_MS);
         }
         mainHandler.removeCallbacks(restartRunnable);
+        Log.i(TAG, "event=restart_scheduled delayMs=" + delayMs
+                + " followUp=" + isInFollowUp() + " listening=" + isListening);
         mainHandler.postDelayed(restartRunnable, delayMs);
     }
 
@@ -898,19 +903,27 @@ public final class AlexWakeWordService extends Service {
     private void startRecognizerOnce() {
         destroyRecognizer();
         wakeHandledThisCycle = false;
+        final long sessionId = ++recognizerSessionSequence;
+        final long sessionStartedAtMs = System.currentTimeMillis();
+        Log.i(TAG, "event=session_start id=" + sessionId + " followUp=" + isInFollowUp());
         try {
             recognizer = SpeechRecognizer.createSpeechRecognizer(this);
             recognizer.setRecognitionListener(new RecognitionListener() {
                 @Override
                 public void onReadyForSpeech(Bundle params) {
                     isListening = true;
+                    Log.i(TAG, "event=ready id=" + sessionId + " elapsedMs="
+                            + (System.currentTimeMillis() - sessionStartedAtMs));
                     if (isInFollowUp()) {
                         AlexAccessibilityService.showOverlayHint("Говорите — слушаю…", 2000L);
                     }
                 }
 
                 @Override
-                public void onBeginningOfSpeech() {}
+                public void onBeginningOfSpeech() {
+                    Log.i(TAG, "event=beginning_of_speech id=" + sessionId + " elapsedMs="
+                            + (System.currentTimeMillis() - sessionStartedAtMs));
+                }
 
                 @Override
                 public void onRmsChanged(float rmsdB) {}
@@ -919,10 +932,16 @@ public final class AlexWakeWordService extends Service {
                 public void onBufferReceived(byte[] buffer) {}
 
                 @Override
-                public void onEndOfSpeech() {}
+                public void onEndOfSpeech() {
+                    Log.i(TAG, "event=end_of_speech id=" + sessionId + " elapsedMs="
+                            + (System.currentTimeMillis() - sessionStartedAtMs));
+                }
 
                 @Override
                 public void onError(int error) {
+                    Log.w(TAG, "event=error id=" + sessionId + " code=" + error
+                            + " name=" + speechErrorName(error) + " elapsedMs="
+                            + (System.currentTimeMillis() - sessionStartedAtMs));
                     isListening = false;
                     destroyRecognizer();
                     if (error == SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS) {
@@ -948,9 +967,14 @@ public final class AlexWakeWordService extends Service {
 
                 @Override
                 public void onPartialResults(Bundle partialResults) {
-                    if (wakeHandledThisCycle || isInFollowUp()) return;
                     ArrayList<String> matches =
                             partialResults.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION);
+                    String first = matches != null && !matches.isEmpty() ? matches.get(0) : null;
+                    Log.i(TAG, "event=partial_results id=" + sessionId + " count="
+                            + (matches != null ? matches.size() : 0) + " firstLength="
+                            + (first != null ? first.length() : 0) + " elapsedMs="
+                            + (System.currentTimeMillis() - sessionStartedAtMs));
+                    if (wakeHandledThisCycle || isInFollowUp()) return;
                     if (matches != null && !matches.isEmpty()) {
                         String heard = matches.get(0);
                         // На частичном результате реагируем сразу только на голое обращение «Алекс».
@@ -972,6 +996,11 @@ public final class AlexWakeWordService extends Service {
                     isListening = false;
                     ArrayList<String> matches =
                             results.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION);
+                    String first = matches != null && !matches.isEmpty() ? matches.get(0) : null;
+                    Log.i(TAG, "event=results id=" + sessionId + " count="
+                            + (matches != null ? matches.size() : 0) + " firstLength="
+                            + (first != null ? first.length() : 0) + " elapsedMs="
+                            + (System.currentTimeMillis() - sessionStartedAtMs));
                     destroyRecognizer();
                     if (!wakeHandledThisCycle && matches != null && !matches.isEmpty()) {
                         String heard = matches.get(0);
@@ -1032,7 +1061,9 @@ public final class AlexWakeWordService extends Service {
                 }
 
                 @Override
-                public void onEvent(int eventType, Bundle params) {}
+                public void onEvent(int eventType, Bundle params) {
+                    Log.i(TAG, "event=recognizer_event id=" + sessionId + " eventType=" + eventType);
+                }
             });
 
             Intent intent = new Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH);
@@ -1048,8 +1079,11 @@ public final class AlexWakeWordService extends Service {
             intent.putExtra(RecognizerIntent.EXTRA_SPEECH_INPUT_MINIMUM_LENGTH_MILLIS, 2500L);
 
             isListening = true;
+            Log.i(TAG, "event=start_listening id=" + sessionId + " language=ru-RU");
             recognizer.startListening(intent);
         } catch (Throwable error) {
+            Log.e(TAG, "event=start_exception id=" + sessionId + " type="
+                    + error.getClass().getSimpleName(), error);
             isListening = false;
             destroyRecognizer();
             if (error instanceof SecurityException) {
@@ -1058,6 +1092,21 @@ public final class AlexWakeWordService extends Service {
                 return;
             }
             scheduleRestart(RESTART_ERROR_MS);
+        }
+    }
+
+    private String speechErrorName(int error) {
+        switch (error) {
+            case SpeechRecognizer.ERROR_AUDIO: return "ERROR_AUDIO";
+            case SpeechRecognizer.ERROR_CLIENT: return "ERROR_CLIENT";
+            case SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS: return "ERROR_INSUFFICIENT_PERMISSIONS";
+            case SpeechRecognizer.ERROR_NETWORK: return "ERROR_NETWORK";
+            case SpeechRecognizer.ERROR_NETWORK_TIMEOUT: return "ERROR_NETWORK_TIMEOUT";
+            case SpeechRecognizer.ERROR_NO_MATCH: return "ERROR_NO_MATCH";
+            case SpeechRecognizer.ERROR_RECOGNIZER_BUSY: return "ERROR_RECOGNIZER_BUSY";
+            case SpeechRecognizer.ERROR_SERVER: return "ERROR_SERVER";
+            case SpeechRecognizer.ERROR_SPEECH_TIMEOUT: return "ERROR_SPEECH_TIMEOUT";
+            default: return "ERROR_UNKNOWN";
         }
     }
 
