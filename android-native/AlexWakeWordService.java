@@ -1001,6 +1001,8 @@ public final class AlexWakeWordService extends Service {
                         String heard = matches.get(0);
                         // На частичном результате реагируем сразу только на голое обращение «Алекс».
                         String cmd = extractCommandIfWakeWord(heard, getWakeWord(AlexWakeWordService.this));
+                        AlexDiagnosticsLog.record(AlexWakeWordService.this, "wake.partial_keyword_check",
+                                "matched=" + (cmd != null) + " commandLength=" + (cmd != null ? cmd.length() : 0));
                         if (cmd != null && !cmd.isEmpty()) {
                             AlexAccessibilityService.pauseActiveMediaIfPlaying(AlexWakeWordService.this);
                             requestTransientDuckFocus();
@@ -1070,6 +1072,8 @@ public final class AlexWakeWordService extends Service {
                                 break;
                             }
                         }
+                        AlexDiagnosticsLog.record(AlexWakeWordService.this, "wake.final_keyword_check",
+                                "matched=" + (cmd != null) + " commandLength=" + (cmd != null ? cmd.length() : 0));
                         if (cmd != null) {
                             wakeHandledThisCycle = true;
                             if (cmd.isEmpty()) {
