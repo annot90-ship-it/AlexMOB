@@ -1538,3 +1538,13 @@ HEAD main перед новой записью: 54ca51bec1a15b408212e745e8d17337
 - `src/utils/wifiProtocol.ts` — ALEX_APP_VERSION 0.20.27.
 - `src/utils/wifiProtocol.test.ts` — проверка версии 0.20.27.
 - `HISTORY.md`, `AI_PROMPT.md` — история, ограничения, инструкции следующему ИИ.
+
+
+## Этап 0.20.30 — исправление workflow APK (2026-12-28)
+- Репозиторий: `annot90-ship-it/AlexMOB`, ветка `main`. Предыдущая диагностическая версия: 0.20.29.
+- Actions run #368 падал на Android Java compile: workflow не копировал `android-native/AlexDiagnosticsLog.java` в `android/app/src/main/java/com/alexmob/assistant`, поэтому ссылки на `AlexDiagnosticsLog` не разрешались.
+- Исправление: добавить явную команду copy этого класса в шаг «Подключение всех нативных мостов и служб» в `.github/workflows/build.yml`.
+- Версия 0.20.30 синхронизирована в package.json, src/utils/wifiProtocol.ts и src/utils/wifiProtocol.test.ts.
+- Функциональную логику не менять. Эталон 0.20.24 и резервные ветки не трогать.
+- Следующий шаг: дождаться Actions после коммита, проверить web-build и android-apk, затем проверить список artifacts. APK выдавать пользователю только если Android job завершился успешно и APK artifact действительно опубликован. Если сборка падает, изучить конкретный лог и исправить только найденную причину.
+- Физический тест версии 0.20.30 на телефоне пока не выполнен.
