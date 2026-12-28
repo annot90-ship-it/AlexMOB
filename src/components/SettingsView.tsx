@@ -46,6 +46,7 @@ import {
   enterNativeStandby,
   isNativeWakeChargingOnly,
   isNativeWakeRunning,
+  saveNativeDiagnosticsToDownloads,
 } from '../utils/wake';
 import { ALEX_APP_VERSION } from '../utils/wifiProtocol';
 import type {
@@ -146,6 +147,7 @@ export function SettingsView({
   );
   const [wakeRunning, setWakeRunning] = useState(false);
   const [wakeChargingOnly, setWakeChargingOnly] = useState(false);
+  const [diagnosticsStatus, setDiagnosticsStatus] = useState('');
   const [llmSha256, setLlmSha256] = useState('6eb923e7d26e9cea28811e1a8e852009b21242fb157b26149d3b188f3a8c8653');
   const llmDownloadUrl = 'https://huggingface.co/bartowski/Qwen2.5-0.5B-Instruct-GGUF/resolve/main/Qwen2.5-0.5B-Instruct-Q4_K_M.gguf';
 
@@ -1452,6 +1454,42 @@ export function SettingsView({
             ))}
           </div>
         )}
+      </section>
+
+      {/* Диагностика — последний пункт настроек */}
+      <section className="rounded-[2rem] border border-[#DCEBFF] bg-white p-6 shadow-[0_8px_28px_rgba(14,96,204,0.05)]">
+        <h2 className="text-base font-bold text-[#0B2242]">
+          Диагностика и журналы
+        </h2>
+        <p className="mt-1 text-xs leading-relaxed text-[#4A6B94]">
+          Сохраняет сведения об Android и версии приложения, разрешениях, фоновой службе,
+          доступности распознавания речи, состоянии сети и диагностические ошибки AlexMOB.
+          Текст разговоров и аудиозаписи в файл не добавляются.
+        </p>
+        <button
+          type="button"
+          onClick={() => {
+            const result = saveNativeDiagnosticsToDownloads();
+            setDiagnosticsStatus(
+              result.startsWith('ERROR:')
+                ? result
+                : `Сохранено: Загрузки / AlexMOB / ${result}. Прикрепи этот файл к сообщению в чате.`
+            );
+          }}
+          className="mt-4 flex min-h-[48px] w-full items-center justify-center gap-2 rounded-2xl bg-[#0E7BFF] px-4 text-sm font-semibold text-white hover:bg-[#0066E6]"
+        >
+          <Shield className="h-4 w-4" />
+          Сохранить диагностический журнал
+        </button>
+        {diagnosticsStatus && (
+          <p className="mt-3 break-words rounded-xl bg-[#F5F9FF] p-3 text-xs leading-relaxed text-[#0B2242]">
+            {diagnosticsStatus}
+          </p>
+        )}
+        <p className="mt-3 text-[11px] leading-relaxed text-[#6B85A6]">
+          Журнал формируется на телефоне. Перед отправкой можно проверить файл.
+          Не публикуй его в открытом репозитории: он предназначен для личной передачи в чат.
+        </p>
       </section>
 
       <p className="pb-2 text-center text-xs font-medium text-[#6B85A6]">
