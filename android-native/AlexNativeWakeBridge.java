@@ -107,6 +107,15 @@ public final class AlexNativeWakeBridge {
     }
 
     @JavascriptInterface
+    public void recordDiagnosticEvent(String event) {
+        Activity activity = activityRef.get();
+        if (activity == null || event == null) return;
+        String safeEvent = event.replaceAll("[^A-Za-z0-9_.-]", "_");
+        if (safeEvent.length() > 80) safeEvent = safeEvent.substring(0, 80);
+        AlexDiagnosticsLog.record(activity, "web." + safeEvent, "");
+    }
+
+    @JavascriptInterface
     public String saveDiagnosticsToDownloads() {
         Activity activity = activityRef.get();
         if (activity == null) return "ERROR: экран приложения уже закрыт";
