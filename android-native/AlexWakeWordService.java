@@ -82,7 +82,7 @@ public final class AlexWakeWordService extends Service {
     private static final long RESTART_ERROR_MS = 2600L;
     private static final long YIELD_CHECK_MS = 1200L;
     private static final long FOLLOW_UP_WINDOW_MS = 30_000L;
-    private static final long FOLLOW_UP_RESTART_MS = 90L;
+    private static final long FOLLOW_UP_RESTART_MS = 2000L;
     private static final long TTS_SAFETY_MS = 15000L;
     private static final long POST_TTS_COOLDOWN_MS = 900L;
     private static final long COMMAND_PROCESSING_SAFETY_MS = 120_000L;
@@ -1095,16 +1095,12 @@ public final class AlexWakeWordService extends Service {
                     if (!wakeHandledThisCycle && matches != null && !matches.isEmpty()) {
                         String heard = matches.get(0);
                         if (isInFollowUp()) {
-                            wakeHandledThisCycle = true;
-                            followUpUntilMs = 0L;
                             String bestMatch = null;
-                            String fallbackFirst = "";
                             for (String candidate : matches) {
                                 if (candidate == null) continue;
                                 String stripped = extractCommandIfWakeWord(candidate, getWakeWord(AlexWakeWordService.this));
                                 String possible = (stripped != null ? stripped : candidate).trim();
                                 if (possible.isEmpty()) continue;
-                                if (fallbackFirst.isEmpty()) fallbackFirst = possible;
                                 String norm = normalizeWakeText(possible);
                                 String customAct = matchCustomCommandAction(AlexWakeWordService.this, possible);
                                 if (customAct != null
@@ -1115,14 +1111,17 @@ public final class AlexWakeWordService extends Service {
                                     break;
                                 }
                             }
-                            String commandToRun = bestMatch != null ? bestMatch : fallbackFirst;
-                            if (commandToRun.isEmpty()) {
-                                handleBareWakeWithAck();
-                            } else {
-                                playWakeChime(false);
-                                handleWakeActivation(commandToRun);
-                                scheduleRestart(1500L);
+                            if (bestMatch == null) {
+                                AlexDiagnosticsLog.record(AlexWakeWordService.this, "wake.follow_up_result_rejected",
+                                        "count=" + matches.size());
+                                scheduleRestart(FOLLOW_UP_RESTART_MS);
+                                return;
                             }
+                            wakeHandledThisCycle = true;
+                            followUpUntilMs = 0L;
+                            playWakeChime(false);
+                            handleWakeActivation(bestMatch);
+                            scheduleRestart(1500L);
                             return;
                         }
                         String cmd = null;
