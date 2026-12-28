@@ -114,6 +114,7 @@ import {
   getRecentNativeWakeLog,
   isNativeWakeAvailable,
   isNativeWakeChargingOnly,
+  recordNativeDiagnosticEvent,
   subscribeWakeEvents,
   type NativeWakeLogItem,
 } from './utils/wake';
@@ -245,6 +246,19 @@ function playCallEndTone(): void {
 }
 
 export function App() {
+  useEffect(() => {
+    const onError = () => recordNativeDiagnosticEvent('web.window_error');
+    const onRejection = () => recordNativeDiagnosticEvent('web.unhandled_rejection');
+    window.addEventListener('error', onError);
+    window.addEventListener('unhandledrejection', onRejection);
+    recordNativeDiagnosticEvent('web.app_mounted');
+    return () => {
+      window.removeEventListener('error', onError);
+      window.removeEventListener('unhandledrejection', onRejection);
+      recordNativeDiagnosticEvent('web.app_unmounted');
+    };
+  }, []);
+
   const [state, setState] = useState<PersistedState>(() => {
     const loaded = ensureUniqueDeviceIds(loadAppState());
     const migrationKey = 'alexmob-wifi-pairing-consent-v1';
@@ -624,6 +638,7 @@ export function App() {
   useEffect(() => {
     return subscribeNativeSpeech((event, value) => {
       const mode = speechModeRef.current;
+      recordNativeDiagnosticEvent('web.speech_event_' + event + '_' + (mode ?? 'none') + '_len_' + (value?.length ?? 0));
       if (event === 'ready') {
         setSpeechNotice(null);
         return;
@@ -686,8 +701,10 @@ export function App() {
   // Подписка на события пробуждения из фоновой службы AlexWakeWordService
   useEffect(() => {
     return subscribeWakeEvents((type, command) => {
+      recordNativeDiagnosticEvent('web.wake_event_' + type + '_len_' + (command?.length ?? 0));
       refreshWakeLog();
       if (type === 'command' && command.trim()) {
+        recordNativeDiagnosticEvent('web.wake_command_forwarded');
         handleCommandRef.current(command);
         return;
       }
@@ -3295,6 +3312,7 @@ export function App() {
     async (rawInput: string) => {
       const trimmed = rawInput.trim();
       if (!trimmed) return;
+      recordNativeDiagnosticEvent('web.command_received_len_' + trimmed.length);
       setLastUserQuery(trimmed);
 
       const nextNightPhase: NightSpeakMode = state.settings.nightMode
@@ -3308,6 +3326,7 @@ export function App() {
       }
 
       const reply = (text: string, source: ConversationEntry['source'] = 'local') => {
+        recordNativeDiagnosticEvent('web.command_reply_len_' + text.length + '_source_' + source);
         lastCommandReplyRef.current = text;
         appendHistory({
           role: 'assistant',
@@ -4142,7 +4161,11 @@ export function App() {
   }, [handleCommand]);
 
   const handleStartVoice = useCallback(() => {
-    if (!state.settings.listeningEnabled || !state.settings.micEnabled) return;
+    recordNativeDiagnosticEvent('web.manual_voice_start_requested');
+    if (!state.settings.listeningEnabled || !state.settings.micEnabled) {
+      recordNativeDiagnosticEvent('web.manual_voice_blocked_by_settings');
+      return;
+    }
     stopSpeaking();
     const nativeReady = isNativeSpeechReady();
     // При переключении на нативный SpeechRecognizer не шлём отдельный cancel(),
@@ -4155,6 +4178,7 @@ export function App() {
       speechModeRef.current = 'command';
       setIsRecognizing(true);
       const started = startNativeSpeech('command');
+      recordNativeDiagnosticEvent('web.native_speech_start_result_' + started);
       if (!started) {
         speechModeRef.current = null;
         setIsRecognizing(false);
