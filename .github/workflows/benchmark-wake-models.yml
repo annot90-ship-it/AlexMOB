@@ -47,52 +47,6 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install --yes ffmpeg
-      - name: Convert checked-in Alex recordings from MP3 to benchmark WAV
-        run: |
-          python - <<'PY'
-          from pathlib import Path
-          from tempfile import TemporaryDirectory
-          from zipfile import ZipFile
-          import subprocess
-
-          archives = (
-              (Path("Alex test/Alex-positive.zip"), "positive"),
-              (Path("Alex test/Alex-negative.zip"), "negative"),
-          )
-          output_root = Path("wake-real-samples")
-          counts = {"positive": 0, "negative": 0}
-
-          with TemporaryDirectory(prefix="alexmob-mp3-") as temp_dir:
-              temp_root = Path(temp_dir)
-              for archive_path, label in archives:
-                  if not archive_path.is_file():
-                      raise SystemExit(f"Recording archive not found: {archive_path}")
-                  with ZipFile(archive_path) as archive:
-                      for item in archive.infolist():
-                          if item.is_dir():
-                              continue
-                          member = Path(item.filename)
-                          if member.is_absolute() or ".." in member.parts:
-                              raise SystemExit(f"Unsafe ZIP path: {item.filename}")
-                          if member.suffix.lower() != ".mp3":
-                              continue
-                          counts[label] += 1
-                          source = temp_root / f"{label}_{counts[label]:02d}.mp3"
-                          target_dir = output_root / label
-                          target_dir.mkdir(parents=True, exist_ok=True)
-                          target = target_dir / f"{label}_{counts[label]:02d}.wav"
-                          with archive.open(item) as src, source.open("wb") as dst:
-                              dst.write(src.read())
-                          subprocess.run(
-                              ["ffmpeg", "-nostdin", "-hide_banner", "-loglevel", "error",
-                               "-y", "-i", str(source), "-ac", "1", "-ar", "16000",
-                               "-c:a", "pcm_s16le", str(target)],
-                              check=True,
-                          )
-              if counts["positive"] == 0 or counts["negative"] == 0:
-                  raise SystemExit(f"Missing positive/negative MP3 recordings: {counts}")
-          print(f"Converted recordings: {counts}")
-          PY
       - name: Download private human WAV sample archive
         if: ${{ github.event_name == 'workflow_dispatch' && inputs.real_samples_zip_url != '' }}
         env:
