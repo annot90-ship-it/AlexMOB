@@ -72,6 +72,7 @@ public class AlexNativeSpeechBridge {
     public void start(String mode) {
         final long mySession = sessionSeq.incrementAndGet();
         final String safeMode = mode != null ? mode : "command";
+        AlexDiagnosticsLog.record(activity, "speech.start_requested", "mode=" + safeMode + " session=" + mySession);
         mainHandler.post(() -> {
             if (sessionSeq.get() != mySession) return;
             if (!hasPermission()) {
@@ -166,6 +167,7 @@ public class AlexNativeSpeechBridge {
 
     private void startInternal(String mode, long mySession) {
         if (sessionSeq.get() != mySession) return;
+        AlexDiagnosticsLog.record(activity, "speech.start_internal", "mode=" + mode + " session=" + mySession);
         destroyRecognizerOnly();
         if (!SpeechRecognizer.isRecognitionAvailable(activity)) {
             foregroundListening = false;
@@ -180,11 +182,14 @@ public class AlexNativeSpeechBridge {
                 @Override
                 public void onReadyForSpeech(Bundle params) {
                     if (sessionSeq.get() != mySession) return;
+                    AlexDiagnosticsLog.record(activity, "speech.ready", "mode=" + mode + " session=" + mySession);
                     dispatch("ready", mode, mySession);
                 }
 
                 @Override
-                public void onBeginningOfSpeech() {}
+                public void onBeginningOfSpeech() {
+                    AlexDiagnosticsLog.record(activity, "speech.beginning_of_speech", "mode=" + mode + " session=" + mySession);
+                }
 
                 @Override
                 public void onRmsChanged(float rmsdB) {}
@@ -193,11 +198,14 @@ public class AlexNativeSpeechBridge {
                 public void onBufferReceived(byte[] buffer) {}
 
                 @Override
-                public void onEndOfSpeech() {}
+                public void onEndOfSpeech() {
+                    AlexDiagnosticsLog.record(activity, "speech.end_of_speech", "mode=" + mode + " session=" + mySession);
+                }
 
                 @Override
                 public void onError(int error) {
                     if (sessionSeq.get() != mySession) return;
+                    AlexDiagnosticsLog.record(activity, "speech.error", "mode=" + mode + " session=" + mySession + " code=" + error);
                     boolean permissionError = error == SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS;
                     boolean permissionGranted = hasPermission();
                     boolean isBusy = (error == SpeechRecognizer.ERROR_RECOGNIZER_BUSY
@@ -241,6 +249,9 @@ public class AlexNativeSpeechBridge {
                     if (sessionSeq.get() != mySession) return;
                     ArrayList<String> matches =
                             results.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION);
+                    AlexDiagnosticsLog.record(activity, "speech.results", "mode=" + mode + " session=" + mySession
+                            + " count=" + (matches != null ? matches.size() : 0)
+                            + " firstLength=" + (matches != null && !matches.isEmpty() ? matches.get(0).length() : 0));
                     if (matches != null && !matches.isEmpty()) {
                         dispatch("result", matches.get(0), mySession);
                     }
@@ -253,6 +264,9 @@ public class AlexNativeSpeechBridge {
                     if (sessionSeq.get() != mySession) return;
                     ArrayList<String> matches =
                             partialResults.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION);
+                    AlexDiagnosticsLog.record(activity, "speech.partial_results", "mode=" + mode + " session=" + mySession
+                            + " count=" + (matches != null ? matches.size() : 0)
+                            + " firstLength=" + (matches != null && !matches.isEmpty() ? matches.get(0).length() : 0));
                     if (matches != null && !matches.isEmpty()) {
                         dispatch("partial", matches.get(0), mySession);
                     }
@@ -276,6 +290,7 @@ public class AlexNativeSpeechBridge {
             foregroundListening = true;
             recognizer.startListening(intent);
         } catch (Throwable t) {
+            AlexDiagnosticsLog.record(activity, "speech.start_exception", "mode=" + mode + " session=" + mySession + " type=" + t.getClass().getSimpleName());
             if (sessionSeq.get() == mySession) {
                 dispatch("error", "Не удалось запустить микрофон.", mySession);
                 dispatch("end", "", mySession);
@@ -323,6 +338,8 @@ public class AlexNativeSpeechBridge {
     }
 
     private void dispatch(String event, String value, long eventSession) {
+        AlexDiagnosticsLog.record(activity, "speech.dispatch_" + event, "session=" + eventSession
+                + " valueLength=" + (value != null ? value.length() : 0));
         mainHandler.post(() -> {
             if (webView == null || sessionSeq.get() != eventSession) return;
             String js = "window.__alexOnNativeSpeech && window.__alexOnNativeSpeech("
