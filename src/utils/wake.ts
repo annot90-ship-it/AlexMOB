@@ -9,6 +9,7 @@ interface NativeWakeBridge {
   saveCustomCommands?: (json: string) => void;
   getCustomCommands?: () => string;
   saveDiagnosticsToDownloads?: () => string;
+  recordDiagnosticEvent?: (event: string) => void;
   configure?: (enabled: boolean, wakeWord: string, chargingOnly: boolean, voiceId: string, voiceVolume: number, wakeSensitivity: number) => boolean;
   enterStandby?: () => void;
 }
@@ -69,6 +70,17 @@ export function enterNativeStandby(): void {
     getNativeWakeBridge()?.enterStandby?.();
   } catch {
     // На веб-версии нативного режима ожидания нет.
+  }
+}
+
+export function recordNativeDiagnosticEvent(event: string): void {
+  const bridge = getNativeWakeBridge();
+  if (!bridge || typeof bridge.recordDiagnosticEvent !== 'function') return;
+  try {
+    const safeEvent = event.replace(/[^a-zA-Z0-9_.-]/g, '_').slice(0, 80);
+    bridge.recordDiagnosticEvent(safeEvent);
+  } catch {
+    // Диагностика не должна влиять на работу приложения.
   }
 }
 
