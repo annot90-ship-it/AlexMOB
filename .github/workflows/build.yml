@@ -183,6 +183,7 @@ jobs:
           cp android-native/AlexNativeAccessibilityBridge.java "$JAVA_DIR/AlexNativeAccessibilityBridge.java"
           cp android-native/AlexWakeWordService.java "$JAVA_DIR/AlexWakeWordService.java"
           cp android-native/AlexNativeWakeBridge.java "$JAVA_DIR/AlexNativeWakeBridge.java"
+          cp android-native/AlexDiagnosticsLog.java "$JAVA_DIR/AlexDiagnosticsLog.java"
           cp android-native/AlexNativeWifiBridge.java "$JAVA_DIR/AlexNativeWifiBridge.java"
           cp android-native/MainActivity.java "$JAVA_DIR/MainActivity.java"
 
