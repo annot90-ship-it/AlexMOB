@@ -1320,3 +1320,13 @@
 - Следующий шаг после успешной сборки: установить 0.20.27 на оба телефона, включить фоновое ожидание имени и воспроизвести цикл около 1–2 минут. Затем выгрузить Logcat по тегу `AlexWakeWord` и сравнить последовательности событий, длительность сессий, коды ошибок и задержки рестарта. Не отправлять аудио и не публиковать полный системный лог, если он содержит личные данные.
 - Команда для Windows при подключённом телефоне и установленном ADB: `adb logcat -c`, затем `adb logcat -s AlexWakeWord:I`. Сначала воспроизвести проблему, затем остановить сбор через Ctrl+C и передать полученный текстовый фрагмент.
 - Изменённые файлы: `android-native/AlexWakeWordService.java`, `package.json`, `src/utils/wifiProtocol.ts`, `src/utils/wifiProtocol.test.ts`, `AI_PROMPT.md`, `HISTORY.md`. Изменений логики приложения не планировалось.
+
+
+## Исправление APK-сборки диагностической версии 0.20.30 (2026-12-28)
+
+- Причина падения Actions run #368: workflow копировал список Android-native Java-файлов вручную, но пропустил новый `android-native/AlexDiagnosticsLog.java`. Из-за этого Android-компиляция не находила класс `AlexDiagnosticsLog`; APK не создавался.
+- В `.github/workflows/build.yml` добавлено копирование `AlexDiagnosticsLog.java` в каталог Java-проекта перед Gradle-сборкой.
+- Версия повышена с 0.20.29 до **0.20.30** и синхронизирована в `package.json`, `src/utils/wifiProtocol.ts`, `src/utils/wifiProtocol.test.ts`.
+- Функциональный код приложения, диагностические события, алгоритм распознавания, фоновые службы, звонки, камера, передача файлов и сетевой протокол не менялись.
+- Проверка APK выполняется новой GitHub Actions сборкой после коммита. До успешного Android job APK не считать готовым. Физическое тестирование на телефоне не выполнено.
+- Изменённые файлы: `.github/workflows/build.yml`, `package.json`, `src/utils/wifiProtocol.ts`, `src/utils/wifiProtocol.test.ts`, `HISTORY.md`, `AI_PROMPT.md`.
