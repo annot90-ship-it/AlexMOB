@@ -357,6 +357,7 @@ public final class AlexWakeWordService extends Service {
     public void onCreate() {
         super.onCreate();
         running = true;
+        AlexDiagnosticsLog.record(this, "wake.service_create", "");
         activeInstance = this;
         AlexAccessibilityService.requestOverlaySync();
         audioManager = (AudioManager) getSystemService(Context.AUDIO_SERVICE);
@@ -368,6 +369,7 @@ public final class AlexWakeWordService extends Service {
     @Override
     public int onStartCommand(Intent intent, int flags, int startId) {
         String action = intent != null ? intent.getAction() : ACTION_START;
+        AlexDiagnosticsLog.record(this, "wake.service_start_command", "action=" + action + " enabled=" + isEnabled(this));
         if (ACTION_STOP.equals(action)) {
             saveConfig(this, false, getWakeWord(this), isChargingOnly(this));
             stopSelfCleanly();
@@ -410,6 +412,7 @@ public final class AlexWakeWordService extends Service {
     @Override
     public void onDestroy() {
         running = false;
+        AlexDiagnosticsLog.record(this, "wake.service_destroy", "");
         if (activeInstance == this) activeInstance = null;
         AlexAccessibilityService.requestOverlaySync();
         awaitingTts = false;
@@ -429,6 +432,7 @@ public final class AlexWakeWordService extends Service {
 
     private void stopSelfCleanly() {
         running = false;
+        AlexDiagnosticsLog.record(this, "wake.service_stop_cleanly", "");
         pendingUnlockCommand = null;
         pendingUnlockUntilMs = 0L;
         AlexAccessibilityService.stopAutoSwipeStatic();
@@ -702,6 +706,8 @@ public final class AlexWakeWordService extends Service {
         mainHandler.removeCallbacks(restartRunnable);
         Log.i(TAG, "event=restart_scheduled delayMs=" + delayMs
                 + " followUp=" + isInFollowUp() + " listening=" + isListening);
+        AlexDiagnosticsLog.record(this, "wake.restart_scheduled", "delayMs=" + delayMs
+                + " followUp=" + isInFollowUp() + " listening=" + isListening);
         mainHandler.postDelayed(restartRunnable, delayMs);
     }
 
@@ -726,6 +732,7 @@ public final class AlexWakeWordService extends Service {
             return;
         }
         if (!SpeechRecognizer.isRecognitionAvailable(this)) {
+            AlexDiagnosticsLog.record(this, "wake.recognition_unavailable", "");
             scheduleRestart(RESTART_ERROR_MS);
             return;
         }
@@ -805,6 +812,7 @@ public final class AlexWakeWordService extends Service {
     }
 
     private void playWakeChime(boolean doubleChime) {
+        AlexDiagnosticsLog.record(this, "wake.chime_requested", "double=" + doubleChime);
         new Thread(() -> {
             ToneGenerator tone = null;
             try {
@@ -906,6 +914,7 @@ public final class AlexWakeWordService extends Service {
         final long sessionId = ++recognizerSessionSequence;
         final long sessionStartedAtMs = System.currentTimeMillis();
         Log.i(TAG, "event=session_start id=" + sessionId + " followUp=" + isInFollowUp());
+        AlexDiagnosticsLog.record(this, "wake.session_start", "id=" + sessionId + " followUp=" + isInFollowUp());
         try {
             recognizer = SpeechRecognizer.createSpeechRecognizer(this);
             recognizer.setRecognitionListener(new RecognitionListener() {
@@ -914,6 +923,8 @@ public final class AlexWakeWordService extends Service {
                     isListening = true;
                     Log.i(TAG, "event=ready id=" + sessionId + " elapsedMs="
                             + (System.currentTimeMillis() - sessionStartedAtMs));
+                    AlexDiagnosticsLog.record(AlexWakeWordService.this, "wake.ready", "id=" + sessionId
+                            + " elapsedMs=" + (System.currentTimeMillis() - sessionStartedAtMs));
                     if (isInFollowUp()) {
                         AlexAccessibilityService.showOverlayHint("Говорите — слушаю…", 2000L);
                     }
@@ -923,6 +934,8 @@ public final class AlexWakeWordService extends Service {
                 public void onBeginningOfSpeech() {
                     Log.i(TAG, "event=beginning_of_speech id=" + sessionId + " elapsedMs="
                             + (System.currentTimeMillis() - sessionStartedAtMs));
+                    AlexDiagnosticsLog.record(AlexWakeWordService.this, "wake.beginning_of_speech", "id=" + sessionId
+                            + " elapsedMs=" + (System.currentTimeMillis() - sessionStartedAtMs));
                 }
 
                 @Override
@@ -935,6 +948,8 @@ public final class AlexWakeWordService extends Service {
                 public void onEndOfSpeech() {
                     Log.i(TAG, "event=end_of_speech id=" + sessionId + " elapsedMs="
                             + (System.currentTimeMillis() - sessionStartedAtMs));
+                    AlexDiagnosticsLog.record(AlexWakeWordService.this, "wake.end_of_speech", "id=" + sessionId
+                            + " elapsedMs=" + (System.currentTimeMillis() - sessionStartedAtMs));
                 }
 
                 @Override
@@ -942,6 +957,9 @@ public final class AlexWakeWordService extends Service {
                     Log.w(TAG, "event=error id=" + sessionId + " code=" + error
                             + " name=" + speechErrorName(error) + " elapsedMs="
                             + (System.currentTimeMillis() - sessionStartedAtMs));
+                    AlexDiagnosticsLog.record(AlexWakeWordService.this, "wake.error", "id=" + sessionId
+                            + " code=" + error + " name=" + speechErrorName(error)
+                            + " elapsedMs=" + (System.currentTimeMillis() - sessionStartedAtMs));
                     isListening = false;
                     destroyRecognizer();
                     if (error == SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS) {
@@ -974,6 +992,10 @@ public final class AlexWakeWordService extends Service {
                             + (matches != null ? matches.size() : 0) + " firstLength="
                             + (first != null ? first.length() : 0) + " elapsedMs="
                             + (System.currentTimeMillis() - sessionStartedAtMs));
+                    AlexDiagnosticsLog.record(AlexWakeWordService.this, "wake.partial_results", "id=" + sessionId
+                            + " count=" + (matches != null ? matches.size() : 0)
+                            + " firstLength=" + (first != null ? first.length() : 0)
+                            + " elapsedMs=" + (System.currentTimeMillis() - sessionStartedAtMs));
                     if (wakeHandledThisCycle || isInFollowUp()) return;
                     if (matches != null && !matches.isEmpty()) {
                         String heard = matches.get(0);
@@ -1001,6 +1023,10 @@ public final class AlexWakeWordService extends Service {
                             + (matches != null ? matches.size() : 0) + " firstLength="
                             + (first != null ? first.length() : 0) + " elapsedMs="
                             + (System.currentTimeMillis() - sessionStartedAtMs));
+                    AlexDiagnosticsLog.record(AlexWakeWordService.this, "wake.results", "id=" + sessionId
+                            + " count=" + (matches != null ? matches.size() : 0)
+                            + " firstLength=" + (first != null ? first.length() : 0)
+                            + " elapsedMs=" + (System.currentTimeMillis() - sessionStartedAtMs));
                     destroyRecognizer();
                     if (!wakeHandledThisCycle && matches != null && !matches.isEmpty()) {
                         String heard = matches.get(0);
@@ -1084,6 +1110,8 @@ public final class AlexWakeWordService extends Service {
         } catch (Throwable error) {
             Log.e(TAG, "event=start_exception id=" + sessionId + " type="
                     + error.getClass().getSimpleName(), error);
+            AlexDiagnosticsLog.record(this, "wake.start_exception", "id=" + sessionId
+                    + " type=" + error.getClass().getSimpleName());
             isListening = false;
             destroyRecognizer();
             if (error instanceof SecurityException) {
@@ -1231,6 +1259,7 @@ public final class AlexWakeWordService extends Service {
     };
 
     private void handleBareWakeWithAck() {
+        AlexDiagnosticsLog.record(this, "wake.keyword_matched_no_command", "");
         mainHandler.removeCallbacks(restartRunnable);
         mainHandler.removeCallbacks(followUpExpiryResumeRunnable);
         // Сначала ставим медиа на паузу, пока не запросили audio focus и не сбился isMusicActive().
@@ -1250,6 +1279,7 @@ public final class AlexWakeWordService extends Service {
     }
 
     private void handleWakeActivation(String command) {
+        AlexDiagnosticsLog.record(this, "wake.command_handoff", "commandLength=" + (command != null ? command.length() : 0));
         mainHandler.removeCallbacks(followUpExpiryResumeRunnable);
         releaseAudioFocus();
         String safeCmd = command != null ? command.trim() : "";
