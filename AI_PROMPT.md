@@ -20,7 +20,7 @@
 - tools/wake_word_samples/real/positive/: пользователь произносит «Алекс» (включая варианты «Алекса», «Аликс»), несколько условий громкости, интонации и расстояния.
 - tools/wake_word_samples/real/negative/: обычная русская речь без обращения к Алексу.
 - Формат строго WAV PCM16, mono, 16 000 Hz. Названия файлов могут отражать условия: quiet_far.wav, normal_near.wav, fast_call.wav.
-- После добавления WAV push в эти каталоги автоматически запускает workflow.
+- Поскольку репозиторий публичный, не коммитить личные записи в эти каталоги. Для частных пользовательских записей предпочтительно передать workflow_dispatch input real_samples_zip_url: прямой HTTPS URL ZIP с папками positive/ и negative/; ссылки не включать в отчёты.
 - Workflow manual dispatch имеет optional negative_dataset_url: прямой HTTPS URL ZIP архива с дополнительными negative-only WAV (PCM16, mono, 16 kHz). Не использовать приватные разговоры без согласия; не выкладывать чувствительные записи в публичный репозиторий.
 
 ### Дальнейшие шаги
@@ -33,7 +33,9 @@
 
 ### Состояние
 - Добавлены отдельный script/workflow и две папки для пользовательских WAV.
-- CI ещё не запускался; метрики и совместимость Python API пока не подтверждены.
+- Полный CI run 52288703566 завершился success, artifact ID 18047995735. 45 Piper samples: VAD+ASR 11 TP / 4 FN / 0 FP / 30 TN (73.3% recall); KWS 1 TP / 14 FN / 0 FP / 30 TN. Human samples отсутствовали, поэтому реальная точность не оценена.
+- Инициализация x86_64: KWS 0.398 s, ASR 0.774 s; процесс peak RSS 204840 KiB / 273832 KiB соответственно. Не трактовать как размер модели или Redmi measurements.
+- Исправлены реальные CI ошибки: setup-python pip cache без dependency manifest; несовпадение Silero ONNX inputs (реальный signature x/h/c); sherpa KWS get_result string API. Следующий run после добавления real_samples_zip_url проверяет workflow input для пользовательского ZIP.
 - Android исходники и версия приложения 0.20.33 должны оставаться неизменными.
 
 ## Активный этап 0.20.33 — исправление повторных сигналов follow-up (2026-12-28)
