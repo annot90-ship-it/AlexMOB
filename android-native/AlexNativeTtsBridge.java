@@ -155,6 +155,7 @@ public class AlexNativeTtsBridge {
     private boolean speakWithCompletion(String text, String speakerId, String optionsJson, Runnable onDone) {
         if (released || text == null || text.trim().isEmpty() || !isAvailable()) return false;
         final long seq = requestSeq.incrementAndGet();
+        AlexDiagnosticsLog.record(appContext, "tts.request", "seq=" + seq + " speaker=" + mapSpeakerToModelKey(speakerId));
         stopCurrentTrack();
         speaking.set(true);
         anySpeaking = true;
@@ -179,17 +180,22 @@ public class AlexNativeTtsBridge {
                     if (requestSeq.get() != seq) return;
                     OfflineTts tts = ensureEngineLoaded(modelKey);
                     if (tts == null || requestSeq.get() != seq) return;
+                    AlexDiagnosticsLog.record(appContext, "tts.generation_started", "seq=" + seq);
                     GeneratedAudio audio = tts.generate(safeText, 0, speed);
+                    AlexDiagnosticsLog.record(appContext, "tts.generation_finished", "seq=" + seq + " audio=" + (audio != null));
                     if (audio == null || requestSeq.get() != seq) return;
                     float[] samples = audio.getSamples();
                     int sampleRate = audio.getSampleRate();
                     if (samples == null || samples.length == 0 || sampleRate <= 0) return;
                     if (requestSeq.get() != seq) return;
+                    AlexDiagnosticsLog.record(appContext, "tts.playback_start", "seq=" + seq + " samples=" + samples.length + " sampleRate=" + sampleRate);
                     playPcm(samples, sampleRate, volume, seq);
                 } catch (Throwable error) {
+                    AlexDiagnosticsLog.record(appContext, "tts.exception", "seq=" + seq + " type=" + error.getClass().getSimpleName());
                     Log.e(TAG, "Ошибка офлайн-синтеза речи", error);
                 } finally {
                     if (requestSeq.get() == seq) {
+                        AlexDiagnosticsLog.record(appContext, "tts.request_finished", "seq=" + seq);
                         speaking.set(false);
                         anySpeaking = false;
                         AlexWakeWordService.onAssistantSpeechChanged(false);
@@ -198,6 +204,7 @@ public class AlexNativeTtsBridge {
                 }
             });
         } catch (RuntimeException rejected) {
+            AlexDiagnosticsLog.record(appContext, "tts.executor_rejected", "type=" + rejected.getClass().getSimpleName());
             speaking.set(false);
             anySpeaking = false;
             AlexWakeWordService.onAssistantSpeechChanged(false);
@@ -208,6 +215,7 @@ public class AlexNativeTtsBridge {
 
     @JavascriptInterface
     public void stop() {
+        AlexDiagnosticsLog.record(appContext, "tts.stop_requested", "");
         requestSeq.incrementAndGet();
         speaking.set(false);
         anySpeaking = false;
