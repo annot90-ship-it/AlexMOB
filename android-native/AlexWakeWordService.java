@@ -403,6 +403,7 @@ public final class AlexWakeWordService extends Service {
     public void onTaskRemoved(Intent rootIntent) {
         // Пользователь смахнул Алекс из списка недавних приложений —
         // немедленно убираем синюю плавающую кнопку и останавливаем автопролистывание.
+        AlexDiagnosticsLog.record(this, "wake.service_task_removed", "");
         AlexAccessibilityService.setTaskDismissed(true);
         AlexAccessibilityService.stopAutoSwipeStatic();
         stopSelfCleanly();
@@ -412,7 +413,7 @@ public final class AlexWakeWordService extends Service {
     @Override
     public void onDestroy() {
         running = false;
-        AlexDiagnosticsLog.record(this, "wake.service_destroy", "");
+        AlexDiagnosticsLog.record(this, "wake.service_destroy", "enabled=" + isEnabled(this) + " activeInstance=" + (activeInstance == this));
         if (activeInstance == this) activeInstance = null;
         AlexAccessibilityService.requestOverlaySync();
         awaitingTts = false;
@@ -432,7 +433,7 @@ public final class AlexWakeWordService extends Service {
 
     private void stopSelfCleanly() {
         running = false;
-        AlexDiagnosticsLog.record(this, "wake.service_stop_cleanly", "");
+        AlexDiagnosticsLog.record(this, "wake.service_stop_cleanly", "enabled=" + isEnabled(this) + " micPermission=" + hasMicPermission() + " chargingOnly=" + isChargingOnly(this) + " charging=" + isDeviceCharging());
         pendingUnlockCommand = null;
         pendingUnlockUntilMs = 0L;
         AlexAccessibilityService.stopAutoSwipeStatic();
@@ -817,6 +818,7 @@ public final class AlexWakeWordService extends Service {
             ToneGenerator tone = null;
             try {
                 tone = new ToneGenerator(AudioManager.STREAM_MUSIC, 60);
+                AlexDiagnosticsLog.record(this, "wake.chime_started", "double=" + doubleChime);
                 tone.startTone(ToneGenerator.TONE_PROP_BEEP, 95);
                 if (doubleChime) {
                     Thread.sleep(110);
