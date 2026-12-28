@@ -96,6 +96,8 @@ public class MainActivity extends BridgeActivity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         activityAlive = true;
+        AlexDiagnosticsLog.installCrashHandler(getApplicationContext());
+        AlexDiagnosticsLog.record(this, "activity.on_create", "sdk=" + Build.VERSION.SDK_INT);
         activeInstanceRef = new WeakReference<>(this);
         AlexAccessibilityService.setTaskDismissed(false);
         AlexAccessibilityService.requestOverlaySync();
@@ -177,6 +179,7 @@ public class MainActivity extends BridgeActivity {
         super.onResume();
         activityAlive = true;
         activityResumed = true;
+        AlexDiagnosticsLog.record(this, "activity.on_resume", "");
         AlexAccessibilityService.hideIncomingCallBanner();
         if (wifiBridge != null) {
             wifiBridge.cancelIncomingCallNotification();
@@ -188,6 +191,7 @@ public class MainActivity extends BridgeActivity {
     @Override
     public void onPause() {
         activityResumed = false;
+        AlexDiagnosticsLog.record(this, "activity.on_pause", "");
         super.onPause();
     }
 
@@ -392,6 +396,7 @@ public class MainActivity extends BridgeActivity {
     @Override
     public void onDestroy() {
         activityAlive = false;
+        AlexDiagnosticsLog.record(this, "activity.on_destroy", "");
         activityResumed = false;
         if (activeInstanceRef.get() == this) {
             activeInstanceRef = new WeakReference<>(null);
