@@ -25,7 +25,7 @@
 
 ### Дальнейшие шаги
 1. Запустить Actions workflow «Benchmark Russian wake-word models (isolated)».
-2. Проверить установку зависимостей, загрузку моделей, KWS initialization, Silero VAD и Zipformer inference. Python API совместимость пока не подтверждена.
+2. Первый полный CI run 52288703566 подтвердил установку зависимостей, загрузку моделей, Piper synthesis, KWS, Silero VAD и Zipformer inference. Follow-up run 52288947597 проверяет workflow с новым real_samples_zip_url input; проверить его итог.
 3. Скачать artifact alexmob-wake-model-benchmark; изучить benchmark_report.json и sample_results.csv.
 4. Повторить запуск с реальными WAV и оценивать human метрики отдельно от Piper.
 5. При ошибке исправлять только benchmark script/workflow. Не менять app source без нового отдельного разрешения.
