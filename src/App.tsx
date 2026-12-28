@@ -121,6 +121,7 @@ import {
 } from './utils/wake';
 import {
   createAssistantRuntime,
+  detectUnmatchedPeerMessageIntent,
   detectUnsupportedInAppAction,
   findInstalledAppByQuery,
   findOfflineGuide,
@@ -3575,8 +3576,13 @@ export function App() {
         }
       }
 
-      // Передача сообщения в чат другому помощнику (понимает падежи имён и фразы «чтобы он своему владельцу сказал»)
-      const peerMsgCmd = parsePeerMessageCommand(cleaned, state.peers, activeDevice.id);
+      // Передача сообщения в чат другому помощнику (понимает падежи имён, латиницу Jarvis <-> Джарвис и фразы «отправить в чат сообщение...»)
+      const peerMsgCmd = parsePeerMessageCommand(
+        cleaned,
+        state.peers,
+        activeDevice.id,
+        activeDevice.assistantName
+      );
       if (peerMsgCmd) {
         const { target, messageBody } = peerMsgCmd;
         const ownerSpoken = formatPoliteMessage(
@@ -3597,6 +3603,32 @@ export function App() {
         setActiveTab('chat');
         const targetLabel = target.ownerName.trim() || target.assistantName;
         reply(`Передал для ${targetLabel}: «${messageBody}».`);
+        return;
+      }
+
+      // Не пускаем явные команды отправки сообщений в Qwen (чтобы не было выдумок и таймаута 35 сек)
+      const unmatchedPeerMsg = detectUnmatchedPeerMessageIntent(
+        cleaned,
+        state.peers,
+        activeDevice.id,
+        activeDevice.assistantName
+      );
+      if (unmatchedPeerMsg) {
+        if (unmatchedPeerMsg.kind === 'disabled_target') {
+          reply(
+            `Контакт «${unmatchedPeerMsg.disabledName || 'помощник'}» сейчас отключён. Включите его в разделе «Собеседники», и я отправлю сообщение.`
+          );
+        } else if (unmatchedPeerMsg.kind === 'empty_body') {
+          reply('Что именно передать? Скажите, например: «Отправь Джарвису купить хлеб».');
+        } else if (unmatchedPeerMsg.availableTargets.length > 0) {
+          reply(
+            `Не понял получателя для сообщения. Доступны: ${unmatchedPeerMsg.availableTargets.join(', ')}. Скажите, например: «Отправь сообщение ${unmatchedPeerMsg.availableTargets[0]}: купить хлеб».`
+          );
+        } else {
+          reply(
+            'Сейчас нет подключённых помощников по Wi-Fi. Сначала соедините телефоны в разделе «Собеседники», затем повторите отправку.'
+          );
+        }
         return;
       }
 

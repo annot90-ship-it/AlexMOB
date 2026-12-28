@@ -195,6 +195,31 @@ public class MainActivity extends BridgeActivity {
         super.onPause();
     }
 
+    @Override
+    public void onStop() {
+        // Не даём окну помощника «залипать» поверх блокировки и всплывать при подключении зарядки.
+        // Фоновая служба AlexWakeWordService (AudioRecord + WakeLock) от этих флагов не зависит и продолжает слушать.
+        if (!callActive) {
+            clearLockScreenFlags();
+        }
+        super.onStop();
+    }
+
+    private void clearLockScreenFlags() {
+        try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
+                setShowWhenLocked(false);
+                setTurnScreenOn(false);
+            } else {
+                getWindow().clearFlags(
+                        WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED
+                                | WindowManager.LayoutParams.FLAG_TURN_SCREEN_ON
+                );
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
     private boolean enterPipIfSupported() {
         if (!callActive) return false;
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
@@ -334,10 +359,16 @@ public class MainActivity extends BridgeActivity {
                     km.requestDismissKeyguard(this, new KeyguardManager.KeyguardDismissCallback() {
                         @Override
                         public void onDismissSucceeded() {
+                            if (!callActive) {
+                                clearLockScreenFlags();
+                            }
                             AlexWakeWordService.onScreenUnlockedFromActivity();
                         }
                     });
                 } else {
+                    if (!callActive) {
+                        clearLockScreenFlags();
+                    }
                     AlexWakeWordService.onScreenUnlockedFromActivity();
                 }
             } catch (Throwable ignored) {

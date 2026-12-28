@@ -1,6 +1,7 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  detectUnmatchedPeerMessageIntent,
   findTargetDevice,
   formatPoliteMessage,
   formatRussianDuration,
@@ -121,6 +122,78 @@ describe('commandTools', () => {
     assert.equal(
       formatPoliteMessage(sender, maxim, relay.messageBody, 'polite'),
       'Иван, Сергей просит передать: я его жду в 18:00 дома.'
+    );
+  });
+
+  it('handles Latin/Cyrillic assistant names (Jarvis <-> Джарвис), Виталий/Виталику, and chat phrasing without falling into LLM', () => {
+    const sender = makeDevice({ id: 'dev-alex', assistantName: 'Алекс', ownerName: 'Сергей', ownerGreeting: 'Сергей' });
+    const jarvisVitaliy = makeDevice({
+      id: 'dev-jarvis',
+      assistantName: 'Jarvis',
+      ownerName: 'Виталий',
+      ownerGreeting: 'Виталик',
+    });
+
+    const cmd1 = parsePeerMessageCommand(
+      'Отправить в чат сообщения там джарвису купить хлеб',
+      [jarvisVitaliy],
+      sender.id
+    );
+    assert.ok(cmd1);
+    assert.equal(cmd1.target.id, 'dev-jarvis');
+    assert.equal(cmd1.messageBody, 'Купить хлеб');
+
+    const cmd2 = parsePeerMessageCommand(
+      'Отправь сообщение Виталику купить хлеб',
+      [jarvisVitaliy],
+      sender.id
+    );
+    assert.ok(cmd2);
+    assert.equal(cmd2.target.id, 'dev-jarvis');
+    assert.equal(cmd2.messageBody, 'Купить хлеб');
+
+    const cmdVitaliyOnly = parsePeerMessageCommand(
+      'отправь сообщение Виталику купить хлеб',
+      [makeDevice({ id: 'dev-v', assistantName: 'Jarvis', ownerName: 'Виталий', ownerGreeting: 'Виталий' })],
+      sender.id
+    );
+    assert.ok(cmdVitaliyOnly);
+    assert.equal(cmdVitaliyOnly.messageBody, 'Купить хлеб');
+
+    const cmdFuzzy = parsePeerMessageCommand(
+      'отправь сообщение джервису купить молоко',
+      [jarvisVitaliy],
+      sender.id
+    );
+    assert.ok(cmdFuzzy);
+    assert.equal(cmdFuzzy.target.id, 'dev-jarvis');
+    assert.equal(cmdFuzzy.messageBody, 'Купить молоко');
+
+    const unmatched = detectUnmatchedPeerMessageIntent(
+      'отправить в чат сообщение неизвестному купить хлеб',
+      [jarvisVitaliy],
+      sender.id
+    );
+    assert.ok(unmatched);
+    assert.equal(unmatched.kind, 'no_target');
+    assert.deepEqual(unmatched.availableTargets, ['Jarvis (Виталий)']);
+
+    const disabled = detectUnmatchedPeerMessageIntent(
+      'отправь сообщение Джарвису купить хлеб',
+      [{ ...jarvisVitaliy, allowed: false }],
+      sender.id
+    );
+    assert.ok(disabled);
+    assert.equal(disabled.kind, 'disabled_target');
+
+    // Не перехватываем обычные вопросы к помощнику/Qwen
+    assert.equal(
+      detectUnmatchedPeerMessageIntent('скажи который час', [jarvisVitaliy], sender.id),
+      null
+    );
+    assert.equal(
+      detectUnmatchedPeerMessageIntent('напиши рецепт блинов', [jarvisVitaliy], sender.id),
+      null
     );
   });
 });

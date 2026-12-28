@@ -259,6 +259,110 @@ export function parseTimerCommand(text: string): {
   };
 }
 
+function transliterateLatinToCyrillic(input: string): string {
+  let s = input.toLowerCase().replace(/ё/g, 'е');
+  if (!/[a-z]/.test(s)) return s;
+  const pairs: Array<[string, string]> = [
+    ['shch', 'щ'],
+    ['sch', 'щ'],
+    ['dzh', 'дж'],
+    ['zh', 'ж'],
+    ['ch', 'ч'],
+    ['sh', 'ш'],
+    ['kh', 'х'],
+    ['ts', 'ц'],
+    ['ph', 'ф'],
+    ['th', 'т'],
+    ['ck', 'к'],
+    ['qu', 'кв'],
+    ['ya', 'я'],
+    ['yu', 'ю'],
+    ['ye', 'е'],
+    ['yo', 'е'],
+    ['ce', 'се'],
+    ['ci', 'си'],
+    ['cy', 'си'],
+    ['ge', 'дже'],
+    ['gi', 'джи'],
+    ['ee', 'и'],
+    ['oo', 'у'],
+    ['ai', 'ай'],
+    ['ay', 'ай'],
+    ['ei', 'ей'],
+    ['ey', 'ей'],
+  ];
+  for (const [lat, cyr] of pairs) {
+    s = s.split(lat).join(cyr);
+  }
+  const single: Record<string, string> = {
+    a: 'а',
+    b: 'б',
+    c: 'к',
+    d: 'д',
+    e: 'е',
+    f: 'ф',
+    g: 'г',
+    h: 'х',
+    i: 'и',
+    j: 'дж',
+    k: 'к',
+    l: 'л',
+    m: 'м',
+    n: 'н',
+    o: 'о',
+    p: 'п',
+    q: 'к',
+    r: 'р',
+    s: 'с',
+    t: 'т',
+    u: 'у',
+    v: 'в',
+    w: 'в',
+    x: 'кс',
+    y: 'и',
+    z: 'з',
+  };
+  return s
+    .split('')
+    .map((ch) => single[ch] ?? ch)
+    .join('');
+}
+
+function addRussianCaseVariantsForBase(base: string, out: Set<string>): void {
+  if (base.length < 2) return;
+  out.add(base);
+  const words = base.split(' ');
+  const lastWord = words[words.length - 1];
+  const prefix = words.length > 1 ? `${words.slice(0, -1).join(' ')} ` : '';
+  if (lastWord.length < 3) return;
+  const last = lastWord[lastWord.length - 1];
+  let stem = lastWord;
+  let endings: string[] = [];
+  if (lastWord.endsWith('ий') && lastWord.length >= 4) {
+    // Виталий -> Виталия/Виталию/Виталием + разговорная форма Виталик/Виталику/Виталика
+    const root = lastWord.slice(0, -2);
+    for (const end of ['ий', 'ия', 'ию', 'ие', 'ием', 'ии', 'ик', 'ика', 'ику', 'ике', 'иком']) {
+      out.add(`${prefix}${root}${end}`);
+    }
+    return;
+  }
+  if (last === 'а') {
+    stem = lastWord.slice(0, -1);
+    endings = ['а', 'у', 'е', 'ой', 'ою', 'ы', 'и'];
+  } else if (last === 'я') {
+    stem = lastWord.slice(0, -1);
+    endings = ['я', 'ю', 'е', 'ей', 'и'];
+  } else if (last === 'й' || last === 'ь') {
+    stem = lastWord.slice(0, -1);
+    endings = ['й', 'ь', 'я', 'ю', 'е', 'ем', 'ей', 'и'];
+  } else if (/[бвгджзклмнпрстфхцчшщ]/.test(last)) {
+    endings = ['а', 'у', 'е', 'ом', 'ем', 'ы', 'и'];
+  }
+  for (const end of endings) {
+    out.add(`${prefix}${stem}${end}`);
+  }
+}
+
 function buildRussianNameVariants(rawName: string): string[] {
   const clean = rawName
     .toLowerCase()
@@ -267,40 +371,65 @@ function buildRussianNameVariants(rawName: string): string[] {
     .replace(/\s+/g, ' ')
     .trim();
   if (clean.length < 2) return [];
-  const variants = new Set<string>([clean]);
-  // Склоняем только последнее слово (или единственное имя): Максим -> Максиму/Максима/Максиме/Максимом
-  const words = clean.split(' ');
-  const lastWord = words[words.length - 1];
-  const prefix = words.length > 1 ? `${words.slice(0, -1).join(' ')} ` : '';
-  if (lastWord.length >= 3) {
-    const last = lastWord[lastWord.length - 1];
-    let stem = lastWord;
-    let endings: string[] = [];
-    if (last === 'а') {
-      stem = lastWord.slice(0, -1);
-      endings = ['а', 'у', 'е', 'ой', 'ою', 'ы', 'и'];
-    } else if (last === 'я') {
-      stem = lastWord.slice(0, -1);
-      endings = ['я', 'ю', 'е', 'ей', 'и'];
-    } else if (last === 'й' || last === 'ь') {
-      stem = lastWord.slice(0, -1);
-      endings = ['й', 'ь', 'я', 'ю', 'е', 'ем', 'ей', 'и'];
-    } else if (/[бвгджзклмнпрстфхцчшщ]/.test(last)) {
-      endings = ['а', 'у', 'е', 'ом', 'ем', 'ы', 'и'];
-    }
-    for (const end of endings) {
-      variants.add(`${prefix}${stem}${end}`);
+  const variants = new Set<string>();
+  addRussianCaseVariantsForBase(clean, variants);
+  if (/[a-z]/.test(clean)) {
+    const cyr = transliterateLatinToCyrillic(clean);
+    if (cyr !== clean) {
+      addRussianCaseVariantsForBase(cyr, variants);
+      // Для английских имён с немой «e» на конце (Alice -> Алис/Алиса)
+      if (clean.endsWith('e') && clean.length >= 4 && cyr.endsWith('е')) {
+        addRussianCaseVariantsForBase(cyr.slice(0, -1), variants);
+        addRussianCaseVariantsForBase(`${cyr.slice(0, -1)}а`, variants);
+      }
     }
   }
   return Array.from(variants);
 }
 
-function matchDeviceNameInText(textLower: string, device: DeviceProfile): string | null {
+function levenshteinDistance(a: string, b: string): number {
+  if (a === b) return 0;
+  if (!a.length) return b.length;
+  if (!b.length) return a.length;
+  const prev = new Array<number>(b.length + 1);
+  const curr = new Array<number>(b.length + 1);
+  for (let j = 0; j <= b.length; j++) prev[j] = j;
+  for (let i = 1; i <= a.length; i++) {
+    curr[0] = i;
+    for (let j = 1; j <= b.length; j++) {
+      const cost = a[i - 1] === b[j - 1] ? 0 : 1;
+      curr[j] = Math.min(curr[j - 1] + 1, prev[j] + 1, prev[j - 1] + cost);
+    }
+    for (let j = 0; j <= b.length; j++) prev[j] = curr[j];
+  }
+  return prev[b.length];
+}
+
+function areFirstSoundsCompatible(a: string, b: string): boolean {
+  if (!a || !b) return false;
+  if (a[0] === b[0]) return true;
+  const groups = [
+    ['д', 'ж'],
+    ['с', 'з', 'ц'],
+    ['а', 'э', 'е'],
+    ['и', 'й', 'е'],
+    ['ф', 'в'],
+    ['к', 'г'],
+  ];
+  return groups.some((g) => g.includes(a[0]) && g.includes(b[0]));
+}
+
+function matchDeviceNameInText(
+  textLower: string,
+  device: DeviceProfile,
+  allowFuzzy = false
+): string | null {
   const rawNames = [device.ownerName, device.assistantName, device.ownerGreeting]
     .map((s) => s.trim())
     .filter((s) => s.length >= 2)
     .sort((a, b) => b.length - a.length);
 
+  // 1) Точное совпадение с учётом падежей, транслитерации (Jarvis <-> Джарвис) и Виталий <-> Виталик
   for (const name of rawNames) {
     const variants = buildRussianNameVariants(name).sort((a, b) => b.length - a.length);
     for (const variant of variants) {
@@ -310,73 +439,115 @@ function matchDeviceNameInText(textLower: string, device: DeviceProfile): string
       if (match) return match[2];
     }
   }
+
+  // 2) Осторожный нечёткий поиск (для опечаток распознавания речи вроде «Джервису» / «Джарвизу»)
+  if (allowFuzzy) {
+    const tokens = textLower
+      .split(/[^a-zа-яё0-9-]+/i)
+      .map((t) => t.trim())
+      .filter((t) => t.length >= 4)
+      .slice(0, 5);
+    const STOP_WORDS = new Set([
+      'чтобы',
+      'чтоб',
+      'купить',
+      'нужно',
+      'надо',
+      'привет',
+      'пожалуйста',
+      'помощнику',
+      'помощника',
+      'ассистенту',
+      'владельцу',
+      'хозяину',
+      'сообщение',
+      'сообщения',
+      'отправить',
+      'отправь',
+      'напиши',
+      'передай',
+      'сказать',
+      'через',
+      'срочно',
+      'быстро',
+      'сейчас',
+      'телефон',
+      'второй',
+    ]);
+    for (const token of tokens) {
+      if (STOP_WORDS.has(token)) continue;
+      const tokenCyr = transliterateLatinToCyrillic(token);
+      for (const name of rawNames) {
+        const variants = buildRussianNameVariants(name).filter((v) => !v.includes(' ') && v.length >= 4);
+        for (const variant of variants) {
+          const maxDist = Math.max(variant.length, tokenCyr.length) >= 6 ? 2 : 1;
+          if (Math.abs(variant.length - tokenCyr.length) > maxDist) continue;
+          if (!areFirstSoundsCompatible(variant, tokenCyr)) continue;
+          const dist = levenshteinDistance(variant, tokenCyr);
+          if (dist > 0 && dist <= maxDist) {
+            return token;
+          }
+        }
+      }
+    }
+  }
   return null;
 }
 
 export function findTargetDevice(
   text: string,
   devices: DeviceProfile[],
-  activeDeviceId: string
+  activeDeviceId: string,
+  allowFuzzy = false
 ): DeviceProfile | null {
   const lower = text.toLowerCase().replace(/ё/g, 'е');
   for (const device of devices) {
     if (device.id === activeDeviceId || !device.allowed) continue;
-    if (matchDeviceNameInText(lower, device)) {
+    if (matchDeviceNameInText(lower, device, allowFuzzy)) {
       return device;
     }
   }
   return null;
 }
 
-/**
- * Разбирает естественные голосовые просьбы передать сообщение другому помощнику для его владельца:
- * - «напиши Максиму: я жду тебя дома в 18:00»
- * - «передай помощнику Максиму, чтобы он своему владельцу сказал, что я его жду в 18:00 дома»
- * - «открой чат и скажи Максиму, что мне надо купить хлеб»
- */
-export function parsePeerMessageCommand(
-  text: string,
-  devices: DeviceProfile[],
-  activeDeviceId: string
-): { target: DeviceProfile; messageBody: string; forOwner: boolean } | null {
-  const cleaned = text.trim();
-  if (!cleaned) return null;
-  const normalized = cleaned
-    .replace(/^(?:(?:алекс|эй|слушай|пожалуйста)\s*[,.:!?\-]?\s*)+/i, '')
+function stripLeadingCallPrefix(input: string, selfAssistantName?: string): string {
+  let out = input.trim();
+  const wakeNames = new Set<string>(['алекс', 'алекса', 'аликс']);
+  if (selfAssistantName && selfAssistantName.trim().length >= 2) {
+    for (const v of buildRussianNameVariants(selfAssistantName)) {
+      if (!v.includes(' ')) wakeNames.add(v);
+    }
+  }
+  const wakeAlt = Array.from(wakeNames)
+    .sort((a, b) => b.length - a.length)
+    .map((n) => n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))
+    .join('|');
+  const leadRe = new RegExp(`^(?:(?:${wakeAlt}|эй|слушай|пожалуйста)\\s*[,.:!?\\-—]?\\s*)+`, 'i');
+  out = out.replace(leadRe, '').trim();
+  out = out
     .replace(
-      /^(?:(?:открой|зайди\s+в|перейди\s+в)\s+(?:свой\s+|мой\s+)?(?:чат|переписку)\s+и\s+|в\s+чате\s+|по\s+(?:wi-?fi|вай\s*фа[а-я]*)\s+)/i,
+      /^(?:(?:открой|зайди\s+в|перейди\s+в)\s+(?:свой\s+|мой\s+)?(?:чат|переписку)\s+и\s+|в\s+чате\s+|в\s+чат\s+|через\s+чат\s+|по\s+(?:wi-?fi|вай\s*фа[а-я]*|сети)\s+)/i,
       ''
     )
     .trim();
+  return out;
+}
 
-  const verbMatch = normalized.match(
-    /^(?:передай|передать|скажи|сказать|напиши|написать|отправь|отправить|сообщи|сообщить|оповести|предупреди|попроси)(?:\s+(?:сообщение|текст|заметку))?(?:\s+(?:для|к|в))?\s+(.+)$/i
-  );
-  if (!verbMatch) return null;
+const PEER_MESSAGE_LEAD_FILLER_RE =
+  /^(?:пожалуйста|мне|срочно|быстро|сейчас|тут|там|тоже|уже|еще|ещё|в\s+чате|в\s+чат|через\s+чат|в\s+сообщения|по\s+(?:wi-?fi|вай\s*фа[а-я]*|сети)|на\s+(?:другой|второй)\s+телефон|на\s+телефон|сообщени[а-я]*|текст(?:ом|овое)?|смс|эсэмэс|записк[а-я]*|заметк[а-я]*|весточк[а-я]*|для|ко|к|в|на|моему|нашему|своему|другому|второму|тому|этому|его|ее|её|помощник[а-я]*|ассистент[а-я]*|контакт[а-я]*|устройств[а-я]*|телефон[а-я]*|владельц[а-я]*|хозяин[а-я]*|другу|товарищу|человеку)[\s,.:!\-—]+/i;
 
-  const afterVerb = verbMatch[1].trim();
-  const target = findTargetDevice(afterVerb, devices, activeDeviceId);
-  if (!target) return null;
-
-  const afterVerbLower = afterVerb.toLowerCase().replace(/ё/g, 'е');
-  const matchedVariant = matchDeviceNameInText(afterVerbLower, target);
-  if (!matchedVariant) return null;
-
-  const escapedVariant = matchedVariant.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-  const nameRe = new RegExp(
-    `^(?:(?:его|ее|её|другому|нашему|моему|своему)?\\s*(?:помощнику|помощника|ассистенту|ассистента|контакту|устройству|телефону|владельцу|хозяину)?\\s*)*${escapedVariant}[\\s,.:!\\-—]*`,
-    'i'
-  );
-
-  let body = afterVerb.replace(nameRe, '').trim();
-  if (body === afterVerb) {
-    // Если имя встретилось чуть позже в короткой вводной части, аккуратно отрезаем до конца имени
-    const idx = afterVerbLower.indexOf(matchedVariant);
-    if (idx >= 0 && idx <= 28) {
-      body = afterVerb.slice(idx + matchedVariant.length).replace(/^[\s,.:!\-—]+/, '').trim();
-    }
+function stripPeerMessageLeadFillers(input: string): string {
+  let out = input.trim();
+  for (let i = 0; i < 8; i++) {
+    const next = out.replace(PEER_MESSAGE_LEAD_FILLER_RE, '').trim();
+    if (next === out) break;
+    out = next;
   }
+  return out;
+}
 
+function cleanRelayBody(rawBody: string): { body: string; forOwner: boolean } {
+  let body = rawBody.replace(/^[\s,.:;!\-—]+/, '').trim();
   let forOwner = false;
   const relayPatterns = [
     /^(?:чтобы|чтоб)\s+(?:он|она|помощник|ассистент)?\s*(?:своему\s+|своей\s+)?(?:владельцу|владелице|хозяину|хозяйке|человеку|ему|ей)\s+(?:сказал[ао]?|передал[ао]?|сообщил[ао]?|написал[ао]?|оповестил[ао]?|напомнил[ао]?)(?:\s*[,.:;\-—]?\s*(?:что|чтобы|чтоб))?[\s,.:;\-—]*/i,
@@ -392,12 +563,138 @@ export function parsePeerMessageCommand(
   }
   body = body
     .replace(/^(?:что|чтобы|чтоб|будто)\s+/i, '')
+    .replace(/^(?:текст|сообщение)\s*[:\-—]?\s*/i, '')
     .replace(/^[\s,.:;\-—]+/, '')
     .trim();
+  return { body, forOwner };
+}
 
-  if (!body || body.length < 2) return null;
-  const formattedBody = body.charAt(0).toUpperCase() + body.slice(1);
-  return { target, messageBody: formattedBody, forOwner };
+/**
+ * Разбирает естественные голосовые просьбы передать сообщение другому помощнику для его владельца:
+ * - «отправь сообщение Виталику купить хлеб»
+ * - «отправить в чат сообщения Джарвису купить хлеб» (даже если имя записано латиницей Jarvis)
+ * - «передай помощнику Максиму, чтобы он своему владельцу сказал, что я его жду в 18:00 дома»
+ * - «открой чат и скажи Максиму, что мне надо купить хлеб»
+ */
+export function parsePeerMessageCommand(
+  text: string,
+  devices: DeviceProfile[],
+  activeDeviceId: string,
+  selfAssistantName?: string
+): { target: DeviceProfile; messageBody: string; forOwner: boolean } | null {
+  const cleaned = text.trim();
+  if (!cleaned) return null;
+  const normalized = stripLeadingCallPrefix(cleaned, selfAssistantName);
+
+  const verbMatch = normalized.match(
+    /^(?:передай|передать|перешли|переслать|скажи|сказать|напиши|написать|отправь|отправить|пошли|послать|скинь|скинуть|сообщи|сообщить|оповести|предупреди|попроси|набери)\s+(.+)$/i
+  );
+  if (!verbMatch) return null;
+
+  const afterVerb = stripPeerMessageLeadFillers(verbMatch[1]);
+  if (!afterVerb) return null;
+
+  const target =
+    findTargetDevice(afterVerb, devices, activeDeviceId, false) ??
+    findTargetDevice(afterVerb, devices, activeDeviceId, true);
+  if (!target) return null;
+
+  const afterVerbLower = afterVerb.toLowerCase().replace(/ё/g, 'е');
+  const matchedVariant =
+    matchDeviceNameInText(afterVerbLower, target, false) ??
+    matchDeviceNameInText(afterVerbLower, target, true);
+  if (!matchedVariant) return null;
+
+  const escapedVariant = matchedVariant.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const nameRe = new RegExp(`^${escapedVariant}[\\s,.:!\\-—]*`, 'i');
+
+  let body = afterVerb.replace(nameRe, '').trim();
+  if (body === afterVerb) {
+    const idx = afterVerbLower.indexOf(matchedVariant);
+    if (idx >= 0 && idx <= 36) {
+      body = afterVerb.slice(idx + matchedVariant.length).replace(/^[\s,.:!\-—]+/, '').trim();
+    }
+  }
+
+  const relay = cleanRelayBody(body);
+  if (!relay.body || relay.body.length < 2) return null;
+  const formattedBody = relay.body.charAt(0).toUpperCase() + relay.body.slice(1);
+  return { target, messageBody: formattedBody, forOwner: relay.forOwner };
+}
+
+/**
+ * Определяет, что пользователь явно просил отправить сообщение в чат другому помощнику,
+ * но получатель не найден / отключён / не указан текст — чтобы команда не ушла в Qwen
+ * и не превратилась в выдуманный ответ или таймаут 35 секунд.
+ */
+export function detectUnmatchedPeerMessageIntent(
+  text: string,
+  devices: DeviceProfile[],
+  activeDeviceId: string,
+  selfAssistantName?: string
+): {
+  kind: 'no_target' | 'disabled_target' | 'empty_body';
+  availableTargets: string[];
+  disabledName?: string;
+} | null {
+  const cleaned = text.trim();
+  if (!cleaned) return null;
+  const normalized = stripLeadingCallPrefix(cleaned, selfAssistantName);
+  const lower = normalized.toLowerCase().replace(/ё/g, 'е');
+
+  const isStrongSend =
+    /^(?:отправь|отправить|перешли|переслать|пошли|послать|скинь|скинуть|передай|передать)(?=$|[\s,.:;!?—-])/.test(
+      lower
+    ) &&
+    /(?:сообщени[а-я]*|чат[а-я]*|смс|эсэмэс|вай\s*фа[а-я]*|wi-?fi|помощник[а-я]*|ассистент[а-я]*|владельц[а-я]*|хозяин[а-я]*|второй\s+телефон|на\s+телефон)/.test(
+      lower
+    );
+  const isStrongWrite =
+    /^(?:напиши|написать)(?=$|[\s,.:;!?—-])/.test(lower) &&
+    /(?:в\s+чат|в\s+чате|через\s+чат|сообщени[а-я]*|смс|эсэмэс|вай\s*фа[а-я]*|wi-?fi|помощник[а-я]*|ассистент[а-я]*)/.test(
+      lower
+    );
+  if (!isStrongSend && !isStrongWrite) return null;
+
+  const availableTargets = devices
+    .filter((d) => d.id !== activeDeviceId && d.allowed)
+    .map((d) => {
+      const a = d.assistantName.trim();
+      const o = d.ownerName.trim();
+      if (a && o && a.toLowerCase() !== o.toLowerCase()) return `${a} (${o})`;
+      return a || o || 'Помощник';
+    });
+
+  // Проверяем, не совпадает ли имя с отключённым собеседником
+  const afterVerb = stripPeerMessageLeadFillers(
+    lower.replace(
+      /^(?:передай|передать|перешли|переслать|напиши|написать|отправь|отправить|пошли|послать|скинь|скинуть)\s+/i,
+      ''
+    )
+  );
+  const disabledMatch = devices.find(
+    (d) =>
+      d.id !== activeDeviceId &&
+      !d.allowed &&
+      Boolean(matchDeviceNameInText(afterVerb, d, false) ?? matchDeviceNameInText(afterVerb, d, true))
+  );
+  if (disabledMatch) {
+    return {
+      kind: 'disabled_target',
+      availableTargets,
+      disabledName: disabledMatch.ownerName.trim() || disabledMatch.assistantName.trim(),
+    };
+  }
+
+  // Если получатель найден, но текст сообщения оказался пустым
+  const enabledMatch =
+    findTargetDevice(afterVerb, devices, activeDeviceId, false) ??
+    findTargetDevice(afterVerb, devices, activeDeviceId, true);
+  if (enabledMatch) {
+    return { kind: 'empty_body', availableTargets };
+  }
+
+  return { kind: 'no_target', availableTargets };
 }
 
 export function matchSmallTalkReply(
