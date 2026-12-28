@@ -214,7 +214,7 @@ public final class AlexNativeWakeBridge {
         report.append("\n[ЖУРНАЛ СОБСТВЕННЫХ ПРОЦЕССОВ ANDROID]\n");
         report.append("Собираются диагностические теги AlexMOB; IP-адреса маскируются.\n");
         report.append("Текст распознанной речи и содержимое команд исключаются.\n\n");
-        Process logProcess = null;
+        java.lang.Process logProcess = null;
         try {
             logProcess = new ProcessBuilder(
                     "logcat", "-d", "-v", "threadtime",
