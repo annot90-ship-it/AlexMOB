@@ -137,13 +137,12 @@ def detect_kws(spotter, audio: np.ndarray):
     stream = spotter.create_stream()
     start = time.perf_counter()
     detected = False
-    for offset in range(0, len(audio), 1600):
-        stream.accept_waveform(16000, audio[offset:offset + 1600])
-        while spotter.is_ready(stream):
-            spotter.decode_stream(stream)
-        if spotter.get_result(stream).keyword:
-            detected = True
-            break
+    stream.accept_waveform(16000, audio)
+    stream.accept_waveform(16000, np.zeros(int(0.66 * 16000), dtype=np.float32))
+    stream.input_finished()
+    while spotter.is_ready(stream):
+        spotter.decode_stream(stream)
+    detected = bool(spotter.get_result(stream))
     return detected, time.perf_counter() - start
 
 def make_vad_session(vad_path: Path):
