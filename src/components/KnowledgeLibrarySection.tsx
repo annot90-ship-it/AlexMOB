@@ -96,6 +96,7 @@ export function KnowledgeLibrarySection({
   } | null>(null);
   const [lastReport, setLastReport] = useState<KnowledgeImportReport | null>(null);
   const [showGuide, setShowGuide] = useState(false);
+  const [isExpanded, setIsExpanded] = useState(false);
   const [activeTab, setActiveTab] = useState<DictionaryTab>('all');
   const [searchQuery, setSearchQuery] = useState('');
   const [visibleLimit, setVisibleLimit] = useState(12);
@@ -319,22 +320,59 @@ export function KnowledgeLibrarySection({
   ];
 
   return (
-    <section className="rounded-[2rem] border border-[#DCEBFF] bg-white p-6 shadow-[0_8px_28px_rgba(14,96,204,0.05)]">
-      <div className="flex items-start justify-between gap-3">
-        <div className="flex items-center gap-2.5">
+    <section className="rounded-[2rem] border border-[#DCEBFF] bg-white shadow-[0_8px_28px_rgba(14,96,204,0.05)]">
+      <div className="flex items-center justify-between gap-3 px-5 py-4 sm:px-6 sm:py-5">
+        <button
+          type="button"
+          onClick={() => setIsExpanded((v) => !v)}
+          aria-expanded={isExpanded}
+          aria-controls="settings-section-knowledge-library"
+          className="flex min-h-[44px] min-w-0 flex-1 items-center gap-2.5 text-left"
+        >
           <BookOpen className="h-5 w-5 shrink-0 text-[#0E7BFF]" />
-          <h2 className="text-base font-bold text-[#0B2242]">
+          <span className="text-base font-bold text-[#0B2242]">
             Библиотека знаний и передача
-          </h2>
+          </span>
+        </button>
+
+        <div className="flex shrink-0 items-center gap-2">
+          <span className="hidden rounded-xl bg-[#EAF3FF] px-3 py-1 text-[11px] font-bold text-[#0E7BFF] sm:inline-block">
+            Лимит: 1 ГБ
+          </span>
+          <button
+            type="button"
+            onClick={() => setIsExpanded((v) => !v)}
+            aria-expanded={isExpanded}
+            aria-controls="settings-section-knowledge-library"
+            aria-label={
+              isExpanded
+                ? 'Свернуть раздел «Библиотека знаний и передача»'
+                : 'Развернуть раздел «Библиотека знаний и передача»'
+            }
+            className="flex h-10 w-10 items-center justify-center rounded-full bg-[#EAF3FF] text-[#0E7BFF] transition-colors hover:bg-[#D5E9FF]"
+          >
+            <ChevronDown
+              className={`h-5 w-5 transition-transform duration-200 ${
+                isExpanded ? 'rotate-180' : ''
+              }`}
+            />
+          </button>
         </div>
-        <span className="shrink-0 rounded-xl bg-[#EAF3FF] px-3 py-1 text-[11px] font-bold text-[#0E7BFF]">
-          Лимит: 1 ГБ
-        </span>
       </div>
 
-      <p className="mt-1.5 text-xs leading-relaxed text-[#4A6B94]">
-        Знания хранятся в отдельной локальной базе на телефоне (IndexedDB) — обновления APK их не удаляют. Сначала Алекс ищет точный ответ здесь, а при сложном вопросе передаёт до 3 ближайших записей в нейросеть <b>Qwen</b>, чтобы она не выдумывала факты.
-      </p>
+      {isExpanded && (
+        <div
+          id="settings-section-knowledge-library"
+          className="border-t border-[#E6F0FF] px-5 pt-4 pb-5 sm:px-6 sm:pb-6"
+        >
+          <div className="mb-2 flex sm:hidden">
+            <span className="rounded-xl bg-[#EAF3FF] px-3 py-1 text-[11px] font-bold text-[#0E7BFF]">
+              Лимит: 1 ГБ
+            </span>
+          </div>
+          <p className="text-xs leading-relaxed text-[#4A6B94]">
+            Знания хранятся в отдельной локальной базе на телефоне (IndexedDB) — обновления APK их не удаляют. Сначала Алекс ищет точный ответ здесь, а при сложном вопросе передаёт до 3 ближайших записей в нейросеть <b>Qwen</b>, чтобы она не выдумывала факты.
+          </p>
 
       {/* Счётчики и заполнение бюджета 1 ГБ */}
       <div className="mt-4 grid grid-cols-2 gap-3">
@@ -847,6 +885,8 @@ export function KnowledgeLibrarySection({
           </ol>
         )}
       </div>
+        </div>
+      )}
     </section>
   );
 }

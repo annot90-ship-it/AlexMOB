@@ -167,6 +167,30 @@ jobs:
           ls -lh android/app/libs/
           ls -lh android/app/src/main/assets/tts-models/
 
+      - name: Вшивание тихого офлайн wake-word детектора (Silero VAD + sherpa-onnx-small-zipformer-ru)
+        run: |
+          set -euo pipefail
+          mkdir -p android/app/src/main/assets/wake-models
+          mkdir -p /tmp/wake-dl
+
+          echo "Скачиваем Silero VAD..."
+          curl -fSL "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/silero_vad.onnx" \
+            -o android/app/src/main/assets/wake-models/silero_vad.onnx
+
+          echo "Скачиваем русскую офлайн-модель sherpa-onnx-small-zipformer-ru-2024-09-18..."
+          ASR_NAME="sherpa-onnx-small-zipformer-ru-2024-09-18"
+          ARCHIVE="/tmp/wake-dl/${ASR_NAME}.tar.bz2"
+          curl -fSL "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/${ASR_NAME}.tar.bz2" \
+            -o "$ARCHIVE"
+          tar -xjf "$ARCHIVE" -C /tmp/wake-dl
+
+          cp "/tmp/wake-dl/${ASR_NAME}/encoder.int8.onnx" "android/app/src/main/assets/wake-models/encoder.int8.onnx"
+          cp "/tmp/wake-dl/${ASR_NAME}/decoder.onnx" "android/app/src/main/assets/wake-models/decoder.onnx"
+          cp "/tmp/wake-dl/${ASR_NAME}/joiner.int8.onnx" "android/app/src/main/assets/wake-models/joiner.int8.onnx"
+          cp "/tmp/wake-dl/${ASR_NAME}/tokens.txt" "android/app/src/main/assets/wake-models/tokens.txt"
+
+          ls -lh android/app/src/main/assets/wake-models/
+
       - name: Подключение всех нативных мостов и служб (TTS, речь, приложения, библиотека, LLM, Accessibility, Wake) и versionCode
         env:
           RUN_NUMBER: ${{ github.run_number }}
@@ -181,6 +205,7 @@ jobs:
           cp android-native/AlexNativeLlmBridge.java "$JAVA_DIR/AlexNativeLlmBridge.java"
           cp android-native/AlexAccessibilityService.java "$JAVA_DIR/AlexAccessibilityService.java"
           cp android-native/AlexNativeAccessibilityBridge.java "$JAVA_DIR/AlexNativeAccessibilityBridge.java"
+          cp android-native/AlexOfflineWakeDetector.java "$JAVA_DIR/AlexOfflineWakeDetector.java"
           cp android-native/AlexWakeWordService.java "$JAVA_DIR/AlexWakeWordService.java"
           cp android-native/AlexNativeWakeBridge.java "$JAVA_DIR/AlexNativeWakeBridge.java"
           cp android-native/AlexDiagnosticsLog.java "$JAVA_DIR/AlexDiagnosticsLog.java"

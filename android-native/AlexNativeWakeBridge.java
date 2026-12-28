@@ -189,6 +189,8 @@ public final class AlexNativeWakeBridge {
         report.append("\n[СОСТОЯНИЕ ПРИЛОЖЕНИЯ]\n");
         report.append("Wake word включён: ").append(AlexWakeWordService.isEnabled(activity)).append('\n');
         report.append("Фоновая служба работает: ").append(AlexWakeWordService.isRunning()).append('\n');
+        report.append("Офлайн wake-модели (VAD+RU ASR): ").append(AlexWakeWordService.isOfflineModelsAvailable(activity)).append('\n');
+        report.append("Тихий фоновый режим (AudioRecord+sherpa-onnx): ").append(AlexWakeWordService.isOfflineModeActive()).append('\n');
         report.append("Только на зарядке: ").append(AlexWakeWordService.isChargingOnly(activity)).append('\n');
         report.append("Распознавание доступно: ").append(
                 android.speech.SpeechRecognizer.isRecognitionAvailable(activity)).append('\n');

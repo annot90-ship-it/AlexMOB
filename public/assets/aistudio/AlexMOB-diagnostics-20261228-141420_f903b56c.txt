@@ -1,0 +1,2104 @@
+AlexMOB — диагностический журнал
+Создано: Mon Dec 28 14:14:20 GMT+03:00 2026
+Важно: текст разговоров и аудиозаписи не включаются.
+
+[УСТРОЙСТВО]
+Производитель: Xiaomi
+Модель: Redmi Note 8T
+Android: 11 (SDK 30)
+Версия AlexMOB: 0.20.33
+
+[СОСТОЯНИЕ ПРИЛОЖЕНИЯ]
+Wake word включён: true
+Фоновая служба работает: true
+Только на зарядке: false
+Распознавание доступно: true
+Микрофон: true
+Камера: true
+Геолокация: true
+Сеть: Wi-Fi
+
+[ЖУРНАЛ СОБСТВЕННЫХ ПРОЦЕССОВ ANDROID]
+Собираются диагностические теги AlexMOB; IP-адреса маскируются.
+
+[ЛОКАЛЬНЫЙ ЖУРНАЛ СОБЫТИЙ ALEXMOB]
+Только технические события; текст речи и содержимое команд не сохраняются.
+2026-12-28 12:13:04.730 event=activity.on_create sdk=30
+2026-12-28 12:13:04.797 event=activity.on_resume
+2026-12-28 12:13:04.898 event=wake.service_create
+2026-12-28 12:13:04.908 event=wake.service_start_command action=com.alexmob.assistant.WAKE_START enabled=true
+2026-12-28 12:13:04.937 event=wake.restart_scheduled delayMs=250 followUp=false listening=false
+2026-12-28 12:13:05.426 event=wake.session_start id=1 followUp=false
+2026-12-28 12:13:06.460 event=web.web.app_mounted
+2026-12-28 12:13:06.504 event=speech.dispatch_end session=1 valueLength=0
+2026-12-28 12:13:06.512 event=wake.service_start_command action=com.alexmob.assistant.WAKE_REFRESH enabled=true
+2026-12-28 12:13:06.522 event=wake.restart_scheduled delayMs=250 followUp=false listening=true
+2026-12-28 12:13:06.575 event=web.web.speech_event_end_none_len_0
+2026-12-28 12:13:07.665 event=wake.ready id=1 elapsedMs=2240
+2026-12-28 12:13:10.643 event=wake.beginning_of_speech id=1 elapsedMs=5217
+2026-12-28 12:13:15.946 event=wake.end_of_speech id=1 elapsedMs=10520
+2026-12-28 12:13:15.958 event=wake.end_of_speech id=1 elapsedMs=10532
+2026-12-28 12:13:16.019 event=wake.error id=1 code=7 name=ERROR_NO_MATCH elapsedMs=10594
+2026-12-28 12:13:16.033 event=wake.restart_scheduled delayMs=500 followUp=false listening=false
+2026-12-28 12:13:16.536 event=wake.session_start id=2 followUp=false
+2026-12-28 12:13:16.637 event=wake.ready id=2 elapsedMs=102
+2026-12-28 12:13:17.857 event=wake.beginning_of_speech id=2 elapsedMs=1321
+2026-12-28 12:13:18.529 event=wake.service_destroy
+2026-12-28 12:13:20.358 event=speech.dispatch_end session=2 valueLength=0
+2026-12-28 12:13:20.560 event=web.web.speech_event_end_none_len_0
+2026-12-28 12:13:27.413 event=speech.dispatch_end session=3 valueLength=0
+2026-12-28 12:13:27.430 event=web.web.speech_event_end_none_len_0
+2026-12-28 12:13:33.349 event=wake.service_create
+2026-12-28 12:13:33.353 event=wake.service_start_command action=com.alexmob.assistant.WAKE_START enabled=true
+2026-12-28 12:13:33.368 event=wake.restart_scheduled delayMs=250 followUp=false listening=false
+2026-12-28 12:13:33.622 event=wake.session_start id=1 followUp=false
+2026-12-28 12:13:33.728 event=wake.ready id=1 elapsedMs=106
+2026-12-28 12:13:34.865 event=wake.beginning_of_speech id=1 elapsedMs=1243
+2026-12-28 12:13:42.026 event=wake.end_of_speech id=1 elapsedMs=8402
+2026-12-28 12:13:42.042 event=wake.end_of_speech id=1 elapsedMs=8420
+2026-12-28 12:13:42.135 event=wake.error id=1 code=7 name=ERROR_NO_MATCH elapsedMs=8512
+2026-12-28 12:13:42.149 event=wake.restart_scheduled delayMs=500 followUp=false listening=false
+2026-12-28 12:13:42.654 event=wake.session_start id=2 followUp=false
+2026-12-28 12:13:42.753 event=wake.ready id=2 elapsedMs=99
+2026-12-28 12:13:43.904 event=wake.beginning_of_speech id=2 elapsedMs=1250
+2026-12-28 12:13:51.057 event=wake.end_of_speech id=2 elapsedMs=8401
+2026-12-28 12:13:51.070 event=wake.end_of_speech id=2 elapsedMs=8415
+2026-12-28 12:13:51.131 event=wake.error id=2 code=7 name=ERROR_NO_MATCH elapsedMs=8476
+2026-12-28 12:13:51.149 event=wake.restart_scheduled delayMs=500 followUp=false listening=false
+2026-12-28 12:13:51.655 event=wake.session_start id=3 followUp=false
+2026-12-28 12:13:51.767 event=wake.ready id=3 elapsedMs=112
+2026-12-28 12:13:52.928 event=wake.beginning_of_speech id=3 elapsedMs=1273
+2026-12-28 12:14:00.056 event=wake.end_of_speech id=3 elapsedMs=8401
+2026-12-28 12:14:00.066 event=wake.end_of_speech id=3 elapsedMs=8411
+2026-12-28 12:14:00.112 event=wake.error id=3 code=7 name=ERROR_NO_MATCH elapsedMs=8458
+2026-12-28 12:14:00.120 event=wake.restart_scheduled delayMs=500 followUp=false listening=false
+2026-12-28 12:14:00.624 event=wake.session_start id=4 followUp=false
+2026-12-28 12:14:00.705 event=wake.ready id=4 elapsedMs=82
+2026-12-28 12:14:01.932 event=wake.beginning_of_speech id=4 elapsedMs=1308
+2026-12-28 12:14:08.995 event=wake.end_of_speech id=4 elapsedMs=8371
+2026-12-28 12:14:09.004 event=wake.end_of_speech id=4 elapsedMs=8380
+2026-12-28 12:14:09.059 event=wake.error id=4 code=7 name=ERROR_NO_MATCH elapsedMs=8436
+2026-12-28 12:14:09.067 event=wake.restart_scheduled delayMs=500 followUp=false listening=false
+2026-12-28 12:14:09.574 event=wake.session_start id=5 followUp=false
+2026-12-28 12:14:09.662 event=wake.ready id=5 elapsedMs=88
+2026-12-28 12:14:10.876 event=wake.beginning_of_speech id=5 elapsedMs=1302
+2026-12-28 12:14:16.098 event=wake.partial_results id=5 count=1 firstLength=3 elapsedMs=6523
+2026-12-28 12:14:16.102 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 12:14:16.104 event=wake.partial_results id=5 count=1 firstLength=4 elapsedMs=6530
+2026-12-28 12:14:16.107 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 12:14:16.109 event=wake.partial_results id=5 count=1 firstLength=6 elapsedMs=6535
+2026-12-28 12:14:16.111 event=wake.partial_keyword_check matched=true commandLength=0
+2026-12-28 12:14:16.121 event=wake.keyword_matched_no_command
+2026-12-28 12:14:16.153 event=wake.chime_requested double=true
+2026-12-28 12:14:16.418 event=tts.request seq=1 speaker=dmitri
+2026-12-28 12:14:16.420 event=tts.generation_started seq=1
+2026-12-28 12:14:17.123 event=tts.generation_finished seq=1 audio=true
+2026-12-28 12:14:17.123 event=tts.playback_start seq=1 samples=18688 sampleRate=22050
+2026-12-28 12:14:18.080 event=tts.request_finished seq=1
+2026-12-28 12:14:18.175 event=wake.session_start id=6 followUp=true
+2026-12-28 12:14:18.348 event=wake.ready id=6 elapsedMs=175
+2026-12-28 12:14:19.587 event=wake.beginning_of_speech id=6 elapsedMs=1414
+2026-12-28 12:14:20.167 event=wake.partial_results id=6 count=1 firstLength=1 elapsedMs=1994
+2026-12-28 12:14:20.169 event=wake.partial_results id=6 count=1 firstLength=2 elapsedMs=1997
+2026-12-28 12:14:20.259 event=wake.partial_results id=6 count=1 firstLength=3 elapsedMs=2084
+2026-12-28 12:14:20.447 event=wake.partial_results id=6 count=1 firstLength=3 elapsedMs=2274
+2026-12-28 12:14:20.591 event=wake.end_of_speech id=6 elapsedMs=2419
+2026-12-28 12:14:20.602 event=wake.end_of_speech id=6 elapsedMs=2429
+2026-12-28 12:14:20.629 event=wake.results id=6 count=2 firstLength=3 elapsedMs=2456
+2026-12-28 12:14:20.656 event=wake.chime_requested double=false
+2026-12-28 12:14:20.657 event=wake.command_handoff commandLength=3
+2026-12-28 12:14:20.668 event=tts.request seq=2 speaker=dmitri
+2026-12-28 12:14:20.669 event=wake.restart_scheduled delayMs=1500 followUp=false listening=false
+2026-12-28 12:14:20.670 event=tts.generation_started seq=2
+2026-12-28 12:14:20.877 event=tts.generation_finished seq=2 audio=true
+2026-12-28 12:14:20.877 event=tts.playback_start seq=2 samples=11264 sampleRate=22050
+2026-12-28 12:14:21.490 event=tts.request_finished seq=2
+2026-12-28 12:14:21.648 event=activity.on_pause
+2026-12-28 12:14:21.672 event=activity.on_resume
+2026-12-28 12:14:22.286 event=web.web.wake_event_command_len_3
+2026-12-28 12:14:22.306 event=web.web.wake_command_forwarded
+2026-12-28 12:14:22.343 event=web.web.command_received_len_3
+2026-12-28 12:14:22.405 event=web.web.command_reply_len_12_source_tool
+2026-12-28 12:14:22.430 event=tts.request seq=3 speaker=dmitri
+2026-12-28 12:14:22.433 event=tts.generation_started seq=3
+2026-12-28 12:14:22.853 event=tts.generation_finished seq=3 audio=true
+2026-12-28 12:14:22.854 event=tts.playback_start seq=3 samples=23552 sampleRate=22050
+2026-12-28 12:14:24.025 event=tts.request_finished seq=3
+2026-12-28 12:14:24.125 event=wake.session_start id=7 followUp=false
+2026-12-28 12:14:24.269 event=wake.ready id=7 elapsedMs=147
+2026-12-28 12:14:25.402 event=wake.beginning_of_speech id=7 elapsedMs=1280
+2026-12-28 12:14:32.535 event=wake.end_of_speech id=7 elapsedMs=8412
+2026-12-28 12:14:32.547 event=wake.end_of_speech id=7 elapsedMs=8425
+2026-12-28 12:14:32.587 event=wake.error id=7 code=7 name=ERROR_NO_MATCH elapsedMs=8464
+2026-12-28 12:14:32.595 event=wake.restart_scheduled delayMs=500 followUp=false listening=false
+2026-12-28 12:14:33.099 event=wake.session_start id=8 followUp=false
+2026-12-28 12:14:33.192 event=wake.ready id=8 elapsedMs=93
+2026-12-28 12:14:34.383 event=wake.beginning_of_speech id=8 elapsedMs=1283
+2026-12-28 12:14:37.359 event=wake.service_destroy
+2026-12-28 12:14:38.796 event=web.web.manual_voice_start_requested
+2026-12-28 12:14:38.799 event=tts.stop_requested
+2026-12-28 12:14:38.830 event=speech.start_requested mode=command session=4
+2026-12-28 12:14:38.834 event=speech.start_internal mode=command session=4
+2026-12-28 12:14:38.837 event=web.web.native_speech_start_result_true
+2026-12-28 12:14:38.980 event=speech.ready mode=command session=4
+2026-12-28 12:14:38.982 event=speech.dispatch_ready session=4 valueLength=7
+2026-12-28 12:14:38.984 event=web.web.speech_event_ready_command_len_7
+2026-12-28 12:14:40.108 event=speech.beginning_of_speech mode=command session=4
+2026-12-28 12:14:43.804 event=speech.partial_results mode=command session=4 count=1 firstLength=1
+2026-12-28 12:14:43.806 event=speech.dispatch_partial session=4 valueLength=1
+2026-12-28 12:14:43.810 event=web.web.speech_event_partial_command_len_1
+2026-12-28 12:14:43.945 event=speech.partial_results mode=command session=4 count=1 firstLength=2
+2026-12-28 12:14:43.947 event=speech.dispatch_partial session=4 valueLength=2
+2026-12-28 12:14:43.952 event=web.web.speech_event_partial_command_len_2
+2026-12-28 12:14:44.387 event=speech.partial_results mode=command session=4 count=1 firstLength=2
+2026-12-28 12:14:44.389 event=speech.dispatch_partial session=4 valueLength=2
+2026-12-28 12:14:44.393 event=web.web.speech_event_partial_command_len_2
+2026-12-28 12:14:44.408 event=speech.partial_results mode=command session=4 count=1 firstLength=3
+2026-12-28 12:14:44.410 event=speech.dispatch_partial session=4 valueLength=3
+2026-12-28 12:14:44.418 event=web.web.speech_event_partial_command_len_3
+2026-12-28 12:14:44.426 event=speech.partial_results mode=command session=4 count=1 firstLength=3
+2026-12-28 12:14:44.427 event=speech.dispatch_partial session=4 valueLength=3
+2026-12-28 12:14:44.431 event=web.web.speech_event_partial_command_len_3
+2026-12-28 12:14:44.687 event=speech.end_of_speech mode=command session=4
+2026-12-28 12:14:44.695 event=speech.end_of_speech mode=command session=4
+2026-12-28 12:14:44.708 event=speech.results mode=command session=4 count=3 firstLength=3
+2026-12-28 12:14:44.710 event=speech.dispatch_result session=4 valueLength=3
+2026-12-28 12:14:44.712 event=speech.dispatch_end session=4 valueLength=0
+2026-12-28 12:14:44.737 event=web.web.speech_event_result_command_len_3
+2026-12-28 12:14:44.741 event=web.web.command_received_len_3
+2026-12-28 12:14:44.747 event=web.web.command_reply_len_12_source_tool
+2026-12-28 12:14:44.753 event=tts.request seq=5 speaker=dmitri
+2026-12-28 12:14:44.755 event=tts.generation_started seq=5
+2026-12-28 12:14:44.756 event=web.web.speech_event_end_command_len_0
+2026-12-28 12:14:45.169 event=tts.generation_finished seq=5 audio=true
+2026-12-28 12:14:45.170 event=tts.playback_start seq=5 samples=21361 sampleRate=22050
+2026-12-28 12:14:46.214 event=tts.request_finished seq=5
+2026-12-28 12:14:51.611 event=wake.service_create
+2026-12-28 12:14:51.631 event=wake.service_start_command action=com.alexmob.assistant.WAKE_START enabled=true
+2026-12-28 12:14:51.646 event=wake.restart_scheduled delayMs=250 followUp=false listening=false
+2026-12-28 12:14:51.899 event=wake.session_start id=1 followUp=false
+2026-12-28 12:14:52.000 event=wake.ready id=1 elapsedMs=102
+2026-12-28 12:14:53.115 event=wake.beginning_of_speech id=1 elapsedMs=1216
+2026-12-28 12:14:59.592 event=speech.dispatch_end session=5 valueLength=0
+2026-12-28 12:14:59.762 event=web.web.speech_event_end_none_len_0
+2026-12-28 12:15:00.319 event=wake.end_of_speech id=1 elapsedMs=8420
+2026-12-28 12:15:00.329 event=wake.end_of_speech id=1 elapsedMs=8430
+2026-12-28 12:15:00.440 event=wake.error id=1 code=7 name=ERROR_NO_MATCH elapsedMs=8541
+2026-12-28 12:15:00.457 event=wake.restart_scheduled delayMs=500 followUp=false listening=false
+2026-12-28 12:15:00.962 event=wake.session_start id=2 followUp=false
+2026-12-28 12:15:01.053 event=wake.ready id=2 elapsedMs=92
+2026-12-28 12:15:02.208 event=wake.beginning_of_speech id=2 elapsedMs=1247
+2026-12-28 12:15:08.251 event=speech.dispatch_end session=6 valueLength=0
+2026-12-28 12:15:08.269 event=web.web.speech_event_end_none_len_0
+2026-12-28 12:15:09.348 event=wake.end_of_speech id=2 elapsedMs=8386
+2026-12-28 12:15:09.361 event=wake.end_of_speech id=2 elapsedMs=8399
+2026-12-28 12:15:09.399 event=wake.error id=2 code=7 name=ERROR_NO_MATCH elapsedMs=8437
+2026-12-28 12:15:09.406 event=wake.restart_scheduled delayMs=500 followUp=false listening=false
+2026-12-28 12:15:09.586 event=wake.service_destroy
+2026-12-28 12:15:14.681 event=activity.on_pause
+2026-12-28 12:15:16.672 event=activity.on_resume
+2026-12-28 12:15:18.442 event=speech.dispatch_end session=7 valueLength=0
+2026-12-28 12:15:18.512 event=web.web.speech_event_end_none_len_0
+2026-12-28 12:15:29.133 event=activity.on_pause
+2026-12-28 12:42:53.157 event=activity.on_create sdk=30
+2026-12-28 12:42:53.273 event=activity.on_resume
+2026-12-28 12:42:54.520 event=web.web.app_mounted
+2026-12-28 12:42:54.583 event=speech.dispatch_end session=1 valueLength=0
+2026-12-28 12:42:54.641 event=web.web.speech_event_end_none_len_0
+2026-12-28 12:43:18.746 event=wake.service_create
+2026-12-28 12:43:18.751 event=wake.service_start_command action=com.alexmob.assistant.WAKE_START enabled=true
+2026-12-28 12:43:18.800 event=wake.restart_scheduled delayMs=250 followUp=false listening=false
+2026-12-28 12:43:19.053 event=wake.session_start id=1 followUp=false
+2026-12-28 12:43:20.584 event=wake.ready id=1 elapsedMs=1531
+2026-12-28 12:43:23.330 event=wake.beginning_of_speech id=1 elapsedMs=4277
+2026-12-28 12:43:28.955 event=wake.end_of_speech id=1 elapsedMs=9902
+2026-12-28 12:43:28.969 event=wake.end_of_speech id=1 elapsedMs=9916
+2026-12-28 12:43:29.009 event=wake.error id=1 code=7 name=ERROR_NO_MATCH elapsedMs=9955
+2026-12-28 12:43:29.026 event=wake.restart_scheduled delayMs=500 followUp=false listening=false
+2026-12-28 12:43:29.532 event=wake.session_start id=2 followUp=false
+2026-12-28 12:43:29.665 event=wake.ready id=2 elapsedMs=133
+2026-12-28 12:43:30.815 event=wake.beginning_of_speech id=2 elapsedMs=1283
+2026-12-28 12:43:37.955 event=wake.end_of_speech id=2 elapsedMs=8422
+2026-12-28 12:43:37.966 event=wake.end_of_speech id=2 elapsedMs=8434
+2026-12-28 12:43:38.005 event=wake.error id=2 code=7 name=ERROR_NO_MATCH elapsedMs=8474
+2026-12-28 12:43:38.020 event=wake.restart_scheduled delayMs=500 followUp=false listening=false
+2026-12-28 12:43:38.525 event=wake.session_start id=3 followUp=false
+2026-12-28 12:43:38.628 event=wake.ready id=3 elapsedMs=103
+2026-12-28 12:43:39.834 event=wake.beginning_of_speech id=3 elapsedMs=1308
+2026-12-28 12:43:46.942 event=wake.end_of_speech id=3 elapsedMs=8416
+2026-12-28 12:43:46.960 event=wake.end_of_speech id=3 elapsedMs=8436
+2026-12-28 12:43:47.072 event=wake.error id=3 code=7 name=ERROR_NO_MATCH elapsedMs=8548
+2026-12-28 12:43:47.086 event=wake.restart_scheduled delayMs=500 followUp=false listening=false
+2026-12-28 12:43:47.591 event=wake.session_start id=4 followUp=false
+2026-12-28 12:43:47.703 event=wake.ready id=4 elapsedMs=113
+2026-12-28 12:43:48.789 event=wake.beginning_of_speech id=4 elapsedMs=1198
+2026-12-28 12:43:55.986 event=wake.end_of_speech id=4 elapsedMs=8394
+2026-12-28 12:43:56.004 event=wake.end_of_speech id=4 elapsedMs=8413
+2026-12-28 12:43:56.093 event=wake.error id=4 code=7 name=ERROR_NO_MATCH elapsedMs=8502
+2026-12-28 12:43:56.107 event=wake.restart_scheduled delayMs=500 followUp=false listening=false
+2026-12-28 12:43:56.613 event=wake.session_start id=5 followUp=false
+2026-12-28 12:43:56.713 event=wake.ready id=5 elapsedMs=101
+2026-12-28 12:43:57.887 event=wake.beginning_of_speech id=5 elapsedMs=1274
+2026-12-28 12:43:59.823 event=wake.partial_results id=5 count=1 firstLength=3 elapsedMs=3209
+2026-12-28 12:43:59.833 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 12:43:59.839 event=wake.partial_results id=5 count=1 firstLength=4 elapsedMs=3224
+2026-12-28 12:43:59.842 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 12:43:59.845 event=wake.partial_results id=5 count=1 firstLength=6 elapsedMs=3232
+2026-12-28 12:43:59.850 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 12:43:59.957 event=wake.partial_results id=5 count=1 firstLength=7 elapsedMs=3343
+2026-12-28 12:43:59.967 event=wake.partial_keyword_check matched=true commandLength=0
+2026-12-28 12:43:59.997 event=wake.keyword_matched_no_command
+2026-12-28 12:44:00.021 event=wake.chime_requested double=true
+2026-12-28 12:44:00.221 event=wake.chime_started double=true
+2026-12-28 12:44:00.307 event=tts.request seq=1 speaker=dmitri
+2026-12-28 12:44:00.310 event=tts.generation_started seq=1
+2026-12-28 12:44:00.991 event=tts.generation_finished seq=1 audio=true
+2026-12-28 12:44:00.991 event=tts.playback_start seq=1 samples=18432 sampleRate=22050
+2026-12-28 12:44:01.935 event=tts.request_finished seq=1
+2026-12-28 12:44:02.022 event=wake.session_start id=6 followUp=true
+2026-12-28 12:44:02.147 event=wake.ready id=6 elapsedMs=125
+2026-12-28 12:44:03.354 event=wake.beginning_of_speech id=6 elapsedMs=1333
+2026-12-28 12:44:03.861 event=wake.partial_results id=6 count=1 firstLength=1 elapsedMs=1837
+2026-12-28 12:44:03.866 event=wake.partial_results id=6 count=1 firstLength=2 elapsedMs=1843
+2026-12-28 12:44:03.872 event=wake.partial_results id=6 count=1 firstLength=3 elapsedMs=1849
+2026-12-28 12:44:03.915 event=wake.partial_results id=6 count=1 firstLength=3 elapsedMs=1892
+2026-12-28 12:44:03.920 event=wake.end_of_speech id=6 elapsedMs=1897
+2026-12-28 12:44:03.924 event=wake.end_of_speech id=6 elapsedMs=1901
+2026-12-28 12:44:03.949 event=wake.results id=6 count=2 firstLength=3 elapsedMs=1927
+2026-12-28 12:44:03.981 event=wake.chime_requested double=false
+2026-12-28 12:44:03.982 event=wake.command_handoff commandLength=3
+2026-12-28 12:44:03.995 event=tts.request seq=2 speaker=dmitri
+2026-12-28 12:44:03.996 event=tts.generation_started seq=2
+2026-12-28 12:44:03.999 event=wake.restart_scheduled delayMs=1500 followUp=false listening=false
+2026-12-28 12:44:04.052 event=wake.chime_started double=false
+2026-12-28 12:44:04.211 event=tts.generation_finished seq=2 audio=true
+2026-12-28 12:44:04.211 event=tts.playback_start seq=2 samples=11520 sampleRate=22050
+2026-12-28 12:44:04.847 event=tts.request_finished seq=2
+2026-12-28 12:44:04.969 event=activity.on_pause
+2026-12-28 12:44:04.985 event=activity.on_resume
+2026-12-28 12:44:05.597 event=web.web.wake_event_command_len_3
+2026-12-28 12:44:05.615 event=web.web.wake_command_forwarded
+2026-12-28 12:44:05.643 event=web.web.command_received_len_3
+2026-12-28 12:44:05.667 event=web.web.command_reply_len_12_source_tool
+2026-12-28 12:44:05.685 event=tts.request seq=3 speaker=dmitri
+2026-12-28 12:44:05.689 event=tts.generation_started seq=3
+2026-12-28 12:44:06.074 event=tts.generation_finished seq=3 audio=true
+2026-12-28 12:44:06.075 event=tts.playback_start seq=3 samples=21760 sampleRate=22050
+2026-12-28 12:44:07.147 event=tts.request_finished seq=3
+2026-12-28 12:44:07.240 event=wake.session_start id=7 followUp=false
+2026-12-28 12:44:07.397 event=wake.ready id=7 elapsedMs=160
+2026-12-28 12:44:08.520 event=wake.beginning_of_speech id=7 elapsedMs=1283
+2026-12-28 12:44:15.719 event=wake.end_of_speech id=7 elapsedMs=8480
+2026-12-28 12:44:15.740 event=wake.end_of_speech id=7 elapsedMs=8501
+2026-12-28 12:44:15.816 event=wake.error id=7 code=7 name=ERROR_NO_MATCH elapsedMs=8577
+2026-12-28 12:44:15.831 event=wake.restart_scheduled delayMs=500 followUp=false listening=false
+2026-12-28 12:44:16.337 event=wake.session_start id=8 followUp=false
+2026-12-28 12:44:16.455 event=wake.ready id=8 elapsedMs=119
+2026-12-28 12:44:17.614 event=wake.beginning_of_speech id=8 elapsedMs=1278
+2026-12-28 12:44:17.760 event=wake.service_destroy enabled=false activeInstance=true
+2026-12-28 12:44:27.087 event=web.web.manual_voice_start_requested
+2026-12-28 12:44:27.095 event=tts.stop_requested
+2026-12-28 12:44:27.101 event=speech.start_requested mode=command session=2
+2026-12-28 12:44:27.103 event=web.web.native_speech_start_result_true
+2026-12-28 12:44:27.148 event=speech.start_internal mode=command session=2
+2026-12-28 12:44:27.289 event=speech.ready mode=command session=2
+2026-12-28 12:44:27.290 event=speech.dispatch_ready session=2 valueLength=7
+2026-12-28 12:44:27.299 event=web.web.speech_event_ready_command_len_7
+2026-12-28 12:44:28.402 event=speech.beginning_of_speech mode=command session=2
+2026-12-28 12:44:30.403 event=speech.partial_results mode=command session=2 count=1 firstLength=1
+2026-12-28 12:44:30.405 event=speech.dispatch_partial session=2 valueLength=1
+2026-12-28 12:44:30.411 event=web.web.speech_event_partial_command_len_1
+2026-12-28 12:44:30.501 event=speech.partial_results mode=command session=2 count=1 firstLength=3
+2026-12-28 12:44:30.503 event=speech.dispatch_partial session=2 valueLength=3
+2026-12-28 12:44:30.508 event=web.web.speech_event_partial_command_len_3
+2026-12-28 12:44:30.741 event=speech.partial_results mode=command session=2 count=1 firstLength=5
+2026-12-28 12:44:30.745 event=speech.dispatch_partial session=2 valueLength=5
+2026-12-28 12:44:30.754 event=web.web.speech_event_partial_command_len_5
+2026-12-28 12:44:30.902 event=speech.partial_results mode=command session=2 count=1 firstLength=5
+2026-12-28 12:44:30.905 event=speech.dispatch_partial session=2 valueLength=5
+2026-12-28 12:44:30.913 event=web.web.speech_event_partial_command_len_5
+2026-12-28 12:44:30.990 event=speech.end_of_speech mode=command session=2
+2026-12-28 12:44:31.001 event=speech.end_of_speech mode=command session=2
+2026-12-28 12:44:31.005 event=speech.results mode=command session=2 count=2 firstLength=5
+2026-12-28 12:44:31.006 event=speech.dispatch_result session=2 valueLength=5
+2026-12-28 12:44:31.007 event=speech.dispatch_end session=2 valueLength=0
+2026-12-28 12:44:31.030 event=web.web.speech_event_result_command_len_5
+2026-12-28 12:44:31.033 event=web.web.command_received_len_5
+2026-12-28 12:44:31.039 event=web.web.command_reply_len_12_source_tool
+2026-12-28 12:44:31.043 event=tts.request seq=5 speaker=dmitri
+2026-12-28 12:44:31.044 event=tts.generation_started seq=5
+2026-12-28 12:44:31.061 event=web.web.speech_event_end_command_len_0
+2026-12-28 12:44:31.502 event=tts.generation_finished seq=5 audio=true
+2026-12-28 12:44:31.502 event=tts.playback_start seq=5 samples=22786 sampleRate=22050
+2026-12-28 12:44:32.574 event=tts.request_finished seq=5
+2026-12-28 12:44:35.767 event=wake.service_create
+2026-12-28 12:44:35.772 event=wake.service_start_command action=com.alexmob.assistant.WAKE_START enabled=true
+2026-12-28 12:44:35.785 event=wake.restart_scheduled delayMs=250 followUp=false listening=false
+2026-12-28 12:44:36.038 event=wake.session_start id=1 followUp=false
+2026-12-28 12:44:36.186 event=wake.ready id=1 elapsedMs=148
+2026-12-28 12:44:37.293 event=wake.beginning_of_speech id=1 elapsedMs=1254
+2026-12-28 12:44:44.489 event=wake.end_of_speech id=1 elapsedMs=8449
+2026-12-28 12:44:44.504 event=wake.end_of_speech id=1 elapsedMs=8466
+2026-12-28 12:44:44.546 event=wake.error id=1 code=7 name=ERROR_NO_MATCH elapsedMs=8508
+2026-12-28 12:44:44.573 event=wake.restart_scheduled delayMs=500 followUp=false listening=false
+2026-12-28 12:44:45.078 event=wake.session_start id=2 followUp=false
+2026-12-28 12:44:45.216 event=wake.ready id=2 elapsedMs=139
+2026-12-28 12:44:46.343 event=wake.beginning_of_speech id=2 elapsedMs=1266
+2026-12-28 12:44:47.529 event=speech.dispatch_end session=3 valueLength=0
+2026-12-28 12:44:47.766 event=web.web.speech_event_end_none_len_0
+2026-12-28 12:44:53.480 event=wake.end_of_speech id=2 elapsedMs=8402
+2026-12-28 12:44:53.490 event=wake.end_of_speech id=2 elapsedMs=8412
+2026-12-28 12:44:53.536 event=wake.error id=2 code=7 name=ERROR_NO_MATCH elapsedMs=8459
+2026-12-28 12:44:53.544 event=wake.restart_scheduled delayMs=500 followUp=false listening=false
+2026-12-28 12:44:54.049 event=wake.session_start id=3 followUp=false
+2026-12-28 12:44:54.149 event=wake.ready id=3 elapsedMs=101
+2026-12-28 12:44:55.300 event=wake.beginning_of_speech id=3 elapsedMs=1251
+2026-12-28 12:45:02.410 event=wake.end_of_speech id=3 elapsedMs=8362
+2026-12-28 12:45:02.440 event=wake.end_of_speech id=3 elapsedMs=8392
+2026-12-28 12:45:02.509 event=wake.error id=3 code=7 name=ERROR_NO_MATCH elapsedMs=8459
+2026-12-28 12:45:02.531 event=wake.restart_scheduled delayMs=500 followUp=false listening=false
+2026-12-28 12:45:03.037 event=wake.session_start id=4 followUp=false
+2026-12-28 12:45:03.132 event=wake.ready id=4 elapsedMs=96
+2026-12-28 12:45:04.301 event=wake.beginning_of_speech id=4 elapsedMs=1265
+2026-12-28 12:45:05.273 event=activity.on_pause
+2026-12-28 12:45:08.210 event=activity.on_destroy
+2026-12-28 12:45:08.500 event=wake.service_task_removed
+2026-12-28 12:45:08.506 event=wake.service_stop_cleanly enabled=true micPermission=true chargingOnly=false charging=false
+2026-12-28 12:45:08.646 event=wake.service_destroy enabled=true activeInstance=true
+2026-12-28 13:42:35.272 event=activity.on_create sdk=30
+2026-12-28 13:42:35.368 event=activity.on_resume
+2026-12-28 13:42:35.643 event=wake.service_create
+2026-12-28 13:42:35.650 event=wake.service_start_command action=com.alexmob.assistant.WAKE_START enabled=true
+2026-12-28 13:42:35.667 event=wake.restart_scheduled delayMs=250 followUp=false listening=false
+2026-12-28 13:42:36.244 event=wake.session_start id=1 followUp=false
+2026-12-28 13:42:37.206 event=web.web.app_mounted
+2026-12-28 13:42:37.242 event=speech.cancel_ignored_idle session=1
+2026-12-28 13:42:37.249 event=wake.service_start_command action=com.alexmob.assistant.WAKE_REFRESH enabled=true
+2026-12-28 13:42:37.260 event=wake.refresh_ignored_busy listening=true awaitingTts=false commandProcessing=false
+2026-12-28 13:42:38.312 event=wake.ready id=1 elapsedMs=2068
+2026-12-28 13:42:41.181 event=wake.beginning_of_speech id=1 elapsedMs=4911
+2026-12-28 13:42:46.643 event=wake.end_of_speech id=1 elapsedMs=10398
+2026-12-28 13:42:46.679 event=wake.end_of_speech id=1 elapsedMs=10434
+2026-12-28 13:42:46.756 event=wake.error id=1 code=7 name=ERROR_NO_MATCH elapsedMs=10513
+2026-12-28 13:42:46.763 event=wake.restart_scheduled delayMs=2000 followUp=false listening=false
+2026-12-28 13:42:48.774 event=wake.session_start id=2 followUp=false
+2026-12-28 13:42:48.897 event=wake.ready id=2 elapsedMs=126
+2026-12-28 13:42:50.122 event=wake.beginning_of_speech id=2 elapsedMs=1350
+2026-12-28 13:42:57.163 event=wake.end_of_speech id=2 elapsedMs=8391
+2026-12-28 13:42:57.175 event=wake.end_of_speech id=2 elapsedMs=8401
+2026-12-28 13:42:57.217 event=wake.error id=2 code=7 name=ERROR_NO_MATCH elapsedMs=8445
+2026-12-28 13:42:57.391 event=wake.restart_scheduled delayMs=2000 followUp=false listening=false
+2026-12-28 13:42:59.396 event=wake.session_start id=3 followUp=false
+2026-12-28 13:42:59.516 event=wake.ready id=3 elapsedMs=120
+2026-12-28 13:43:00.663 event=wake.beginning_of_speech id=3 elapsedMs=1266
+2026-12-28 13:43:07.783 event=wake.end_of_speech id=3 elapsedMs=8387
+2026-12-28 13:43:07.792 event=wake.end_of_speech id=3 elapsedMs=8396
+2026-12-28 13:43:07.883 event=wake.error id=3 code=7 name=ERROR_NO_MATCH elapsedMs=8488
+2026-12-28 13:43:07.892 event=wake.restart_scheduled delayMs=2000 followUp=false listening=false
+2026-12-28 13:43:09.900 event=wake.session_start id=4 followUp=false
+2026-12-28 13:43:10.027 event=wake.ready id=4 elapsedMs=128
+2026-12-28 13:43:11.176 event=wake.beginning_of_speech id=4 elapsedMs=1277
+2026-12-28 13:43:18.342 event=wake.end_of_speech id=4 elapsedMs=8442
+2026-12-28 13:43:18.357 event=wake.end_of_speech id=4 elapsedMs=8457
+2026-12-28 13:43:18.381 event=wake.error id=4 code=7 name=ERROR_NO_MATCH elapsedMs=8482
+2026-12-28 13:43:18.393 event=wake.restart_scheduled delayMs=2000 followUp=false listening=false
+2026-12-28 13:43:20.405 event=wake.session_start id=5 followUp=false
+2026-12-28 13:43:20.530 event=wake.ready id=5 elapsedMs=128
+2026-12-28 13:43:21.702 event=wake.beginning_of_speech id=5 elapsedMs=1299
+2026-12-28 13:43:28.806 event=wake.end_of_speech id=5 elapsedMs=8402
+2026-12-28 13:43:28.821 event=wake.end_of_speech id=5 elapsedMs=8418
+2026-12-28 13:43:28.887 event=wake.error id=5 code=7 name=ERROR_NO_MATCH elapsedMs=8484
+2026-12-28 13:43:28.902 event=wake.restart_scheduled delayMs=2000 followUp=false listening=false
+2026-12-28 13:43:30.912 event=wake.session_start id=6 followUp=false
+2026-12-28 13:43:31.062 event=wake.ready id=6 elapsedMs=152
+2026-12-28 13:43:32.191 event=wake.beginning_of_speech id=6 elapsedMs=1281
+2026-12-28 13:43:39.350 event=wake.end_of_speech id=6 elapsedMs=8438
+2026-12-28 13:43:39.364 event=wake.end_of_speech id=6 elapsedMs=8455
+2026-12-28 13:43:39.399 event=wake.error id=6 code=7 name=ERROR_NO_MATCH elapsedMs=8489
+2026-12-28 13:43:39.414 event=wake.restart_scheduled delayMs=2000 followUp=false listening=false
+2026-12-28 13:43:41.425 event=wake.session_start id=7 followUp=false
+2026-12-28 13:43:41.585 event=wake.ready id=7 elapsedMs=163
+2026-12-28 13:43:42.747 event=wake.beginning_of_speech id=7 elapsedMs=1325
+2026-12-28 13:43:49.861 event=wake.end_of_speech id=7 elapsedMs=8439
+2026-12-28 13:43:49.877 event=wake.end_of_speech id=7 elapsedMs=8455
+2026-12-28 13:43:49.906 event=wake.error id=7 code=7 name=ERROR_NO_MATCH elapsedMs=8484
+2026-12-28 13:43:49.927 event=wake.restart_scheduled delayMs=2000 followUp=false listening=false
+2026-12-28 13:43:51.942 event=wake.session_start id=8 followUp=false
+2026-12-28 13:43:52.082 event=wake.ready id=8 elapsedMs=144
+2026-12-28 13:43:53.230 event=wake.beginning_of_speech id=8 elapsedMs=1292
+2026-12-28 13:44:00.332 event=wake.end_of_speech id=8 elapsedMs=8393
+2026-12-28 13:44:00.347 event=wake.end_of_speech id=8 elapsedMs=8409
+2026-12-28 13:44:00.435 event=wake.error id=8 code=7 name=ERROR_NO_MATCH elapsedMs=8497
+2026-12-28 13:44:00.454 event=wake.restart_scheduled delayMs=2000 followUp=false listening=false
+2026-12-28 13:44:02.466 event=wake.session_start id=9 followUp=false
+2026-12-28 13:44:02.619 event=wake.ready id=9 elapsedMs=156
+2026-12-28 13:44:03.792 event=wake.beginning_of_speech id=9 elapsedMs=1328
+2026-12-28 13:44:07.180 event=wake.partial_results id=9 count=1 firstLength=3 elapsedMs=4715
+2026-12-28 13:44:07.186 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 13:44:07.191 event=wake.partial_results id=9 count=1 firstLength=4 elapsedMs=4726
+2026-12-28 13:44:07.196 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 13:44:07.199 event=wake.partial_results id=9 count=1 firstLength=6 elapsedMs=4735
+2026-12-28 13:44:07.202 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 13:44:07.309 event=wake.partial_results id=9 count=1 firstLength=7 elapsedMs=4845
+2026-12-28 13:44:07.310 event=wake.partial_keyword_check matched=true commandLength=0
+2026-12-28 13:44:07.320 event=wake.keyword_matched_no_command
+2026-12-28 13:44:07.424 event=wake.chime_requested double=true
+2026-12-28 13:44:07.493 event=wake.chime_started double=true
+2026-12-28 13:44:07.688 event=tts.request seq=1 speaker=dmitri
+2026-12-28 13:44:07.694 event=tts.generation_started seq=1
+2026-12-28 13:44:08.283 event=tts.generation_finished seq=1 audio=true
+2026-12-28 13:44:08.284 event=tts.playback_start seq=1 samples=18944 sampleRate=22050
+2026-12-28 13:44:09.257 event=tts.request_finished seq=1
+2026-12-28 13:44:10.170 event=wake.session_start id=10 followUp=true
+2026-12-28 13:44:10.320 event=wake.ready id=10 elapsedMs=153
+2026-12-28 13:44:11.542 event=wake.beginning_of_speech id=10 elapsedMs=1374
+2026-12-28 13:44:18.657 event=wake.end_of_speech id=10 elapsedMs=8488
+2026-12-28 13:44:18.680 event=wake.end_of_speech id=10 elapsedMs=8512
+2026-12-28 13:44:18.733 event=wake.error id=10 code=7 name=ERROR_NO_MATCH elapsedMs=8565
+2026-12-28 13:44:18.750 event=wake.restart_scheduled delayMs=90 followUp=true listening=false
+2026-12-28 13:44:18.844 event=wake.session_start id=11 followUp=true
+2026-12-28 13:44:18.949 event=wake.ready id=11 elapsedMs=106
+2026-12-28 13:44:20.059 event=wake.beginning_of_speech id=11 elapsedMs=1215
+2026-12-28 13:44:27.398 event=wake.partial_results id=11 count=1 firstLength=3 elapsedMs=8553
+2026-12-28 13:44:27.403 event=wake.partial_results id=11 count=1 firstLength=4 elapsedMs=8559
+2026-12-28 13:44:27.410 event=wake.partial_results id=11 count=1 firstLength=6 elapsedMs=8564
+2026-12-28 13:44:27.499 event=wake.partial_results id=11 count=1 firstLength=7 elapsedMs=8652
+2026-12-28 13:44:27.547 event=wake.end_of_speech id=11 elapsedMs=8702
+2026-12-28 13:44:27.570 event=wake.end_of_speech id=11 elapsedMs=8726
+2026-12-28 13:44:27.598 event=wake.results id=11 count=4 firstLength=7 elapsedMs=8754
+2026-12-28 13:44:27.626 event=wake.chime_requested double=false
+2026-12-28 13:44:27.627 event=wake.command_handoff commandLength=6
+2026-12-28 13:44:27.639 event=wake.command_processing_started
+2026-12-28 13:44:27.640 event=tts.request seq=2 speaker=dmitri
+2026-12-28 13:44:27.641 event=tts.generation_started seq=2
+2026-12-28 13:44:27.716 event=wake.chime_started double=false
+2026-12-28 13:44:27.843 event=tts.generation_finished seq=2 audio=true
+2026-12-28 13:44:27.844 event=tts.playback_start seq=2 samples=11008 sampleRate=22050
+2026-12-28 13:44:28.409 event=tts.request_finished seq=2
+2026-12-28 13:44:29.323 event=activity.on_pause
+2026-12-28 13:44:29.335 event=activity.on_resume
+2026-12-28 13:44:29.950 event=web.web.wake_event_command_len_6
+2026-12-28 13:44:29.969 event=web.web.wake_command_forwarded
+2026-12-28 13:44:30.007 event=web.web.command_received_len_6
+2026-12-28 13:44:46.518 event=web.web.command_reply_len_36_source_local
+2026-12-28 13:44:46.524 event=tts.request seq=3 speaker=dmitri
+2026-12-28 13:44:46.525 event=tts.generation_started seq=3
+2026-12-28 13:44:46.531 event=web.web.wake_command_processing_finished
+2026-12-28 13:44:46.536 event=wake.command_processing_finished
+2026-12-28 13:44:47.277 event=tts.generation_finished seq=3 audio=true
+2026-12-28 13:44:47.278 event=tts.playback_start seq=3 samples=42413 sampleRate=22050
+2026-12-28 13:44:49.361 event=tts.request_finished seq=3
+2026-12-28 13:44:49.769 event=tts.stop_requested
+2026-12-28 13:44:50.036 event=tts.stop_requested
+2026-12-28 13:44:50.950 event=wake.session_start id=12 followUp=false
+2026-12-28 13:44:51.096 event=wake.ready id=12 elapsedMs=147
+2026-12-28 13:44:52.261 event=wake.beginning_of_speech id=12 elapsedMs=1312
+2026-12-28 13:44:55.797 event=wake.partial_results id=12 count=1 firstLength=3 elapsedMs=4848
+2026-12-28 13:44:55.799 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 13:44:55.802 event=wake.partial_results id=12 count=1 firstLength=4 elapsedMs=4853
+2026-12-28 13:44:55.804 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 13:44:55.861 event=wake.partial_results id=12 count=1 firstLength=6 elapsedMs=4913
+2026-12-28 13:44:55.863 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 13:44:55.898 event=wake.partial_results id=12 count=1 firstLength=7 elapsedMs=4949
+2026-12-28 13:44:55.903 event=wake.partial_keyword_check matched=true commandLength=0
+2026-12-28 13:44:55.921 event=wake.keyword_matched_no_command
+2026-12-28 13:44:55.961 event=wake.chime_requested double=true
+2026-12-28 13:44:56.052 event=wake.chime_started double=true
+2026-12-28 13:44:56.224 event=tts.request seq=6 speaker=dmitri
+2026-12-28 13:44:56.226 event=tts.generation_started seq=6
+2026-12-28 13:44:56.535 event=tts.generation_finished seq=6 audio=true
+2026-12-28 13:44:56.536 event=tts.playback_start seq=6 samples=18688 sampleRate=22050
+2026-12-28 13:44:57.477 event=tts.request_finished seq=6
+2026-12-28 13:44:58.388 event=wake.session_start id=13 followUp=true
+2026-12-28 13:44:58.528 event=wake.ready id=13 elapsedMs=141
+2026-12-28 13:44:59.672 event=wake.beginning_of_speech id=13 elapsedMs=1285
+2026-12-28 13:45:00.261 event=wake.end_of_speech id=13 elapsedMs=1874
+2026-12-28 13:45:00.271 event=wake.end_of_speech id=13 elapsedMs=1885
+2026-12-28 13:45:00.338 event=wake.partial_results id=13 count=1 firstLength=4 elapsedMs=1951
+2026-12-28 13:45:00.341 event=wake.results id=13 count=2 firstLength=4 elapsedMs=1954
+2026-12-28 13:45:00.379 event=wake.chime_requested double=false
+2026-12-28 13:45:00.380 event=wake.command_handoff commandLength=4
+2026-12-28 13:45:00.390 event=wake.command_processing_started
+2026-12-28 13:45:00.391 event=tts.request seq=7 speaker=dmitri
+2026-12-28 13:45:00.392 event=tts.generation_started seq=7
+2026-12-28 13:45:00.465 event=wake.chime_started double=false
+2026-12-28 13:45:00.598 event=tts.generation_finished seq=7 audio=true
+2026-12-28 13:45:00.599 event=tts.playback_start seq=7 samples=11264 sampleRate=22050
+2026-12-28 13:45:01.186 event=tts.request_finished seq=7
+2026-12-28 13:45:02.131 event=activity.on_pause
+2026-12-28 13:45:02.146 event=activity.on_resume
+2026-12-28 13:45:02.759 event=web.web.wake_event_command_len_4
+2026-12-28 13:45:02.782 event=web.web.wake_command_forwarded
+2026-12-28 13:45:02.795 event=web.web.command_received_len_4
+2026-12-28 13:45:15.964 event=web.web.command_reply_len_27_source_local
+2026-12-28 13:45:15.967 event=tts.request seq=8 speaker=dmitri
+2026-12-28 13:45:15.968 event=tts.generation_started seq=8
+2026-12-28 13:45:15.978 event=web.web.wake_command_processing_finished
+2026-12-28 13:45:15.980 event=wake.command_processing_finished
+2026-12-28 13:45:16.603 event=tts.generation_finished seq=8 audio=true
+2026-12-28 13:45:16.603 event=tts.playback_start seq=8 samples=38314 sampleRate=22050
+2026-12-28 13:45:18.521 event=tts.request_finished seq=8
+2026-12-28 13:45:18.725 event=tts.stop_requested
+2026-12-28 13:45:19.641 event=wake.session_start id=14 followUp=false
+2026-12-28 13:45:19.763 event=wake.ready id=14 elapsedMs=123
+2026-12-28 13:45:20.905 event=wake.beginning_of_speech id=14 elapsedMs=1266
+2026-12-28 13:45:20.913 event=wake.service_destroy enabled=false activeInstance=true
+2026-12-28 13:45:24.975 event=web.web.manual_voice_start_requested
+2026-12-28 13:45:24.980 event=tts.stop_requested
+2026-12-28 13:45:24.996 event=speech.start_requested mode=command session=2
+2026-12-28 13:45:24.999 event=speech.start_internal mode=command session=2
+2026-12-28 13:45:25.003 event=web.web.native_speech_start_result_true
+2026-12-28 13:45:25.121 event=speech.ready mode=command session=2
+2026-12-28 13:45:25.122 event=speech.dispatch_ready session=2 valueLength=7
+2026-12-28 13:45:25.124 event=web.web.speech_event_ready_command_len_7
+2026-12-28 13:45:26.291 event=speech.beginning_of_speech mode=command session=2
+2026-12-28 13:45:28.479 event=speech.partial_results mode=command session=2 count=1 firstLength=1
+2026-12-28 13:45:28.483 event=speech.dispatch_partial session=2 valueLength=1
+2026-12-28 13:45:28.495 event=web.web.speech_event_partial_command_len_1
+2026-12-28 13:45:28.712 event=speech.partial_results mode=command session=2 count=1 firstLength=2
+2026-12-28 13:45:28.713 event=speech.dispatch_partial session=2 valueLength=2
+2026-12-28 13:45:28.719 event=web.web.speech_event_partial_command_len_2
+2026-12-28 13:45:28.911 event=speech.partial_results mode=command session=2 count=1 firstLength=3
+2026-12-28 13:45:28.912 event=speech.dispatch_partial session=2 valueLength=3
+2026-12-28 13:45:28.917 event=web.web.speech_event_partial_command_len_3
+2026-12-28 13:45:28.993 event=speech.partial_results mode=command session=2 count=1 firstLength=3
+2026-12-28 13:45:28.995 event=speech.dispatch_partial session=2 valueLength=3
+2026-12-28 13:45:29.001 event=web.web.speech_event_partial_command_len_3
+2026-12-28 13:45:29.181 event=speech.end_of_speech mode=command session=2
+2026-12-28 13:45:29.202 event=speech.end_of_speech mode=command session=2
+2026-12-28 13:45:29.210 event=speech.results mode=command session=2 count=2 firstLength=3
+2026-12-28 13:45:29.212 event=speech.dispatch_result session=2 valueLength=3
+2026-12-28 13:45:29.214 event=speech.dispatch_end session=2 valueLength=0
+2026-12-28 13:45:29.232 event=web.web.speech_event_result_command_len_3
+2026-12-28 13:45:29.237 event=web.web.command_received_len_3
+2026-12-28 13:45:29.241 event=web.web.command_reply_len_12_source_tool
+2026-12-28 13:45:29.279 event=tts.request seq=11 speaker=dmitri
+2026-12-28 13:45:29.280 event=tts.generation_started seq=11
+2026-12-28 13:45:29.287 event=web.web.speech_event_end_command_len_0
+2026-12-28 13:45:29.632 event=tts.generation_finished seq=11 audio=true
+2026-12-28 13:45:29.633 event=tts.playback_start seq=11 samples=22272 sampleRate=22050
+2026-12-28 13:45:30.737 event=tts.request_finished seq=11
+2026-12-28 13:45:31.859 event=web.web.manual_voice_start_requested
+2026-12-28 13:45:31.865 event=tts.stop_requested
+2026-12-28 13:45:31.876 event=speech.start_requested mode=command session=3
+2026-12-28 13:45:31.878 event=speech.start_internal mode=command session=3
+2026-12-28 13:45:31.879 event=web.web.native_speech_start_result_true
+2026-12-28 13:45:32.023 event=speech.ready mode=command session=3
+2026-12-28 13:45:32.024 event=speech.dispatch_ready session=3 valueLength=7
+2026-12-28 13:45:32.026 event=web.web.speech_event_ready_command_len_7
+2026-12-28 13:45:33.281 event=speech.beginning_of_speech mode=command session=3
+2026-12-28 13:45:35.371 event=speech.partial_results mode=command session=3 count=1 firstLength=1
+2026-12-28 13:45:35.373 event=speech.dispatch_partial session=3 valueLength=1
+2026-12-28 13:45:35.378 event=web.web.speech_event_partial_command_len_1
+2026-12-28 13:45:35.550 event=speech.partial_results mode=command session=3 count=1 firstLength=3
+2026-12-28 13:45:35.552 event=speech.dispatch_partial session=3 valueLength=3
+2026-12-28 13:45:35.556 event=web.web.speech_event_partial_command_len_3
+2026-12-28 13:45:35.798 event=speech.partial_results mode=command session=3 count=1 firstLength=5
+2026-12-28 13:45:35.802 event=speech.dispatch_partial session=3 valueLength=5
+2026-12-28 13:45:35.813 event=web.web.speech_event_partial_command_len_5
+2026-12-28 13:45:35.861 event=speech.partial_results mode=command session=3 count=1 firstLength=5
+2026-12-28 13:45:35.864 event=speech.dispatch_partial session=3 valueLength=5
+2026-12-28 13:45:35.875 event=web.web.speech_event_partial_command_len_5
+2026-12-28 13:45:36.053 event=speech.end_of_speech mode=command session=3
+2026-12-28 13:45:36.062 event=speech.end_of_speech mode=command session=3
+2026-12-28 13:45:36.076 event=speech.results mode=command session=3 count=2 firstLength=5
+2026-12-28 13:45:36.078 event=speech.dispatch_result session=3 valueLength=5
+2026-12-28 13:45:36.080 event=speech.dispatch_end session=3 valueLength=0
+2026-12-28 13:45:36.097 event=web.web.speech_event_result_command_len_5
+2026-12-28 13:45:36.101 event=web.web.command_received_len_5
+2026-12-28 13:45:36.105 event=web.web.command_reply_len_12_source_tool
+2026-12-28 13:45:36.108 event=tts.request seq=13 speaker=dmitri
+2026-12-28 13:45:36.110 event=tts.generation_started seq=13
+2026-12-28 13:45:36.121 event=web.web.speech_event_end_command_len_0
+2026-12-28 13:45:36.506 event=tts.generation_finished seq=13 audio=true
+2026-12-28 13:45:36.506 event=tts.playback_start seq=13 samples=24064 sampleRate=22050
+2026-12-28 13:45:37.670 event=tts.request_finished seq=13
+2026-12-28 13:45:39.113 event=wake.service_create
+2026-12-28 13:45:39.122 event=wake.service_start_command action=com.alexmob.assistant.WAKE_START enabled=true
+2026-12-28 13:45:39.188 event=wake.restart_scheduled delayMs=250 followUp=false listening=false
+2026-12-28 13:45:39.443 event=wake.session_start id=1 followUp=false
+2026-12-28 13:45:39.533 event=wake.ready id=1 elapsedMs=90
+2026-12-28 13:45:40.724 event=wake.beginning_of_speech id=1 elapsedMs=1282
+2026-12-28 13:45:47.830 event=wake.end_of_speech id=1 elapsedMs=8385
+2026-12-28 13:45:47.842 event=wake.end_of_speech id=1 elapsedMs=8400
+2026-12-28 13:45:47.884 event=wake.error id=1 code=7 name=ERROR_NO_MATCH elapsedMs=8441
+2026-12-28 13:45:47.904 event=wake.restart_scheduled delayMs=2000 followUp=false listening=false
+2026-12-28 13:45:49.917 event=wake.session_start id=2 followUp=false
+2026-12-28 13:45:50.078 event=wake.ready id=2 elapsedMs=164
+2026-12-28 13:45:51.240 event=wake.beginning_of_speech id=2 elapsedMs=1325
+2026-12-28 13:45:52.160 event=wake.partial_results id=2 count=1 firstLength=3 elapsedMs=2245
+2026-12-28 13:45:52.165 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 13:45:52.170 event=wake.partial_results id=2 count=1 firstLength=4 elapsedMs=2253
+2026-12-28 13:45:52.176 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 13:45:52.180 event=wake.partial_results id=2 count=1 firstLength=6 elapsedMs=2265
+2026-12-28 13:45:52.183 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 13:45:52.261 event=wake.partial_results id=2 count=1 firstLength=7 elapsedMs=2345
+2026-12-28 13:45:52.265 event=wake.partial_keyword_check matched=true commandLength=0
+2026-12-28 13:45:52.285 event=wake.keyword_matched_no_command
+2026-12-28 13:45:52.378 event=wake.chime_requested double=true
+2026-12-28 13:45:52.423 event=wake.chime_started double=true
+2026-12-28 13:45:52.643 event=tts.request seq=14 speaker=dmitri
+2026-12-28 13:45:52.648 event=tts.generation_started seq=14
+2026-12-28 13:45:52.961 event=tts.generation_finished seq=14 audio=true
+2026-12-28 13:45:52.962 event=tts.playback_start seq=14 samples=18688 sampleRate=22050
+2026-12-28 13:45:53.908 event=tts.request_finished seq=14
+2026-12-28 13:45:54.815 event=wake.session_start id=3 followUp=true
+2026-12-28 13:45:54.949 event=wake.ready id=3 elapsedMs=134
+2026-12-28 13:45:56.228 event=wake.beginning_of_speech id=3 elapsedMs=1413
+2026-12-28 13:46:03.281 event=wake.end_of_speech id=3 elapsedMs=8465
+2026-12-28 13:46:03.297 event=wake.end_of_speech id=3 elapsedMs=8481
+2026-12-28 13:46:03.365 event=wake.error id=3 code=7 name=ERROR_NO_MATCH elapsedMs=8550
+2026-12-28 13:46:03.385 event=wake.restart_scheduled delayMs=90 followUp=true listening=false
+2026-12-28 13:46:03.479 event=wake.session_start id=4 followUp=true
+2026-12-28 13:46:03.597 event=wake.ready id=4 elapsedMs=118
+2026-12-28 13:46:04.737 event=wake.beginning_of_speech id=4 elapsedMs=1258
+2026-12-28 13:46:11.894 event=wake.end_of_speech id=4 elapsedMs=8413
+2026-12-28 13:46:11.907 event=wake.end_of_speech id=4 elapsedMs=8429
+2026-12-28 13:46:11.946 event=wake.error id=4 code=7 name=ERROR_NO_MATCH elapsedMs=8467
+2026-12-28 13:46:11.971 event=wake.restart_scheduled delayMs=90 followUp=true listening=false
+2026-12-28 13:46:12.065 event=wake.session_start id=5 followUp=true
+2026-12-28 13:46:12.273 event=wake.ready id=5 elapsedMs=209
+2026-12-28 13:46:13.301 event=wake.beginning_of_speech id=5 elapsedMs=1236
+2026-12-28 13:46:14.065 event=wake.partial_results id=5 count=1 firstLength=1 elapsedMs=2000
+2026-12-28 13:46:14.186 event=wake.partial_results id=5 count=1 firstLength=3 elapsedMs=2120
+2026-12-28 13:46:14.363 event=wake.partial_results id=5 count=1 firstLength=5 elapsedMs=2298
+2026-12-28 13:46:14.463 event=wake.end_of_speech id=5 elapsedMs=2398
+2026-12-28 13:46:14.473 event=wake.end_of_speech id=5 elapsedMs=2408
+2026-12-28 13:46:14.491 event=wake.results id=5 count=2 firstLength=5 elapsedMs=2426
+2026-12-28 13:46:14.513 event=wake.chime_requested double=false
+2026-12-28 13:46:14.514 event=wake.command_handoff commandLength=5
+2026-12-28 13:46:14.529 event=wake.command_processing_started
+2026-12-28 13:46:14.530 event=tts.request seq=15 speaker=dmitri
+2026-12-28 13:46:14.531 event=tts.generation_started seq=15
+2026-12-28 13:46:14.654 event=wake.chime_started double=false
+2026-12-28 13:46:14.755 event=tts.generation_finished seq=15 audio=true
+2026-12-28 13:46:14.755 event=tts.playback_start seq=15 samples=11520 sampleRate=22050
+2026-12-28 13:46:15.321 event=tts.request_finished seq=15
+2026-12-28 13:46:16.266 event=activity.on_pause
+2026-12-28 13:46:16.281 event=activity.on_resume
+2026-12-28 13:46:16.891 event=web.web.wake_event_command_len_5
+2026-12-28 13:46:16.910 event=web.web.wake_command_forwarded
+2026-12-28 13:46:16.921 event=web.web.command_received_len_5
+2026-12-28 13:46:16.929 event=web.web.command_reply_len_12_source_tool
+2026-12-28 13:46:16.936 event=tts.request seq=16 speaker=dmitri
+2026-12-28 13:46:16.941 event=tts.generation_started seq=16
+2026-12-28 13:46:16.943 event=web.web.wake_command_processing_finished
+2026-12-28 13:46:16.950 event=wake.command_processing_finished
+2026-12-28 13:46:17.321 event=tts.generation_finished seq=16 audio=true
+2026-12-28 13:46:17.321 event=tts.playback_start seq=16 samples=22528 sampleRate=22050
+2026-12-28 13:46:18.441 event=tts.request_finished seq=16
+2026-12-28 13:46:19.351 event=wake.session_start id=6 followUp=false
+2026-12-28 13:46:19.485 event=wake.ready id=6 elapsedMs=135
+2026-12-28 13:46:20.584 event=wake.beginning_of_speech id=6 elapsedMs=1234
+2026-12-28 13:46:21.250 event=wake.service_destroy enabled=false activeInstance=true
+2026-12-28 13:46:22.938 event=speech.cancel_ignored_idle session=4
+2026-12-28 13:46:34.093 event=activity.on_pause
+2026-12-28 13:46:35.370 event=activity.on_destroy
+2026-12-28 14:09:25.243 event=activity.on_create sdk=30
+2026-12-28 14:09:25.336 event=activity.on_resume
+2026-12-28 14:09:26.575 event=web.web.app_mounted
+2026-12-28 14:09:26.604 event=speech.cancel_ignored_idle session=1
+2026-12-28 14:09:34.171 event=wake.service_create
+2026-12-28 14:09:34.177 event=wake.service_start_command action=com.alexmob.assistant.WAKE_START enabled=true
+2026-12-28 14:09:34.202 event=wake.restart_scheduled delayMs=250 followUp=false listening=false
+2026-12-28 14:09:34.455 event=wake.session_start id=1 followUp=false
+2026-12-28 14:09:35.839 event=wake.ready id=1 elapsedMs=1383
+2026-12-28 14:09:38.913 event=wake.beginning_of_speech id=1 elapsedMs=4457
+2026-12-28 14:09:44.177 event=wake.end_of_speech id=1 elapsedMs=9719
+2026-12-28 14:09:44.205 event=wake.end_of_speech id=1 elapsedMs=9750
+2026-12-28 14:09:44.326 event=wake.error id=1 code=7 name=ERROR_NO_MATCH elapsedMs=9871
+2026-12-28 14:09:44.334 event=wake.restart_scheduled delayMs=2000 followUp=false listening=false
+2026-12-28 14:09:46.340 event=wake.session_start id=2 followUp=false
+2026-12-28 14:09:46.486 event=wake.ready id=2 elapsedMs=146
+2026-12-28 14:09:47.628 event=wake.beginning_of_speech id=2 elapsedMs=1289
+2026-12-28 14:09:54.777 event=wake.end_of_speech id=2 elapsedMs=8435
+2026-12-28 14:09:54.797 event=wake.end_of_speech id=2 elapsedMs=8456
+2026-12-28 14:09:54.835 event=wake.error id=2 code=7 name=ERROR_NO_MATCH elapsedMs=8495
+2026-12-28 14:09:54.850 event=wake.restart_scheduled delayMs=2000 followUp=false listening=false
+2026-12-28 14:09:56.863 event=wake.session_start id=3 followUp=false
+2026-12-28 14:09:57.037 event=wake.ready id=3 elapsedMs=178
+2026-12-28 14:09:58.244 event=wake.beginning_of_speech id=3 elapsedMs=1384
+2026-12-28 14:10:05.311 event=wake.end_of_speech id=3 elapsedMs=8451
+2026-12-28 14:10:05.321 event=wake.end_of_speech id=3 elapsedMs=8460
+2026-12-28 14:10:05.355 event=wake.error id=3 code=7 name=ERROR_NO_MATCH elapsedMs=8495
+2026-12-28 14:10:05.364 event=wake.restart_scheduled delayMs=2000 followUp=false listening=false
+2026-12-28 14:10:07.369 event=wake.session_start id=4 followUp=false
+2026-12-28 14:10:07.390 event=wake.service_destroy enabled=false activeInstance=true
+2026-12-28 14:10:08.465 event=web.web.manual_voice_start_requested
+2026-12-28 14:10:08.471 event=tts.stop_requested
+2026-12-28 14:10:08.479 event=speech.start_requested mode=command session=2
+2026-12-28 14:10:08.482 event=speech.start_internal mode=command session=2
+2026-12-28 14:10:08.500 event=web.web.native_speech_start_result_true
+2026-12-28 14:10:08.623 event=speech.ready mode=command session=2
+2026-12-28 14:10:08.624 event=speech.dispatch_ready session=2 valueLength=7
+2026-12-28 14:10:08.653 event=web.web.speech_event_ready_command_len_7
+2026-12-28 14:10:09.830 event=speech.beginning_of_speech mode=command session=2
+2026-12-28 14:10:16.917 event=speech.end_of_speech mode=command session=2
+2026-12-28 14:10:16.926 event=speech.end_of_speech mode=command session=2
+2026-12-28 14:10:16.958 event=speech.error mode=command session=2 code=7
+2026-12-28 14:10:16.961 event=speech.dispatch_end session=2 valueLength=0
+2026-12-28 14:10:16.981 event=web.web.speech_event_end_command_len_0
+2026-12-28 14:10:21.457 event=wake.service_create
+2026-12-28 14:10:21.465 event=wake.service_start_command action=com.alexmob.assistant.WAKE_START enabled=true
+2026-12-28 14:10:21.482 event=wake.restart_scheduled delayMs=250 followUp=false listening=false
+2026-12-28 14:10:21.736 event=wake.session_start id=1 followUp=false
+2026-12-28 14:10:21.853 event=wake.ready id=1 elapsedMs=118
+2026-12-28 14:10:23.047 event=wake.beginning_of_speech id=1 elapsedMs=1312
+2026-12-28 14:10:30.151 event=wake.end_of_speech id=1 elapsedMs=8415
+2026-12-28 14:10:30.161 event=wake.end_of_speech id=1 elapsedMs=8425
+2026-12-28 14:10:30.198 event=wake.error id=1 code=7 name=ERROR_NO_MATCH elapsedMs=8462
+2026-12-28 14:10:30.213 event=wake.restart_scheduled delayMs=2000 followUp=false listening=false
+2026-12-28 14:10:32.224 event=wake.session_start id=2 followUp=false
+2026-12-28 14:10:32.402 event=wake.ready id=2 elapsedMs=180
+2026-12-28 14:10:33.522 event=wake.beginning_of_speech id=2 elapsedMs=1299
+2026-12-28 14:10:40.669 event=wake.end_of_speech id=2 elapsedMs=8445
+2026-12-28 14:10:40.681 event=wake.end_of_speech id=2 elapsedMs=8459
+2026-12-28 14:10:40.730 event=wake.error id=2 code=7 name=ERROR_NO_MATCH elapsedMs=8507
+2026-12-28 14:10:40.745 event=wake.restart_scheduled delayMs=2000 followUp=false listening=false
+2026-12-28 14:10:42.756 event=wake.session_start id=3 followUp=false
+2026-12-28 14:10:42.893 event=wake.ready id=3 elapsedMs=140
+2026-12-28 14:10:44.136 event=wake.beginning_of_speech id=3 elapsedMs=1383
+2026-12-28 14:10:51.171 event=wake.end_of_speech id=3 elapsedMs=8415
+2026-12-28 14:10:51.187 event=wake.end_of_speech id=3 elapsedMs=8433
+2026-12-28 14:10:51.264 event=wake.error id=3 code=7 name=ERROR_NO_MATCH elapsedMs=8510
+2026-12-28 14:10:51.283 event=wake.restart_scheduled delayMs=2000 followUp=false listening=false
+2026-12-28 14:10:53.296 event=wake.session_start id=4 followUp=false
+2026-12-28 14:10:53.439 event=wake.ready id=4 elapsedMs=144
+2026-12-28 14:10:54.528 event=wake.beginning_of_speech id=4 elapsedMs=1233
+2026-12-28 14:11:01.768 event=wake.end_of_speech id=4 elapsedMs=8472
+2026-12-28 14:11:01.788 event=wake.end_of_speech id=4 elapsedMs=8493
+2026-12-28 14:11:01.961 event=wake.error id=4 code=7 name=ERROR_NO_MATCH elapsedMs=8667
+2026-12-28 14:11:01.976 event=wake.restart_scheduled delayMs=2000 followUp=false listening=false
+2026-12-28 14:11:03.987 event=wake.session_start id=5 followUp=false
+2026-12-28 14:11:04.108 event=wake.ready id=5 elapsedMs=124
+2026-12-28 14:11:05.239 event=wake.beginning_of_speech id=5 elapsedMs=1254
+2026-12-28 14:11:08.434 event=wake.partial_results id=5 count=1 firstLength=3 elapsedMs=4448
+2026-12-28 14:11:08.450 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:11:08.452 event=wake.partial_results id=5 count=1 firstLength=4 elapsedMs=4467
+2026-12-28 14:11:08.454 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:11:08.543 event=wake.partial_results id=5 count=1 firstLength=8 elapsedMs=4558
+2026-12-28 14:11:08.550 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:11:08.743 event=wake.partial_results id=5 count=1 firstLength=11 elapsedMs=4757
+2026-12-28 14:11:08.749 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:11:08.753 event=wake.partial_results id=5 count=1 firstLength=16 elapsedMs=4767
+2026-12-28 14:11:08.759 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:11:08.905 event=wake.partial_results id=5 count=1 firstLength=22 elapsedMs=4919
+2026-12-28 14:11:08.912 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:11:09.261 event=wake.partial_results id=5 count=1 firstLength=22 elapsedMs=5276
+2026-12-28 14:11:09.264 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:11:09.339 event=wake.partial_results id=5 count=1 firstLength=22 elapsedMs=5354
+2026-12-28 14:11:09.342 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:11:09.539 event=wake.partial_results id=5 count=1 firstLength=22 elapsedMs=5554
+2026-12-28 14:11:09.542 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:11:09.700 event=wake.end_of_speech id=5 elapsedMs=5714
+2026-12-28 14:11:09.707 event=wake.end_of_speech id=5 elapsedMs=5722
+2026-12-28 14:11:09.747 event=wake.results id=5 count=2 firstLength=22 elapsedMs=5762
+2026-12-28 14:11:09.759 event=wake.final_keyword_check matched=false commandLength=0
+2026-12-28 14:11:09.762 event=wake.restart_scheduled delayMs=2000 followUp=false listening=false
+2026-12-28 14:11:11.772 event=wake.session_start id=6 followUp=false
+2026-12-28 14:11:11.913 event=wake.ready id=6 elapsedMs=143
+2026-12-28 14:11:13.049 event=wake.beginning_of_speech id=6 elapsedMs=1276
+2026-12-28 14:11:13.630 event=wake.partial_results id=6 count=1 firstLength=6 elapsedMs=1858
+2026-12-28 14:11:13.635 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:11:13.648 event=wake.end_of_speech id=6 elapsedMs=1876
+2026-12-28 14:11:13.661 event=wake.end_of_speech id=6 elapsedMs=1890
+2026-12-28 14:11:13.673 event=wake.results id=6 count=3 firstLength=6 elapsedMs=1902
+2026-12-28 14:11:13.692 event=wake.final_keyword_check matched=false commandLength=0
+2026-12-28 14:11:13.702 event=wake.restart_scheduled delayMs=2000 followUp=false listening=false
+2026-12-28 14:11:15.714 event=wake.session_start id=7 followUp=false
+2026-12-28 14:11:15.845 event=wake.ready id=7 elapsedMs=133
+2026-12-28 14:11:16.965 event=wake.beginning_of_speech id=7 elapsedMs=1253
+2026-12-28 14:11:19.339 event=wake.partial_results id=7 count=1 firstLength=3 elapsedMs=3627
+2026-12-28 14:11:19.343 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:11:19.412 event=wake.partial_results id=7 count=1 firstLength=7 elapsedMs=3701
+2026-12-28 14:11:19.415 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:11:19.832 event=wake.partial_results id=7 count=1 firstLength=7 elapsedMs=4120
+2026-12-28 14:11:19.834 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:11:19.968 event=wake.end_of_speech id=7 elapsedMs=4257
+2026-12-28 14:11:19.975 event=wake.end_of_speech id=7 elapsedMs=4263
+2026-12-28 14:11:19.989 event=wake.results id=7 count=2 firstLength=7 elapsedMs=4277
+2026-12-28 14:11:20.003 event=wake.final_keyword_check matched=false commandLength=0
+2026-12-28 14:11:20.007 event=wake.restart_scheduled delayMs=2000 followUp=false listening=false
+2026-12-28 14:11:22.017 event=wake.session_start id=8 followUp=false
+2026-12-28 14:11:22.182 event=wake.ready id=8 elapsedMs=166
+2026-12-28 14:11:23.320 event=wake.beginning_of_speech id=8 elapsedMs=1305
+2026-12-28 14:11:30.439 event=wake.end_of_speech id=8 elapsedMs=8423
+2026-12-28 14:11:30.450 event=wake.end_of_speech id=8 elapsedMs=8434
+2026-12-28 14:11:30.512 event=wake.error id=8 code=7 name=ERROR_NO_MATCH elapsedMs=8497
+2026-12-28 14:11:30.523 event=wake.restart_scheduled delayMs=2000 followUp=false listening=false
+2026-12-28 14:11:32.535 event=wake.session_start id=9 followUp=false
+2026-12-28 14:11:32.681 event=wake.ready id=9 elapsedMs=148
+2026-12-28 14:11:33.777 event=wake.beginning_of_speech id=9 elapsedMs=1243
+2026-12-28 14:11:40.985 event=wake.end_of_speech id=9 elapsedMs=8450
+2026-12-28 14:11:40.999 event=wake.end_of_speech id=9 elapsedMs=8464
+2026-12-28 14:11:41.027 event=wake.error id=9 code=7 name=ERROR_NO_MATCH elapsedMs=8493
+2026-12-28 14:11:41.050 event=wake.restart_scheduled delayMs=2000 followUp=false listening=false
+2026-12-28 14:11:43.054 event=wake.session_start id=10 followUp=false
+2026-12-28 14:11:43.167 event=wake.ready id=10 elapsedMs=114
+2026-12-28 14:11:44.350 event=wake.beginning_of_speech id=10 elapsedMs=1295
+2026-12-28 14:11:46.685 event=wake.partial_results id=10 count=1 firstLength=6 elapsedMs=3631
+2026-12-28 14:11:46.688 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:11:46.946 event=wake.partial_results id=10 count=1 firstLength=9 elapsedMs=3892
+2026-12-28 14:11:46.948 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:11:47.251 event=wake.partial_results id=10 count=1 firstLength=16 elapsedMs=4197
+2026-12-28 14:11:47.254 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:11:47.568 event=wake.partial_results id=10 count=1 firstLength=20 elapsedMs=4514
+2026-12-28 14:11:47.571 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:11:47.812 event=wake.partial_results id=10 count=1 firstLength=20 elapsedMs=4757
+2026-12-28 14:11:47.816 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:11:48.107 event=wake.partial_results id=10 count=1 firstLength=27 elapsedMs=5053
+2026-12-28 14:11:48.109 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:11:48.193 event=wake.partial_results id=10 count=1 firstLength=27 elapsedMs=5138
+2026-12-28 14:11:48.199 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:11:48.726 event=wake.partial_results id=10 count=1 firstLength=32 elapsedMs=5672
+2026-12-28 14:11:48.728 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:11:48.972 event=wake.partial_results id=10 count=1 firstLength=39 elapsedMs=5917
+2026-12-28 14:11:48.976 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:11:49.114 event=wake.partial_results id=10 count=1 firstLength=37 elapsedMs=6059
+2026-12-28 14:11:49.119 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:11:49.266 event=wake.partial_results id=10 count=1 firstLength=41 elapsedMs=6212
+2026-12-28 14:11:49.268 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:11:49.552 event=wake.partial_results id=10 count=1 firstLength=48 elapsedMs=6498
+2026-12-28 14:11:49.557 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:11:49.733 event=wake.partial_results id=10 count=1 firstLength=48 elapsedMs=6678
+2026-12-28 14:11:49.738 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:11:49.864 event=wake.partial_results id=10 count=1 firstLength=48 elapsedMs=6810
+2026-12-28 14:11:49.868 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:11:49.965 event=wake.partial_results id=10 count=1 firstLength=52 elapsedMs=6911
+2026-12-28 14:11:49.966 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:11:50.189 event=wake.partial_results id=10 count=1 firstLength=52 elapsedMs=7134
+2026-12-28 14:11:50.191 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:11:50.551 event=wake.partial_results id=10 count=1 firstLength=52 elapsedMs=7497
+2026-12-28 14:11:50.554 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:11:50.905 event=wake.partial_results id=10 count=1 firstLength=56 elapsedMs=7851
+2026-12-28 14:11:50.907 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:11:51.246 event=wake.partial_results id=10 count=1 firstLength=62 elapsedMs=8193
+2026-12-28 14:11:51.249 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:11:51.289 event=wake.partial_results id=10 count=1 firstLength=65 elapsedMs=8235
+2026-12-28 14:11:51.292 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:11:51.528 event=wake.partial_results id=10 count=1 firstLength=65 elapsedMs=8474
+2026-12-28 14:11:51.531 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:11:51.851 event=wake.partial_results id=10 count=1 firstLength=71 elapsedMs=8796
+2026-12-28 14:11:51.856 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:11:51.870 event=wake.partial_results id=10 count=1 firstLength=71 elapsedMs=8816
+2026-12-28 14:11:51.876 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:11:51.930 event=wake.partial_results id=10 count=1 firstLength=73 elapsedMs=8874
+2026-12-28 14:11:51.936 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:11:52.232 event=wake.partial_results id=10 count=1 firstLength=77 elapsedMs=9178
+2026-12-28 14:11:52.236 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:11:52.257 event=wake.partial_results id=10 count=1 firstLength=79 elapsedMs=9203
+2026-12-28 14:11:52.262 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:11:52.410 event=wake.partial_results id=10 count=1 firstLength=79 elapsedMs=9356
+2026-12-28 14:11:52.413 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:11:52.604 event=wake.partial_results id=10 count=1 firstLength=79 elapsedMs=9550
+2026-12-28 14:11:52.605 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:11:52.847 event=wake.partial_results id=10 count=1 firstLength=79 elapsedMs=9793
+2026-12-28 14:11:52.849 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:11:52.867 event=wake.partial_results id=10 count=1 firstLength=79 elapsedMs=9813
+2026-12-28 14:11:52.869 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:11:52.911 event=wake.partial_results id=10 count=1 firstLength=86 elapsedMs=9857
+2026-12-28 14:11:52.917 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:11:53.392 event=wake.partial_results id=10 count=1 firstLength=90 elapsedMs=10337
+2026-12-28 14:11:53.397 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:11:53.507 event=wake.partial_results id=10 count=1 firstLength=96 elapsedMs=10453
+2026-12-28 14:11:53.510 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:11:53.867 event=wake.end_of_speech id=10 elapsedMs=10813
+2026-12-28 14:11:53.880 event=wake.end_of_speech id=10 elapsedMs=10826
+2026-12-28 14:11:53.964 event=wake.results id=10 count=5 firstLength=96 elapsedMs=10910
+2026-12-28 14:11:53.981 event=wake.final_keyword_check matched=false commandLength=0
+2026-12-28 14:11:53.984 event=wake.restart_scheduled delayMs=2000 followUp=false listening=false
+2026-12-28 14:11:55.995 event=wake.session_start id=11 followUp=false
+2026-12-28 14:11:56.142 event=wake.ready id=11 elapsedMs=149
+2026-12-28 14:11:57.305 event=wake.beginning_of_speech id=11 elapsedMs=1312
+2026-12-28 14:12:01.857 event=wake.partial_results id=11 count=1 firstLength=1 elapsedMs=5862
+2026-12-28 14:12:01.864 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:12:02.010 event=wake.partial_results id=11 count=1 firstLength=3 elapsedMs=6017
+2026-12-28 14:12:02.016 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:12:02.270 event=wake.partial_results id=11 count=1 firstLength=5 elapsedMs=6276
+2026-12-28 14:12:02.276 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:12:02.346 event=wake.partial_results id=11 count=1 firstLength=5 elapsedMs=6354
+2026-12-28 14:12:02.349 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:12:02.573 event=wake.partial_results id=11 count=1 firstLength=7 elapsedMs=6579
+2026-12-28 14:12:02.578 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:12:02.815 event=wake.partial_results id=11 count=1 firstLength=9 elapsedMs=6821
+2026-12-28 14:12:02.823 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:12:03.231 event=wake.partial_results id=11 count=1 firstLength=9 elapsedMs=7237
+2026-12-28 14:12:03.233 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:12:03.467 event=wake.partial_results id=11 count=1 firstLength=9 elapsedMs=7474
+2026-12-28 14:12:03.471 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:12:03.473 event=wake.end_of_speech id=11 elapsedMs=7480
+2026-12-28 14:12:03.476 event=wake.end_of_speech id=11 elapsedMs=7483
+2026-12-28 14:12:03.489 event=wake.results id=11 count=2 firstLength=9 elapsedMs=7496
+2026-12-28 14:12:03.499 event=wake.final_keyword_check matched=false commandLength=0
+2026-12-28 14:12:03.503 event=wake.restart_scheduled delayMs=2000 followUp=false listening=false
+2026-12-28 14:12:05.513 event=wake.session_start id=12 followUp=false
+2026-12-28 14:12:05.637 event=wake.ready id=12 elapsedMs=126
+2026-12-28 14:12:06.819 event=wake.beginning_of_speech id=12 elapsedMs=1309
+2026-12-28 14:12:08.805 event=wake.partial_results id=12 count=1 firstLength=3 elapsedMs=3292
+2026-12-28 14:12:08.811 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:12:08.816 event=wake.partial_results id=12 count=1 firstLength=3 elapsedMs=3304
+2026-12-28 14:12:08.820 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:12:08.823 event=wake.partial_results id=12 count=1 firstLength=4 elapsedMs=3312
+2026-12-28 14:12:08.826 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:12:08.882 event=wake.partial_results id=12 count=1 firstLength=9 elapsedMs=3369
+2026-12-28 14:12:08.889 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:12:09.340 event=wake.partial_results id=12 count=1 firstLength=15 elapsedMs=3828
+2026-12-28 14:12:09.344 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:12:09.422 event=wake.partial_results id=12 count=1 firstLength=17 elapsedMs=3910
+2026-12-28 14:12:09.428 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:12:09.516 event=wake.partial_results id=12 count=1 firstLength=17 elapsedMs=4005
+2026-12-28 14:12:09.519 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:12:09.674 event=wake.partial_results id=12 count=1 firstLength=21 elapsedMs=4164
+2026-12-28 14:12:09.675 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:12:09.782 event=wake.partial_results id=12 count=1 firstLength=23 elapsedMs=4270
+2026-12-28 14:12:09.788 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:12:09.941 event=wake.partial_results id=12 count=1 firstLength=23 elapsedMs=4429
+2026-12-28 14:12:09.946 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:12:10.035 event=wake.partial_results id=12 count=1 firstLength=23 elapsedMs=4525
+2026-12-28 14:12:10.037 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:12:10.175 event=wake.partial_results id=12 count=1 firstLength=27 elapsedMs=4664
+2026-12-28 14:12:10.177 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:12:10.275 event=wake.partial_results id=12 count=1 firstLength=27 elapsedMs=4764
+2026-12-28 14:12:10.277 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:12:10.402 event=wake.partial_results id=12 count=1 firstLength=33 elapsedMs=4891
+2026-12-28 14:12:10.407 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:12:10.841 event=wake.partial_results id=12 count=1 firstLength=33 elapsedMs=5330
+2026-12-28 14:12:10.846 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:12:10.859 event=wake.partial_results id=12 count=1 firstLength=37 elapsedMs=5347
+2026-12-28 14:12:10.861 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:12:10.920 event=wake.partial_results id=12 count=1 firstLength=43 elapsedMs=5409
+2026-12-28 14:12:10.926 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:12:11.020 event=wake.partial_results id=12 count=1 firstLength=43 elapsedMs=5509
+2026-12-28 14:12:11.025 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:12:11.440 event=wake.partial_results id=12 count=1 firstLength=43 elapsedMs=5928
+2026-12-28 14:12:11.445 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:12:11.496 event=wake.partial_results id=12 count=1 firstLength=47 elapsedMs=5985
+2026-12-28 14:12:11.497 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:12:11.555 event=wake.partial_results id=12 count=1 firstLength=47 elapsedMs=6045
+2026-12-28 14:12:11.557 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:12:11.759 event=wake.partial_results id=12 count=1 firstLength=49 elapsedMs=6247
+2026-12-28 14:12:11.764 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:12:11.801 event=wake.partial_results id=12 count=1 firstLength=56 elapsedMs=6289
+2026-12-28 14:12:11.806 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:12:12.076 event=wake.partial_results id=12 count=1 firstLength=56 elapsedMs=6565
+2026-12-28 14:12:12.077 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:12:12.181 event=wake.partial_results id=12 count=1 firstLength=60 elapsedMs=6669
+2026-12-28 14:12:12.186 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:12:12.241 event=wake.partial_results id=12 count=1 firstLength=66 elapsedMs=6729
+2026-12-28 14:12:12.247 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:12:12.301 event=wake.partial_results id=12 count=1 firstLength=66 elapsedMs=6789
+2026-12-28 14:12:12.308 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:12:12.362 event=wake.partial_results id=12 count=1 firstLength=67 elapsedMs=6850
+2026-12-28 14:12:12.367 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:12:12.424 event=wake.partial_results id=12 count=1 firstLength=67 elapsedMs=6912
+2026-12-28 14:12:12.431 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:12:12.702 event=wake.end_of_speech id=12 elapsedMs=7192
+2026-12-28 14:12:12.709 event=wake.end_of_speech id=12 elapsedMs=7199
+2026-12-28 14:12:12.725 event=wake.results id=12 count=2 firstLength=67 elapsedMs=7214
+2026-12-28 14:12:12.736 event=wake.final_keyword_check matched=false commandLength=0
+2026-12-28 14:12:12.740 event=wake.restart_scheduled delayMs=2000 followUp=false listening=false
+2026-12-28 14:12:14.746 event=wake.session_start id=13 followUp=false
+2026-12-28 14:12:14.855 event=wake.ready id=13 elapsedMs=111
+2026-12-28 14:12:16.046 event=wake.beginning_of_speech id=13 elapsedMs=1301
+2026-12-28 14:12:17.325 event=wake.partial_results id=13 count=1 firstLength=2 elapsedMs=2580
+2026-12-28 14:12:17.327 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:12:17.432 event=wake.partial_results id=13 count=1 firstLength=4 elapsedMs=2685
+2026-12-28 14:12:17.439 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:12:17.865 event=wake.partial_results id=13 count=1 firstLength=4 elapsedMs=3121
+2026-12-28 14:12:17.867 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:12:18.045 event=wake.partial_results id=13 count=1 firstLength=4 elapsedMs=3301
+2026-12-28 14:12:18.047 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:12:18.331 event=wake.partial_results id=13 count=1 firstLength=11 elapsedMs=3586
+2026-12-28 14:12:18.336 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:12:18.571 event=wake.partial_results id=13 count=1 firstLength=11 elapsedMs=3826
+2026-12-28 14:12:18.575 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:12:18.785 event=wake.partial_results id=13 count=1 firstLength=11 elapsedMs=4041
+2026-12-28 14:12:18.787 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:12:18.991 event=wake.partial_results id=13 count=1 firstLength=14 elapsedMs=4245
+2026-12-28 14:12:18.996 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:12:19.011 event=wake.partial_results id=13 count=1 firstLength=16 elapsedMs=4266
+2026-12-28 14:12:19.016 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:12:19.293 event=wake.partial_results id=13 count=1 firstLength=22 elapsedMs=4547
+2026-12-28 14:12:19.297 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:12:19.527 event=wake.partial_results id=13 count=1 firstLength=25 elapsedMs=4782
+2026-12-28 14:12:19.530 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:12:19.573 event=wake.partial_results id=13 count=1 firstLength=25 elapsedMs=4828
+2026-12-28 14:12:19.579 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:12:19.652 event=wake.partial_results id=13 count=1 firstLength=31 elapsedMs=4906
+2026-12-28 14:12:19.659 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:12:19.857 event=wake.partial_results id=13 count=1 firstLength=36 elapsedMs=5112
+2026-12-28 14:12:19.862 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:12:19.874 event=wake.partial_results id=13 count=1 firstLength=36 elapsedMs=5128
+2026-12-28 14:12:19.879 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:12:20.092 event=wake.partial_results id=13 count=1 firstLength=40 elapsedMs=5347
+2026-12-28 14:12:20.097 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:12:20.292 event=wake.partial_results id=13 count=1 firstLength=40 elapsedMs=5546
+2026-12-28 14:12:20.297 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:12:20.457 event=wake.partial_results id=13 count=1 firstLength=44 elapsedMs=5711
+2026-12-28 14:12:20.461 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:12:20.609 event=wake.partial_results id=13 count=1 firstLength=47 elapsedMs=5865
+2026-12-28 14:12:20.612 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:12:20.695 event=wake.partial_results id=13 count=1 firstLength=49 elapsedMs=5949
+2026-12-28 14:12:20.700 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:12:20.792 event=wake.partial_results id=13 count=1 firstLength=52 elapsedMs=6045
+2026-12-28 14:12:20.797 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:12:21.004 event=wake.partial_results id=13 count=1 firstLength=58 elapsedMs=6260
+2026-12-28 14:12:21.006 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:12:21.146 event=wake.partial_results id=13 count=1 firstLength=58 elapsedMs=6401
+2026-12-28 14:12:21.147 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:12:21.184 event=wake.partial_results id=13 count=1 firstLength=60 elapsedMs=6439
+2026-12-28 14:12:21.185 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:12:21.264 event=wake.partial_results id=13 count=1 firstLength=61 elapsedMs=6520
+2026-12-28 14:12:21.266 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:12:21.329 event=wake.partial_results id=13 count=1 firstLength=61 elapsedMs=6584
+2026-12-28 14:12:21.331 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:12:21.445 event=wake.partial_results id=13 count=1 firstLength=67 elapsedMs=6700
+2026-12-28 14:12:21.446 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:12:21.608 event=wake.partial_results id=13 count=1 firstLength=76 elapsedMs=6863
+2026-12-28 14:12:21.609 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:12:21.760 event=wake.partial_results id=13 count=1 firstLength=80 elapsedMs=7016
+2026-12-28 14:12:21.762 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:12:21.791 event=wake.partial_results id=13 count=1 firstLength=80 elapsedMs=7047
+2026-12-28 14:12:21.792 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:12:21.854 event=wake.partial_results id=13 count=1 firstLength=80 elapsedMs=7109
+2026-12-28 14:12:21.857 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:12:22.107 event=wake.partial_results id=13 count=1 firstLength=80 elapsedMs=7362
+2026-12-28 14:12:22.109 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:12:22.268 event=wake.partial_results id=13 count=1 firstLength=80 elapsedMs=7523
+2026-12-28 14:12:22.271 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:12:22.370 event=wake.partial_results id=13 count=1 firstLength=80 elapsedMs=7625
+2026-12-28 14:12:22.372 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:12:22.746 event=wake.partial_results id=13 count=1 firstLength=83 elapsedMs=8002
+2026-12-28 14:12:22.748 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:12:23.306 event=wake.partial_results id=13 count=1 firstLength=87 elapsedMs=8561
+2026-12-28 14:12:23.308 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:12:23.404 event=wake.partial_results id=13 count=1 firstLength=90 elapsedMs=8660
+2026-12-28 14:12:23.405 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:12:23.545 event=wake.partial_results id=13 count=1 firstLength=92 elapsedMs=8801
+2026-12-28 14:12:23.546 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:12:23.665 event=wake.partial_results id=13 count=1 firstLength=94 elapsedMs=8921
+2026-12-28 14:12:23.667 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:12:23.795 event=wake.partial_results id=13 count=1 firstLength=95 elapsedMs=9050
+2026-12-28 14:12:23.797 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:12:23.869 event=wake.partial_results id=13 count=1 firstLength=99 elapsedMs=9125
+2026-12-28 14:12:23.871 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:12:23.910 event=wake.partial_results id=13 count=1 firstLength=99 elapsedMs=9166
+2026-12-28 14:12:23.912 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:12:23.991 event=wake.partial_results id=13 count=1 firstLength=98 elapsedMs=9247
+2026-12-28 14:12:23.993 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:12:24.034 event=wake.partial_results id=13 count=1 firstLength=101 elapsedMs=9290
+2026-12-28 14:12:24.036 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:12:24.210 event=wake.partial_results id=13 count=1 firstLength=105 elapsedMs=9465
+2026-12-28 14:12:24.213 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:12:24.285 event=wake.partial_results id=13 count=1 firstLength=105 elapsedMs=9540
+2026-12-28 14:12:24.286 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:12:24.384 event=wake.partial_results id=13 count=1 firstLength=108 elapsedMs=9640
+2026-12-28 14:12:24.385 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:12:24.629 event=wake.partial_results id=13 count=1 firstLength=113 elapsedMs=9884
+2026-12-28 14:12:24.630 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:12:24.725 event=wake.partial_results id=13 count=1 firstLength=113 elapsedMs=9981
+2026-12-28 14:12:24.726 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:12:24.878 event=wake.partial_results id=13 count=1 firstLength=119 elapsedMs=10133
+2026-12-28 14:12:24.879 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:12:24.996 event=wake.partial_results id=13 count=1 firstLength=121 elapsedMs=10252
+2026-12-28 14:12:24.997 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:12:25.286 event=wake.partial_results id=13 count=1 firstLength=121 elapsedMs=10541
+2026-12-28 14:12:25.288 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:12:25.527 event=wake.partial_results id=13 count=1 firstLength=121 elapsedMs=10783
+2026-12-28 14:12:25.530 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:12:25.595 event=wake.partial_results id=13 count=1 firstLength=125 elapsedMs=10848
+2026-12-28 14:12:25.602 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:12:25.790 event=wake.partial_results id=13 count=1 firstLength=132 elapsedMs=11045
+2026-12-28 14:12:25.796 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:12:26.226 event=wake.partial_results id=13 count=1 firstLength=132 elapsedMs=11482
+2026-12-28 14:12:26.229 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:12:26.406 event=wake.partial_results id=13 count=1 firstLength=132 elapsedMs=11661
+2026-12-28 14:12:26.410 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:12:26.611 event=wake.partial_results id=13 count=1 firstLength=139 elapsedMs=11866
+2026-12-28 14:12:26.614 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:12:26.947 event=wake.partial_results id=13 count=1 firstLength=142 elapsedMs=12202
+2026-12-28 14:12:26.950 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:12:27.267 event=wake.partial_results id=13 count=1 firstLength=142 elapsedMs=12522
+2026-12-28 14:12:27.269 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:12:27.312 event=wake.partial_results id=13 count=1 firstLength=153 elapsedMs=12566
+2026-12-28 14:12:27.317 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:12:27.554 event=wake.partial_results id=13 count=1 firstLength=153 elapsedMs=12807
+2026-12-28 14:12:27.561 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:12:27.813 event=wake.partial_results id=13 count=1 firstLength=156 elapsedMs=13067
+2026-12-28 14:12:27.820 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:12:27.873 event=wake.partial_results id=13 count=1 firstLength=156 elapsedMs=13127
+2026-12-28 14:12:27.882 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:12:28.010 event=wake.partial_results id=13 count=1 firstLength=159 elapsedMs=13265
+2026-12-28 14:12:28.016 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:12:28.432 event=wake.partial_results id=13 count=1 firstLength=159 elapsedMs=13687
+2026-12-28 14:12:28.438 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:12:28.652 event=wake.partial_results id=13 count=1 firstLength=159 elapsedMs=13907
+2026-12-28 14:12:28.654 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:12:28.690 event=wake.partial_results id=13 count=1 firstLength=162 elapsedMs=13945
+2026-12-28 14:12:28.693 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:12:28.852 event=wake.partial_results id=13 count=1 firstLength=166 elapsedMs=14107
+2026-12-28 14:12:28.858 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:12:29.272 event=wake.partial_results id=13 count=1 firstLength=166 elapsedMs=14526
+2026-12-28 14:12:29.277 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:12:29.393 event=wake.partial_results id=13 count=1 firstLength=174 elapsedMs=14647
+2026-12-28 14:12:29.399 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:12:29.534 event=wake.partial_results id=13 count=1 firstLength=174 elapsedMs=14788
+2026-12-28 14:12:29.541 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:12:29.733 event=wake.partial_results id=13 count=1 firstLength=180 elapsedMs=14987
+2026-12-28 14:12:29.740 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:12:29.852 event=wake.partial_results id=13 count=1 firstLength=183 elapsedMs=15107
+2026-12-28 14:12:29.855 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:12:30.037 event=wake.partial_results id=13 count=1 firstLength=183 elapsedMs=15290
+2026-12-28 14:12:30.043 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:12:30.292 event=wake.partial_results id=13 count=1 firstLength=183 elapsedMs=15546
+2026-12-28 14:12:30.299 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:12:30.506 event=wake.partial_results id=13 count=1 firstLength=183 elapsedMs=15762
+2026-12-28 14:12:30.509 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:12:30.657 event=wake.partial_results id=13 count=1 firstLength=189 elapsedMs=15911
+2026-12-28 14:12:30.662 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:12:30.812 event=wake.partial_results id=13 count=1 firstLength=190 elapsedMs=16066
+2026-12-28 14:12:30.819 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:12:30.933 event=wake.partial_results id=13 count=1 firstLength=194 elapsedMs=16188
+2026-12-28 14:12:30.941 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:12:31.131 event=wake.partial_results id=13 count=1 firstLength=197 elapsedMs=16386
+2026-12-28 14:12:31.137 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:12:31.267 event=wake.partial_results id=13 count=1 firstLength=197 elapsedMs=16522
+2026-12-28 14:12:31.270 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:12:31.351 event=wake.partial_results id=13 count=1 firstLength=200 elapsedMs=16606
+2026-12-28 14:12:31.357 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:12:31.391 event=wake.partial_results id=13 count=1 firstLength=205 elapsedMs=16645
+2026-12-28 14:12:31.398 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:12:31.417 event=wake.partial_results id=13 count=1 firstLength=205 elapsedMs=16671
+2026-12-28 14:12:31.425 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:12:31.492 event=wake.partial_results id=13 count=1 firstLength=207 elapsedMs=16746
+2026-12-28 14:12:31.498 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:12:31.549 event=wake.partial_results id=13 count=1 firstLength=207 elapsedMs=16804
+2026-12-28 14:12:31.554 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:12:31.711 event=wake.partial_results id=13 count=1 firstLength=209 elapsedMs=16965
+2026-12-28 14:12:31.717 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:12:31.733 event=wake.partial_results id=13 count=1 firstLength=216 elapsedMs=16987
+2026-12-28 14:12:31.739 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:12:31.932 event=wake.partial_results id=13 count=1 firstLength=216 elapsedMs=17186
+2026-12-28 14:12:31.938 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:12:31.953 event=wake.partial_results id=13 count=1 firstLength=216 elapsedMs=17207
+2026-12-28 14:12:31.960 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:12:32.136 event=wake.partial_results id=13 count=1 firstLength=216 elapsedMs=17391
+2026-12-28 14:12:32.144 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:12:32.231 event=wake.partial_results id=13 count=1 firstLength=220 elapsedMs=17485
+2026-12-28 14:12:32.237 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:12:32.294 event=wake.partial_results id=13 count=1 firstLength=220 elapsedMs=17549
+2026-12-28 14:12:32.302 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:12:32.316 event=wake.partial_results id=13 count=1 firstLength=220 elapsedMs=17570
+2026-12-28 14:12:32.324 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:12:32.705 event=wake.end_of_speech id=13 elapsedMs=17961
+2026-12-28 14:12:32.710 event=wake.end_of_speech id=13 elapsedMs=17966
+2026-12-28 14:12:32.817 event=wake.results id=13 count=4 firstLength=220 elapsedMs=18071
+2026-12-28 14:12:32.837 event=wake.final_keyword_check matched=false commandLength=0
+2026-12-28 14:12:32.840 event=wake.restart_scheduled delayMs=2000 followUp=false listening=false
+2026-12-28 14:12:34.852 event=wake.session_start id=14 followUp=false
+2026-12-28 14:12:34.984 event=wake.ready id=14 elapsedMs=135
+2026-12-28 14:12:36.149 event=wake.beginning_of_speech id=14 elapsedMs=1299
+2026-12-28 14:12:37.487 event=wake.partial_results id=14 count=1 firstLength=3 elapsedMs=2637
+2026-12-28 14:12:37.489 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:12:37.666 event=wake.partial_results id=14 count=1 firstLength=5 elapsedMs=2816
+2026-12-28 14:12:37.669 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:12:38.008 event=wake.partial_results id=14 count=1 firstLength=5 elapsedMs=3158
+2026-12-28 14:12:38.012 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:12:38.106 event=wake.partial_results id=14 count=1 firstLength=8 elapsedMs=3255
+2026-12-28 14:12:38.107 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:12:38.185 event=wake.partial_results id=14 count=1 firstLength=10 elapsedMs=3336
+2026-12-28 14:12:38.187 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:12:38.266 event=wake.partial_results id=14 count=1 firstLength=13 elapsedMs=3415
+2026-12-28 14:12:38.268 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:12:38.445 event=wake.partial_results id=14 count=1 firstLength=14 elapsedMs=3595
+2026-12-28 14:12:38.447 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:12:38.545 event=wake.partial_results id=14 count=1 firstLength=15 elapsedMs=3695
+2026-12-28 14:12:38.547 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:12:38.606 event=wake.partial_results id=14 count=1 firstLength=16 elapsedMs=3757
+2026-12-28 14:12:38.609 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:12:38.672 event=wake.partial_results id=14 count=1 firstLength=16 elapsedMs=3822
+2026-12-28 14:12:38.675 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:12:38.831 event=wake.partial_results id=14 count=1 firstLength=19 elapsedMs=3980
+2026-12-28 14:12:38.836 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:12:38.841 event=wake.partial_results id=14 count=1 firstLength=19 elapsedMs=3990
+2026-12-28 14:12:38.846 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:12:38.852 event=wake.partial_results id=14 count=1 firstLength=19 elapsedMs=4001
+2026-12-28 14:12:38.857 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:12:38.972 event=wake.partial_results id=14 count=1 firstLength=25 elapsedMs=4121
+2026-12-28 14:12:38.977 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:12:39.227 event=wake.partial_results id=14 count=1 firstLength=25 elapsedMs=4377
+2026-12-28 14:12:39.229 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:12:39.387 event=wake.partial_results id=14 count=1 firstLength=25 elapsedMs=4537
+2026-12-28 14:12:39.389 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:12:39.441 event=wake.partial_results id=14 count=1 firstLength=28 elapsedMs=4591
+2026-12-28 14:12:39.442 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:12:39.529 event=wake.partial_results id=14 count=1 firstLength=32 elapsedMs=4679
+2026-12-28 14:12:39.530 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:12:39.533 event=wake.partial_results id=14 count=1 firstLength=32 elapsedMs=4684
+2026-12-28 14:12:39.534 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:12:39.787 event=wake.partial_results id=14 count=1 firstLength=35 elapsedMs=4937
+2026-12-28 14:12:39.790 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:12:39.988 event=wake.partial_results id=14 count=1 firstLength=35 elapsedMs=5139
+2026-12-28 14:12:39.989 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:12:40.110 event=wake.partial_results id=14 count=1 firstLength=35 elapsedMs=5260
+2026-12-28 14:12:40.111 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:12:40.407 event=wake.partial_results id=14 count=1 firstLength=35 elapsedMs=5557
+2026-12-28 14:12:40.409 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:12:40.886 event=wake.partial_results id=14 count=1 firstLength=37 elapsedMs=6036
+2026-12-28 14:12:40.889 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:12:41.173 event=wake.partial_results id=14 count=1 firstLength=43 elapsedMs=6322
+2026-12-28 14:12:41.179 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:12:41.355 event=wake.partial_results id=14 count=1 firstLength=47 elapsedMs=6504
+2026-12-28 14:12:41.363 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:12:41.572 event=wake.partial_results id=14 count=1 firstLength=49 elapsedMs=6721
+2026-12-28 14:12:41.577 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:12:41.792 event=wake.partial_results id=14 count=1 firstLength=49 elapsedMs=6942
+2026-12-28 14:12:41.797 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:12:41.891 event=wake.partial_results id=14 count=1 firstLength=56 elapsedMs=7040
+2026-12-28 14:12:41.895 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:12:41.991 event=wake.partial_results id=14 count=1 firstLength=56 elapsedMs=7140
+2026-12-28 14:12:41.996 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:12:42.071 event=wake.partial_results id=14 count=1 firstLength=56 elapsedMs=7220
+2026-12-28 14:12:42.079 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:12:42.166 event=wake.partial_results id=14 count=1 firstLength=59 elapsedMs=7316
+2026-12-28 14:12:42.168 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:12:42.492 event=wake.partial_results id=14 count=1 firstLength=59 elapsedMs=7641
+2026-12-28 14:12:42.497 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:12:42.630 event=wake.partial_results id=14 count=1 firstLength=62 elapsedMs=7780
+2026-12-28 14:12:42.633 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:12:42.746 event=wake.partial_results id=14 count=1 firstLength=62 elapsedMs=7896
+2026-12-28 14:12:42.748 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:12:42.952 event=wake.partial_results id=14 count=1 firstLength=68 elapsedMs=8102
+2026-12-28 14:12:42.953 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:12:43.091 event=wake.partial_results id=14 count=1 firstLength=70 elapsedMs=8240
+2026-12-28 14:12:43.098 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:12:43.267 event=wake.partial_results id=14 count=1 firstLength=70 elapsedMs=8417
+2026-12-28 14:12:43.270 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:12:43.286 event=wake.partial_results id=14 count=1 firstLength=72 elapsedMs=8436
+2026-12-28 14:12:43.288 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:12:43.390 event=wake.partial_results id=14 count=1 firstLength=78 elapsedMs=8540
+2026-12-28 14:12:43.394 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:12:43.512 event=wake.partial_results id=14 count=1 firstLength=78 elapsedMs=8662
+2026-12-28 14:12:43.519 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:12:43.731 event=wake.partial_results id=14 count=1 firstLength=82 elapsedMs=8880
+2026-12-28 14:12:43.736 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:12:43.890 event=wake.partial_results id=14 count=1 firstLength=88 elapsedMs=9040
+2026-12-28 14:12:43.894 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:12:44.027 event=wake.partial_results id=14 count=1 firstLength=88 elapsedMs=9177
+2026-12-28 14:12:44.030 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:12:44.327 event=wake.partial_results id=14 count=1 firstLength=88 elapsedMs=9477
+2026-12-28 14:12:44.330 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:12:44.407 event=wake.partial_results id=14 count=1 firstLength=95 elapsedMs=9557
+2026-12-28 14:12:44.410 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:12:44.492 event=wake.partial_results id=14 count=1 firstLength=95 elapsedMs=9642
+2026-12-28 14:12:44.494 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:12:44.666 event=wake.partial_results id=14 count=1 firstLength=101 elapsedMs=9816
+2026-12-28 14:12:44.668 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:12:45.005 event=wake.partial_results id=14 count=1 firstLength=101 elapsedMs=10156
+2026-12-28 14:12:45.008 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:12:45.027 event=wake.partial_results id=14 count=1 firstLength=104 elapsedMs=10177
+2026-12-28 14:12:45.030 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:12:45.248 event=wake.partial_results id=14 count=1 firstLength=104 elapsedMs=10398
+2026-12-28 14:12:45.251 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:12:45.554 event=wake.partial_results id=14 count=1 firstLength=111 elapsedMs=10703
+2026-12-28 14:12:45.561 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:12:45.648 event=wake.partial_results id=14 count=1 firstLength=111 elapsedMs=10798
+2026-12-28 14:12:45.651 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:12:45.710 event=wake.partial_results id=14 count=1 firstLength=113 elapsedMs=10860
+2026-12-28 14:12:45.713 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:12:45.871 event=wake.partial_results id=14 count=1 firstLength=115 elapsedMs=11020
+2026-12-28 14:12:45.875 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:12:46.227 event=wake.partial_results id=14 count=1 firstLength=115 elapsedMs=11378
+2026-12-28 14:12:46.230 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:12:46.273 event=wake.partial_results id=14 count=1 firstLength=115 elapsedMs=11422
+2026-12-28 14:12:46.280 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:12:46.449 event=wake.partial_results id=14 count=1 firstLength=115 elapsedMs=11599
+2026-12-28 14:12:46.452 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:12:46.829 event=wake.partial_results id=14 count=1 firstLength=122 elapsedMs=11979
+2026-12-28 14:12:46.832 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:12:47.453 event=wake.partial_results id=14 count=1 firstLength=122 elapsedMs=12602
+2026-12-28 14:12:47.459 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:12:47.587 event=wake.partial_results id=14 count=1 firstLength=127 elapsedMs=12737
+2026-12-28 14:12:47.589 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:12:48.091 event=wake.partial_results id=14 count=1 firstLength=130 elapsedMs=13240
+2026-12-28 14:12:48.097 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:12:48.135 event=wake.partial_results id=14 count=1 firstLength=130 elapsedMs=13284
+2026-12-28 14:12:48.142 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:12:48.230 event=wake.partial_results id=14 count=1 firstLength=132 elapsedMs=13380
+2026-12-28 14:12:48.234 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:12:48.391 event=wake.partial_results id=14 count=1 firstLength=134 elapsedMs=13540
+2026-12-28 14:12:48.397 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:12:48.410 event=wake.partial_results id=14 count=1 firstLength=136 elapsedMs=13559
+2026-12-28 14:12:48.415 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:12:48.451 event=wake.partial_results id=14 count=1 firstLength=138 elapsedMs=13600
+2026-12-28 14:12:48.457 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:12:48.832 event=wake.partial_results id=14 count=1 firstLength=143 elapsedMs=13981
+2026-12-28 14:12:48.838 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:12:48.972 event=wake.partial_results id=14 count=1 firstLength=145 elapsedMs=14120
+2026-12-28 14:12:48.981 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:12:48.987 event=wake.partial_results id=14 count=1 firstLength=145 elapsedMs=14136
+2026-12-28 14:12:48.995 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:12:49.065 event=wake.partial_results id=14 count=1 firstLength=145 elapsedMs=14216
+2026-12-28 14:12:49.067 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:12:49.145 event=wake.partial_results id=14 count=1 firstLength=147 elapsedMs=14295
+2026-12-28 14:12:49.147 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:12:49.451 event=wake.partial_results id=14 count=1 firstLength=150 elapsedMs=14601
+2026-12-28 14:12:49.457 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:12:49.547 event=wake.partial_results id=14 count=1 firstLength=150 elapsedMs=14697
+2026-12-28 14:12:49.551 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:12:49.654 event=wake.partial_results id=14 count=1 firstLength=156 elapsedMs=14803
+2026-12-28 14:12:49.660 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:12:49.752 event=wake.partial_results id=14 count=1 firstLength=156 elapsedMs=14901
+2026-12-28 14:12:49.759 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:12:50.112 event=wake.partial_results id=14 count=1 firstLength=156 elapsedMs=15261
+2026-12-28 14:12:50.119 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:12:50.166 event=wake.partial_results id=14 count=1 firstLength=162 elapsedMs=15316
+2026-12-28 14:12:50.168 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:12:50.248 event=wake.partial_results id=14 count=1 firstLength=162 elapsedMs=15398
+2026-12-28 14:12:50.251 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:12:50.453 event=wake.partial_results id=14 count=1 firstLength=166 elapsedMs=15602
+2026-12-28 14:12:50.459 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:12:50.493 event=wake.partial_results id=14 count=1 firstLength=168 elapsedMs=15642
+2026-12-28 14:12:50.500 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:12:50.611 event=wake.partial_results id=14 count=1 firstLength=175 elapsedMs=15760
+2026-12-28 14:12:50.617 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:12:50.712 event=wake.partial_results id=14 count=1 firstLength=175 elapsedMs=15861
+2026-12-28 14:12:50.717 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:12:51.008 event=wake.partial_results id=14 count=1 firstLength=180 elapsedMs=16158
+2026-12-28 14:12:51.012 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:12:51.091 event=wake.partial_results id=14 count=1 firstLength=180 elapsedMs=16241
+2026-12-28 14:12:51.097 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:12:51.217 event=wake.partial_results id=14 count=1 firstLength=187 elapsedMs=16367
+2026-12-28 14:12:51.220 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:12:51.566 event=wake.partial_results id=14 count=1 firstLength=190 elapsedMs=16717
+2026-12-28 14:12:51.568 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:12:51.588 event=wake.partial_results id=14 count=1 firstLength=190 elapsedMs=16738
+2026-12-28 14:12:51.591 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:12:51.807 event=wake.partial_results id=14 count=1 firstLength=190 elapsedMs=16957
+2026-12-28 14:12:51.810 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:12:52.069 event=wake.partial_results id=14 count=1 firstLength=193 elapsedMs=17219
+2026-12-28 14:12:52.070 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:12:52.126 event=wake.partial_results id=14 count=1 firstLength=193 elapsedMs=17276
+2026-12-28 14:12:52.127 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:12:52.231 event=wake.partial_results id=14 count=1 firstLength=196 elapsedMs=17380
+2026-12-28 14:12:52.239 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:12:52.352 event=wake.partial_results id=14 count=1 firstLength=199 elapsedMs=17501
+2026-12-28 14:12:52.358 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:12:52.391 event=wake.partial_results id=14 count=1 firstLength=201 elapsedMs=17541
+2026-12-28 14:12:52.398 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:12:52.588 event=wake.partial_results id=14 count=1 firstLength=202 elapsedMs=17738
+2026-12-28 14:12:52.591 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:12:52.605 event=wake.partial_results id=14 count=1 firstLength=202 elapsedMs=17756
+2026-12-28 14:12:52.608 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:12:52.631 event=wake.partial_results id=14 count=1 firstLength=204 elapsedMs=17780
+2026-12-28 14:12:52.638 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:12:52.753 event=wake.partial_results id=14 count=1 firstLength=206 elapsedMs=17901
+2026-12-28 14:12:52.761 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:12:52.828 event=wake.partial_results id=14 count=1 firstLength=206 elapsedMs=17978
+2026-12-28 14:12:52.831 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:12:52.937 event=wake.partial_results id=14 count=1 firstLength=206 elapsedMs=18086
+2026-12-28 14:12:52.944 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:12:53.046 event=wake.partial_results id=14 count=1 firstLength=206 elapsedMs=18197
+2026-12-28 14:12:53.049 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:12:53.116 event=wake.partial_results id=14 count=1 firstLength=217 elapsedMs=18266
+2026-12-28 14:12:53.119 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:12:53.123 event=wake.partial_results id=14 count=1 firstLength=217 elapsedMs=18274
+2026-12-28 14:12:53.126 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:12:53.224 event=wake.partial_results id=14 count=1 firstLength=217 elapsedMs=18374
+2026-12-28 14:12:53.225 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:12:53.296 event=wake.partial_results id=14 count=1 firstLength=220 elapsedMs=18445
+2026-12-28 14:12:53.304 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:12:53.411 event=wake.partial_results id=14 count=1 firstLength=225 elapsedMs=18560
+2026-12-28 14:12:53.418 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:12:53.533 event=wake.partial_results id=14 count=1 firstLength=228 elapsedMs=18681
+2026-12-28 14:12:53.542 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:12:53.691 event=wake.partial_results id=14 count=1 firstLength=228 elapsedMs=18840
+2026-12-28 14:12:53.697 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:12:53.810 event=wake.partial_results id=14 count=1 firstLength=231 elapsedMs=18959
+2026-12-28 14:12:53.816 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:12:53.850 event=wake.partial_results id=14 count=1 firstLength=234 elapsedMs=18999
+2026-12-28 14:12:53.856 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:12:53.895 event=wake.partial_results id=14 count=1 firstLength=234 elapsedMs=19044
+2026-12-28 14:12:53.903 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:12:53.971 event=wake.partial_results id=14 count=1 firstLength=235 elapsedMs=19121
+2026-12-28 14:12:53.975 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:12:54.133 event=wake.partial_results id=14 count=1 firstLength=235 elapsedMs=19283
+2026-12-28 14:12:54.142 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:12:54.410 event=wake.partial_results id=14 count=1 firstLength=235 elapsedMs=19559
+2026-12-28 14:12:54.417 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:12:54.434 event=wake.partial_results id=14 count=1 firstLength=235 elapsedMs=19583
+2026-12-28 14:12:54.442 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:12:54.632 event=wake.partial_results id=14 count=1 firstLength=237 elapsedMs=19781
+2026-12-28 14:12:54.638 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:12:54.747 event=wake.partial_results id=14 count=1 firstLength=244 elapsedMs=19897
+2026-12-28 14:12:54.750 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:12:55.213 event=wake.partial_results id=14 count=1 firstLength=249 elapsedMs=20362
+2026-12-28 14:12:55.220 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:12:55.337 event=wake.partial_results id=14 count=1 firstLength=249 elapsedMs=20486
+2026-12-28 14:12:55.346 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:12:55.753 event=wake.partial_results id=14 count=1 firstLength=249 elapsedMs=20902
+2026-12-28 14:12:55.761 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:12:56.754 event=wake.partial_results id=14 count=1 firstLength=260 elapsedMs=21903
+2026-12-28 14:12:56.757 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:12:56.848 event=wake.partial_results id=14 count=1 firstLength=264 elapsedMs=21999
+2026-12-28 14:12:56.851 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:12:56.974 event=wake.partial_results id=14 count=1 firstLength=262 elapsedMs=22123
+2026-12-28 14:12:56.981 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:12:57.065 event=wake.partial_results id=14 count=1 firstLength=273 elapsedMs=22215
+2026-12-28 14:12:57.067 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:12:57.347 event=wake.partial_results id=14 count=1 firstLength=276 elapsedMs=22497
+2026-12-28 14:12:57.351 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:12:57.454 event=wake.partial_results id=14 count=1 firstLength=282 elapsedMs=22603
+2026-12-28 14:12:57.462 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:12:57.650 event=wake.partial_results id=14 count=1 firstLength=282 elapsedMs=22800
+2026-12-28 14:12:57.653 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:12:57.816 event=wake.partial_results id=14 count=1 firstLength=288 elapsedMs=22967
+2026-12-28 14:12:57.819 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:12:57.973 event=wake.partial_results id=14 count=1 firstLength=289 elapsedMs=23122
+2026-12-28 14:12:57.978 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:12:57.983 event=wake.partial_results id=14 count=1 firstLength=289 elapsedMs=23132
+2026-12-28 14:12:57.993 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:12:58.121 event=wake.partial_results id=14 count=1 firstLength=292 elapsedMs=23271
+2026-12-28 14:12:58.124 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:12:58.225 event=wake.partial_results id=14 count=1 firstLength=294 elapsedMs=23375
+2026-12-28 14:12:58.227 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:12:58.311 event=wake.end_of_speech id=14 elapsedMs=23461
+2026-12-28 14:12:58.327 event=wake.end_of_speech id=14 elapsedMs=23476
+2026-12-28 14:12:58.333 event=wake.partial_results id=14 count=1 firstLength=294 elapsedMs=23482
+2026-12-28 14:12:58.339 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:12:58.462 event=wake.results id=14 count=4 firstLength=294 elapsedMs=23613
+2026-12-28 14:12:58.475 event=wake.final_keyword_check matched=false commandLength=0
+2026-12-28 14:12:58.477 event=wake.restart_scheduled delayMs=2000 followUp=false listening=false
+2026-12-28 14:13:00.483 event=wake.session_start id=15 followUp=false
+2026-12-28 14:13:00.574 event=wake.ready id=15 elapsedMs=93
+2026-12-28 14:13:01.744 event=wake.beginning_of_speech id=15 elapsedMs=1263
+2026-12-28 14:13:02.336 event=wake.partial_results id=15 count=1 firstLength=7 elapsedMs=1853
+2026-12-28 14:13:02.340 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:13:02.525 event=wake.partial_results id=15 count=1 firstLength=10 elapsedMs=2043
+2026-12-28 14:13:02.527 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:13:02.671 event=wake.partial_results id=15 count=1 firstLength=13 elapsedMs=2189
+2026-12-28 14:13:02.677 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:13:02.680 event=wake.partial_results id=15 count=1 firstLength=13 elapsedMs=2198
+2026-12-28 14:13:02.684 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:13:02.769 event=wake.partial_results id=15 count=1 firstLength=18 elapsedMs=2287
+2026-12-28 14:13:02.774 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:13:03.110 event=wake.partial_results id=15 count=1 firstLength=22 elapsedMs=2627
+2026-12-28 14:13:03.114 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:13:03.212 event=wake.partial_results id=15 count=1 firstLength=22 elapsedMs=2729
+2026-12-28 14:13:03.218 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:13:03.390 event=wake.partial_results id=15 count=1 firstLength=22 elapsedMs=2906
+2026-12-28 14:13:03.395 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:13:03.745 event=wake.partial_results id=15 count=1 firstLength=22 elapsedMs=3263
+2026-12-28 14:13:03.747 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:13:04.030 event=wake.partial_results id=15 count=1 firstLength=27 elapsedMs=3547
+2026-12-28 14:13:04.035 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:13:04.116 event=wake.partial_results id=15 count=1 firstLength=34 elapsedMs=3633
+2026-12-28 14:13:04.123 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:13:04.327 event=wake.partial_results id=15 count=1 firstLength=38 elapsedMs=3845
+2026-12-28 14:13:04.327 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:13:04.523 event=wake.partial_results id=15 count=1 firstLength=42 elapsedMs=4042
+2026-12-28 14:13:04.525 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:13:04.610 event=wake.partial_results id=15 count=1 firstLength=43 elapsedMs=4128
+2026-12-28 14:13:04.611 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:13:04.644 event=wake.partial_results id=15 count=1 firstLength=45 elapsedMs=4162
+2026-12-28 14:13:04.645 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:13:04.707 event=wake.partial_results id=15 count=1 firstLength=47 elapsedMs=4225
+2026-12-28 14:13:04.708 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:13:04.764 event=wake.partial_results id=15 count=1 firstLength=48 elapsedMs=4283
+2026-12-28 14:13:04.765 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:13:04.938 event=wake.partial_results id=15 count=1 firstLength=48 elapsedMs=4457
+2026-12-28 14:13:04.939 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:13:04.988 event=wake.partial_results id=15 count=1 firstLength=52 elapsedMs=4506
+2026-12-28 14:13:04.989 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:13:05.105 event=wake.partial_results id=15 count=1 firstLength=52 elapsedMs=4623
+2026-12-28 14:13:05.106 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:13:05.206 event=wake.partial_results id=15 count=1 firstLength=52 elapsedMs=4724
+2026-12-28 14:13:05.209 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:13:05.286 event=wake.partial_results id=15 count=1 firstLength=52 elapsedMs=4804
+2026-12-28 14:13:05.289 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:13:05.313 event=wake.partial_results id=15 count=1 firstLength=52 elapsedMs=4830
+2026-12-28 14:13:05.320 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:13:05.385 event=wake.partial_results id=15 count=1 firstLength=52 elapsedMs=4904
+2026-12-28 14:13:05.387 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:13:05.585 event=wake.partial_results id=15 count=1 firstLength=52 elapsedMs=5103
+2026-12-28 14:13:05.586 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:13:06.664 event=wake.partial_results id=15 count=1 firstLength=55 elapsedMs=6182
+2026-12-28 14:13:06.665 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:13:06.783 event=wake.partial_results id=15 count=1 firstLength=58 elapsedMs=6302
+2026-12-28 14:13:06.784 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:13:06.933 event=wake.partial_results id=15 count=1 firstLength=63 elapsedMs=6450
+2026-12-28 14:13:06.939 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:13:07.313 event=wake.partial_results id=15 count=1 firstLength=63 elapsedMs=6831
+2026-12-28 14:13:07.314 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:13:07.409 event=wake.partial_results id=15 count=1 firstLength=63 elapsedMs=6927
+2026-12-28 14:13:07.412 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:13:07.606 event=wake.partial_results id=15 count=1 firstLength=63 elapsedMs=7124
+2026-12-28 14:13:07.608 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:13:08.047 event=wake.partial_results id=15 count=1 firstLength=66 elapsedMs=7565
+2026-12-28 14:13:08.050 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:13:08.173 event=wake.partial_results id=15 count=1 firstLength=68 elapsedMs=7689
+2026-12-28 14:13:08.179 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:13:08.328 event=wake.partial_results id=15 count=1 firstLength=70 elapsedMs=7846
+2026-12-28 14:13:08.330 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:13:08.587 event=wake.partial_results id=15 count=1 firstLength=76 elapsedMs=8105
+2026-12-28 14:13:08.590 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:13:08.605 event=wake.partial_results id=15 count=1 firstLength=76 elapsedMs=8123
+2026-12-28 14:13:08.607 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:13:08.767 event=wake.partial_results id=15 count=1 firstLength=76 elapsedMs=8285
+2026-12-28 14:13:08.770 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:13:08.884 event=wake.partial_results id=15 count=1 firstLength=76 elapsedMs=8403
+2026-12-28 14:13:08.886 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:13:08.925 event=wake.partial_results id=15 count=1 firstLength=81 elapsedMs=8444
+2026-12-28 14:13:08.927 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:13:09.012 event=wake.partial_results id=15 count=1 firstLength=83 elapsedMs=8529
+2026-12-28 14:13:09.018 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:13:09.187 event=wake.partial_results id=15 count=1 firstLength=83 elapsedMs=8705
+2026-12-28 14:13:09.189 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:13:09.507 event=wake.partial_results id=15 count=1 firstLength=83 elapsedMs=9025
+2026-12-28 14:13:09.510 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:13:09.593 event=wake.partial_results id=15 count=1 firstLength=83 elapsedMs=9110
+2026-12-28 14:13:09.599 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:13:09.747 event=wake.end_of_speech id=15 elapsedMs=9265
+2026-12-28 14:13:09.759 event=wake.end_of_speech id=15 elapsedMs=9277
+2026-12-28 14:13:09.826 event=wake.results id=15 count=2 firstLength=83 elapsedMs=9344
+2026-12-28 14:13:09.838 event=wake.final_keyword_check matched=false commandLength=0
+2026-12-28 14:13:09.841 event=wake.restart_scheduled delayMs=2000 followUp=false listening=false
+2026-12-28 14:13:11.844 event=wake.session_start id=16 followUp=false
+2026-12-28 14:13:11.926 event=wake.ready id=16 elapsedMs=82
+2026-12-28 14:13:13.039 event=wake.beginning_of_speech id=16 elapsedMs=1195
+2026-12-28 14:13:13.568 event=wake.partial_results id=16 count=1 firstLength=3 elapsedMs=1722
+2026-12-28 14:13:13.574 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:13:13.578 event=wake.partial_results id=16 count=1 firstLength=4 elapsedMs=1733
+2026-12-28 14:13:13.584 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:13:13.589 event=wake.partial_results id=16 count=1 firstLength=10 elapsedMs=1744
+2026-12-28 14:13:13.594 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:13:13.724 event=wake.end_of_speech id=16 elapsedMs=1881
+2026-12-28 14:13:13.744 event=wake.end_of_speech id=16 elapsedMs=1900
+2026-12-28 14:13:13.752 event=wake.results id=16 count=4 firstLength=10 elapsedMs=1908
+2026-12-28 14:13:13.760 event=wake.final_keyword_check matched=false commandLength=0
+2026-12-28 14:13:13.763 event=wake.restart_scheduled delayMs=2000 followUp=false listening=false
+2026-12-28 14:13:15.779 event=wake.session_start id=17 followUp=false
+2026-12-28 14:13:15.901 event=wake.ready id=17 elapsedMs=121
+2026-12-28 14:13:17.026 event=wake.beginning_of_speech id=17 elapsedMs=1246
+2026-12-28 14:13:18.689 event=wake.partial_results id=17 count=1 firstLength=5 elapsedMs=2909
+2026-12-28 14:13:18.690 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:13:18.844 event=wake.partial_results id=17 count=1 firstLength=8 elapsedMs=3065
+2026-12-28 14:13:18.846 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:13:18.864 event=wake.partial_results id=17 count=1 firstLength=10 elapsedMs=3084
+2026-12-28 14:13:18.866 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:13:19.005 event=wake.partial_results id=17 count=1 firstLength=11 elapsedMs=3225
+2026-12-28 14:13:19.007 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:13:19.136 event=wake.partial_results id=17 count=1 firstLength=13 elapsedMs=3355
+2026-12-28 14:13:19.141 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:13:19.253 event=wake.partial_results id=17 count=1 firstLength=18 elapsedMs=3472
+2026-12-28 14:13:19.258 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:13:19.313 event=wake.partial_results id=17 count=1 firstLength=20 elapsedMs=3532
+2026-12-28 14:13:19.319 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:13:19.611 event=wake.partial_results id=17 count=1 firstLength=29 elapsedMs=3830
+2026-12-28 14:13:19.616 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:13:19.776 event=wake.partial_results id=17 count=1 firstLength=29 elapsedMs=3996
+2026-12-28 14:13:19.780 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:13:19.781 event=wake.partial_results id=17 count=1 firstLength=29 elapsedMs=4002
+2026-12-28 14:13:19.783 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:13:19.947 event=wake.partial_results id=17 count=1 firstLength=29 elapsedMs=4167
+2026-12-28 14:13:19.949 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:13:20.230 event=wake.partial_results id=17 count=1 firstLength=29 elapsedMs=4450
+2026-12-28 14:13:20.232 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:13:20.571 event=wake.partial_results id=17 count=1 firstLength=32 elapsedMs=4790
+2026-12-28 14:13:20.577 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:13:20.834 event=wake.partial_results id=17 count=1 firstLength=38 elapsedMs=5053
+2026-12-28 14:13:20.839 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:13:21.132 event=wake.partial_results id=17 count=1 firstLength=47 elapsedMs=5351
+2026-12-28 14:13:21.137 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:13:21.150 event=wake.partial_results id=17 count=1 firstLength=47 elapsedMs=5370
+2026-12-28 14:13:21.155 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:13:21.253 event=wake.partial_results id=17 count=1 firstLength=51 elapsedMs=5472
+2026-12-28 14:13:21.258 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:13:21.534 event=wake.partial_results id=17 count=1 firstLength=55 elapsedMs=5754
+2026-12-28 14:13:21.538 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:13:21.666 event=wake.partial_results id=17 count=1 firstLength=55 elapsedMs=5887
+2026-12-28 14:13:21.669 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:13:21.766 event=wake.partial_results id=17 count=1 firstLength=62 elapsedMs=5987
+2026-12-28 14:13:21.768 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:13:21.912 event=wake.partial_results id=17 count=1 firstLength=62 elapsedMs=6131
+2026-12-28 14:13:21.917 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:13:21.932 event=wake.partial_results id=17 count=1 firstLength=64 elapsedMs=6151
+2026-12-28 14:13:21.937 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:13:22.148 event=wake.partial_results id=17 count=1 firstLength=64 elapsedMs=6368
+2026-12-28 14:13:22.151 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:13:22.346 event=wake.partial_results id=17 count=1 firstLength=69 elapsedMs=6566
+2026-12-28 14:13:22.349 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:13:22.468 event=wake.partial_results id=17 count=1 firstLength=71 elapsedMs=6688
+2026-12-28 14:13:22.470 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:13:22.606 event=wake.partial_results id=17 count=1 firstLength=71 elapsedMs=6826
+2026-12-28 14:13:22.609 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:13:22.708 event=wake.partial_results id=17 count=1 firstLength=74 elapsedMs=6928
+2026-12-28 14:13:22.711 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:13:22.912 event=wake.partial_results id=17 count=1 firstLength=74 elapsedMs=7132
+2026-12-28 14:13:22.915 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:13:23.051 event=wake.partial_results id=17 count=1 firstLength=74 elapsedMs=7271
+2026-12-28 14:13:23.056 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:13:23.269 event=wake.partial_results id=17 count=1 firstLength=74 elapsedMs=7490
+2026-12-28 14:13:23.272 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:13:23.666 event=wake.end_of_speech id=17 elapsedMs=7886
+2026-12-28 14:13:23.674 event=wake.end_of_speech id=17 elapsedMs=7895
+2026-12-28 14:13:23.765 event=wake.results id=17 count=2 firstLength=74 elapsedMs=7985
+2026-12-28 14:13:23.781 event=wake.final_keyword_check matched=false commandLength=0
+2026-12-28 14:13:23.786 event=wake.restart_scheduled delayMs=2000 followUp=false listening=false
+2026-12-28 14:13:25.797 event=wake.session_start id=18 followUp=false
+2026-12-28 14:13:25.937 event=wake.ready id=18 elapsedMs=142
+2026-12-28 14:13:27.038 event=wake.beginning_of_speech id=18 elapsedMs=1243
+2026-12-28 14:13:27.632 event=wake.partial_results id=18 count=1 firstLength=5 elapsedMs=1834
+2026-12-28 14:13:27.637 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:13:27.642 event=wake.partial_results id=18 count=1 firstLength=8 elapsedMs=1844
+2026-12-28 14:13:27.648 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:13:27.689 event=wake.partial_results id=18 count=1 firstLength=12 elapsedMs=1892
+2026-12-28 14:13:27.694 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:13:27.810 event=wake.partial_results id=18 count=1 firstLength=16 elapsedMs=2013
+2026-12-28 14:13:27.815 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:13:28.127 event=wake.partial_results id=18 count=1 firstLength=16 elapsedMs=2331
+2026-12-28 14:13:28.130 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:13:28.189 event=wake.partial_results id=18 count=1 firstLength=19 elapsedMs=2392
+2026-12-28 14:13:28.194 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:13:28.210 event=wake.partial_results id=18 count=1 firstLength=19 elapsedMs=2412
+2026-12-28 14:13:28.216 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:13:28.270 event=wake.partial_results id=18 count=1 firstLength=24 elapsedMs=2472
+2026-12-28 14:13:28.276 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:13:28.396 event=wake.partial_results id=18 count=1 firstLength=25 elapsedMs=2598
+2026-12-28 14:13:28.405 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:13:28.812 event=wake.partial_results id=18 count=1 firstLength=32 elapsedMs=3016
+2026-12-28 14:13:28.818 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:13:28.871 event=wake.partial_results id=18 count=1 firstLength=32 elapsedMs=3074
+2026-12-28 14:13:28.876 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:13:28.993 event=wake.partial_results id=18 count=1 firstLength=32 elapsedMs=3196
+2026-12-28 14:13:29.000 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:13:29.389 event=wake.partial_results id=18 count=1 firstLength=35 elapsedMs=3592
+2026-12-28 14:13:29.396 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:13:29.547 event=wake.partial_results id=18 count=1 firstLength=39 elapsedMs=3751
+2026-12-28 14:13:29.550 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:13:29.753 event=wake.partial_results id=18 count=1 firstLength=41 elapsedMs=3956
+2026-12-28 14:13:29.760 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:13:30.009 event=wake.partial_results id=18 count=1 firstLength=41 elapsedMs=4213
+2026-12-28 14:13:30.012 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:13:30.146 event=wake.partial_results id=18 count=1 firstLength=41 elapsedMs=4350
+2026-12-28 14:13:30.149 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:13:30.326 event=wake.partial_results id=18 count=1 firstLength=41 elapsedMs=4530
+2026-12-28 14:13:30.329 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:13:30.465 event=wake.partial_results id=18 count=1 firstLength=43 elapsedMs=4669
+2026-12-28 14:13:30.467 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:13:30.588 event=wake.partial_results id=18 count=1 firstLength=50 elapsedMs=4792
+2026-12-28 14:13:30.590 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:13:31.070 event=wake.partial_results id=18 count=1 firstLength=56 elapsedMs=5273
+2026-12-28 14:13:31.075 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:13:31.090 event=wake.partial_results id=18 count=1 firstLength=56 elapsedMs=5293
+2026-12-28 14:13:31.095 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:13:31.211 event=wake.partial_results id=18 count=1 firstLength=61 elapsedMs=5414
+2026-12-28 14:13:31.217 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:13:31.471 event=wake.partial_results id=18 count=1 firstLength=67 elapsedMs=5674
+2026-12-28 14:13:31.476 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:13:31.607 event=wake.partial_results id=18 count=1 firstLength=67 elapsedMs=5811
+2026-12-28 14:13:31.609 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:13:31.767 event=wake.partial_results id=18 count=1 firstLength=67 elapsedMs=5972
+2026-12-28 14:13:31.770 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:13:32.067 event=wake.partial_results id=18 count=1 firstLength=67 elapsedMs=6271
+2026-12-28 14:13:32.070 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:13:32.186 event=wake.partial_results id=18 count=1 firstLength=71 elapsedMs=6390
+2026-12-28 14:13:32.187 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:13:32.332 event=wake.partial_results id=18 count=1 firstLength=73 elapsedMs=6536
+2026-12-28 14:13:32.339 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:13:32.510 event=wake.partial_results id=18 count=1 firstLength=76 elapsedMs=6713
+2026-12-28 14:13:32.515 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:13:32.591 event=wake.partial_results id=18 count=1 firstLength=79 elapsedMs=6795
+2026-12-28 14:13:32.597 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:13:32.786 event=wake.partial_results id=18 count=1 firstLength=79 elapsedMs=6990
+2026-12-28 14:13:32.787 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:13:32.904 event=wake.partial_results id=18 count=1 firstLength=79 elapsedMs=7109
+2026-12-28 14:13:32.906 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:13:33.007 event=wake.partial_results id=18 count=1 firstLength=79 elapsedMs=7211
+2026-12-28 14:13:33.009 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:13:33.233 event=wake.partial_results id=18 count=1 firstLength=79 elapsedMs=7437
+2026-12-28 14:13:33.240 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:13:33.510 event=wake.partial_results id=18 count=1 firstLength=81 elapsedMs=7713
+2026-12-28 14:13:33.513 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:13:34.149 event=wake.partial_results id=18 count=1 firstLength=81 elapsedMs=8353
+2026-12-28 14:13:34.152 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:13:34.591 event=wake.partial_results id=18 count=1 firstLength=87 elapsedMs=8796
+2026-12-28 14:13:34.594 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:13:35.186 event=wake.partial_results id=18 count=1 firstLength=87 elapsedMs=9390
+2026-12-28 14:13:35.189 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:13:35.590 event=wake.partial_results id=18 count=1 firstLength=92 elapsedMs=9793
+2026-12-28 14:13:35.596 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:13:35.771 event=wake.partial_results id=18 count=1 firstLength=95 elapsedMs=9974
+2026-12-28 14:13:35.776 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:13:36.071 event=wake.partial_results id=18 count=1 firstLength=99 elapsedMs=10274
+2026-12-28 14:13:36.077 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:13:36.150 event=wake.partial_results id=18 count=1 firstLength=99 elapsedMs=10353
+2026-12-28 14:13:36.155 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:13:36.371 event=wake.partial_results id=18 count=1 firstLength=99 elapsedMs=10575
+2026-12-28 14:13:36.377 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:13:36.685 event=wake.partial_results id=18 count=1 firstLength=99 elapsedMs=10889
+2026-12-28 14:13:36.687 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:13:36.851 event=wake.partial_results id=18 count=1 firstLength=107 elapsedMs=11054
+2026-12-28 14:13:36.858 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:13:37.029 event=wake.partial_results id=18 count=1 firstLength=108 elapsedMs=11232
+2026-12-28 14:13:37.035 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:13:37.372 event=wake.partial_results id=18 count=1 firstLength=111 elapsedMs=11575
+2026-12-28 14:13:37.377 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:13:37.470 event=wake.partial_results id=18 count=1 firstLength=111 elapsedMs=11674
+2026-12-28 14:13:37.476 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:13:37.543 event=wake.partial_results id=18 count=1 firstLength=113 elapsedMs=11748
+2026-12-28 14:13:37.545 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:13:37.608 event=wake.partial_results id=18 count=1 firstLength=115 elapsedMs=11813
+2026-12-28 14:13:37.610 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:13:37.908 event=wake.end_of_speech id=18 elapsedMs=12112
+2026-12-28 14:13:37.919 event=wake.end_of_speech id=18 elapsedMs=12124
+2026-12-28 14:13:37.985 event=wake.results id=18 count=2 firstLength=115 elapsedMs=12189
+2026-12-28 14:13:37.996 event=wake.final_keyword_check matched=false commandLength=0
+2026-12-28 14:13:38.002 event=wake.restart_scheduled delayMs=2000 followUp=false listening=false
+2026-12-28 14:13:40.012 event=wake.session_start id=19 followUp=false
+2026-12-28 14:13:40.144 event=wake.ready id=19 elapsedMs=134
+2026-12-28 14:13:41.394 event=wake.beginning_of_speech id=19 elapsedMs=1383
+2026-12-28 14:13:42.082 event=wake.partial_results id=19 count=1 firstLength=4 elapsedMs=2071
+2026-12-28 14:13:42.087 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:13:42.234 event=wake.partial_results id=19 count=1 firstLength=7 elapsedMs=2223
+2026-12-28 14:13:42.236 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:13:42.313 event=wake.partial_results id=19 count=1 firstLength=12 elapsedMs=2303
+2026-12-28 14:13:42.316 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:13:42.418 event=wake.partial_results id=19 count=1 firstLength=12 elapsedMs=2406
+2026-12-28 14:13:42.424 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:13:42.502 event=wake.partial_results id=19 count=1 firstLength=15 elapsedMs=2490
+2026-12-28 14:13:42.505 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:13:42.657 event=wake.partial_results id=19 count=1 firstLength=18 elapsedMs=2645
+2026-12-28 14:13:42.662 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:13:42.722 event=wake.partial_results id=19 count=1 firstLength=24 elapsedMs=2708
+2026-12-28 14:13:42.730 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:13:42.817 event=wake.partial_results id=19 count=1 firstLength=24 elapsedMs=2805
+2026-12-28 14:13:42.822 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:13:42.841 event=wake.partial_results id=19 count=1 firstLength=24 elapsedMs=2828
+2026-12-28 14:13:42.846 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:13:43.113 event=wake.partial_results id=19 count=1 firstLength=24 elapsedMs=3102
+2026-12-28 14:13:43.114 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:13:43.238 event=wake.partial_results id=19 count=1 firstLength=28 elapsedMs=3226
+2026-12-28 14:13:43.244 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:13:43.373 event=wake.partial_results id=19 count=1 firstLength=28 elapsedMs=3363
+2026-12-28 14:13:43.375 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:13:43.394 event=wake.partial_results id=19 count=1 firstLength=32 elapsedMs=3382
+2026-12-28 14:13:43.397 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:13:43.501 event=wake.partial_results id=19 count=1 firstLength=34 elapsedMs=3488
+2026-12-28 14:13:43.508 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:13:43.833 event=wake.partial_results id=19 count=1 firstLength=34 elapsedMs=3822
+2026-12-28 14:13:43.836 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:13:43.996 event=wake.partial_results id=19 count=1 firstLength=34 elapsedMs=3985
+2026-12-28 14:13:43.998 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:13:44.135 event=wake.partial_results id=19 count=1 firstLength=34 elapsedMs=4124
+2026-12-28 14:13:44.137 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:13:44.254 event=wake.partial_results id=19 count=1 firstLength=39 elapsedMs=4243
+2026-12-28 14:13:44.256 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:13:44.415 event=wake.partial_results id=19 count=1 firstLength=41 elapsedMs=4405
+2026-12-28 14:13:44.418 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:13:44.840 event=wake.partial_results id=19 count=1 firstLength=41 elapsedMs=4829
+2026-12-28 14:13:44.843 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:13:44.935 event=wake.partial_results id=19 count=1 firstLength=41 elapsedMs=4924
+2026-12-28 14:13:44.937 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:13:45.194 event=wake.partial_results id=19 count=1 firstLength=43 elapsedMs=5184
+2026-12-28 14:13:45.196 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:13:45.732 event=wake.partial_results id=19 count=1 firstLength=45 elapsedMs=5722
+2026-12-28 14:13:45.733 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:13:45.791 event=wake.partial_results id=19 count=1 firstLength=48 elapsedMs=5781
+2026-12-28 14:13:45.792 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:13:45.895 event=wake.partial_results id=19 count=1 firstLength=50 elapsedMs=5885
+2026-12-28 14:13:45.896 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:13:46.013 event=wake.partial_results id=19 count=1 firstLength=53 elapsedMs=6002
+2026-12-28 14:13:46.015 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:13:46.300 event=wake.partial_results id=19 count=1 firstLength=57 elapsedMs=6288
+2026-12-28 14:13:46.306 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:13:46.380 event=wake.partial_results id=19 count=1 firstLength=57 elapsedMs=6367
+2026-12-28 14:13:46.386 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:13:46.515 event=wake.partial_results id=19 count=1 firstLength=60 elapsedMs=6505
+2026-12-28 14:13:46.518 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:13:46.634 event=wake.partial_results id=19 count=1 firstLength=60 elapsedMs=6623
+2026-12-28 14:13:46.637 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:13:46.755 event=wake.partial_results id=19 count=1 firstLength=63 elapsedMs=6744
+2026-12-28 14:13:46.757 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:13:46.973 event=wake.partial_results id=19 count=1 firstLength=67 elapsedMs=6962
+2026-12-28 14:13:46.975 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:13:47.037 event=wake.partial_results id=19 count=1 firstLength=69 elapsedMs=7025
+2026-12-28 14:13:47.043 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:13:47.159 event=wake.partial_results id=19 count=1 firstLength=69 elapsedMs=7147
+2026-12-28 14:13:47.164 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:13:47.168 event=wake.partial_results id=19 count=1 firstLength=70 elapsedMs=7156
+2026-12-28 14:13:47.174 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:13:47.298 event=wake.partial_results id=19 count=1 firstLength=72 elapsedMs=7287
+2026-12-28 14:13:47.302 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:13:47.400 event=wake.partial_results id=19 count=1 firstLength=72 elapsedMs=7388
+2026-12-28 14:13:47.406 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:13:47.420 event=wake.partial_results id=19 count=1 firstLength=79 elapsedMs=7409
+2026-12-28 14:13:47.421 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:13:47.555 event=wake.partial_results id=19 count=1 firstLength=79 elapsedMs=7544
+2026-12-28 14:13:47.557 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:13:47.657 event=wake.partial_results id=19 count=1 firstLength=79 elapsedMs=7646
+2026-12-28 14:13:47.662 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:13:47.833 event=wake.partial_results id=19 count=1 firstLength=79 elapsedMs=7823
+2026-12-28 14:13:47.835 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:13:47.875 event=wake.partial_results id=19 count=1 firstLength=79 elapsedMs=7864
+2026-12-28 14:13:47.877 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:13:48.033 event=wake.partial_results id=19 count=1 firstLength=79 elapsedMs=8022
+2026-12-28 14:13:48.035 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:13:48.358 event=wake.partial_results id=19 count=1 firstLength=82 elapsedMs=8346
+2026-12-28 14:13:48.363 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:13:48.480 event=wake.partial_results id=19 count=1 firstLength=84 elapsedMs=8468
+2026-12-28 14:13:48.486 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:13:48.914 event=wake.partial_results id=19 count=1 firstLength=84 elapsedMs=8903
+2026-12-28 14:13:48.916 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:13:49.120 event=wake.partial_results id=19 count=1 firstLength=84 elapsedMs=9109
+2026-12-28 14:13:49.125 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:13:49.238 event=wake.partial_results id=19 count=1 firstLength=87 elapsedMs=9226
+2026-12-28 14:13:49.244 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:13:49.380 event=wake.partial_results id=19 count=1 firstLength=92 elapsedMs=9368
+2026-12-28 14:13:49.387 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:13:49.718 event=wake.partial_results id=19 count=1 firstLength=100 elapsedMs=9707
+2026-12-28 14:13:49.719 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:13:49.804 event=wake.partial_results id=19 count=1 firstLength=100 elapsedMs=9792
+2026-12-28 14:13:49.810 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:13:50.019 event=wake.partial_results id=19 count=1 firstLength=100 elapsedMs=10007
+2026-12-28 14:13:50.024 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:13:50.217 event=wake.partial_results id=19 count=1 firstLength=100 elapsedMs=10205
+2026-12-28 14:13:50.224 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:13:50.635 event=wake.partial_results id=19 count=1 firstLength=102 elapsedMs=10624
+2026-12-28 14:13:50.638 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:13:50.732 event=wake.partial_results id=19 count=1 firstLength=100 elapsedMs=10722
+2026-12-28 14:13:50.734 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:13:50.736 event=wake.partial_results id=19 count=1 firstLength=102 elapsedMs=10725
+2026-12-28 14:13:50.737 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:13:50.818 event=wake.partial_results id=19 count=1 firstLength=107 elapsedMs=10806
+2026-12-28 14:13:50.825 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:13:51.335 event=wake.partial_results id=19 count=1 firstLength=107 elapsedMs=11324
+2026-12-28 14:13:51.337 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:13:51.462 event=wake.partial_results id=19 count=1 firstLength=107 elapsedMs=11450
+2026-12-28 14:13:51.469 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:13:51.713 event=wake.partial_results id=19 count=1 firstLength=116 elapsedMs=11702
+2026-12-28 14:13:51.715 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:13:51.978 event=wake.partial_results id=19 count=1 firstLength=119 elapsedMs=11967
+2026-12-28 14:13:51.981 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:13:52.257 event=wake.partial_results id=19 count=1 firstLength=119 elapsedMs=12246
+2026-12-28 14:13:52.265 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:13:52.593 event=wake.partial_results id=19 count=1 firstLength=119 elapsedMs=12582
+2026-12-28 14:13:52.596 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:13:52.921 event=wake.partial_results id=19 count=1 firstLength=122 elapsedMs=12909
+2026-12-28 14:13:52.930 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:13:53.255 event=wake.partial_results id=19 count=1 firstLength=126 elapsedMs=13244
+2026-12-28 14:13:53.257 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:13:53.360 event=wake.partial_results id=19 count=1 firstLength=129 elapsedMs=13348
+2026-12-28 14:13:53.365 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:13:53.576 event=wake.partial_results id=19 count=1 firstLength=129 elapsedMs=13565
+2026-12-28 14:13:53.580 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:13:53.854 event=wake.partial_results id=19 count=1 firstLength=129 elapsedMs=13843
+2026-12-28 14:13:53.857 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:13:53.935 event=wake.partial_results id=19 count=1 firstLength=129 elapsedMs=13924
+2026-12-28 14:13:53.939 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:13:54.323 event=wake.partial_results id=19 count=1 firstLength=134 elapsedMs=14311
+2026-12-28 14:13:54.328 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:13:54.732 event=wake.partial_results id=19 count=1 firstLength=138 elapsedMs=14722
+2026-12-28 14:13:54.734 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:13:54.800 event=wake.partial_results id=19 count=1 firstLength=142 elapsedMs=14789
+2026-12-28 14:13:54.806 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:13:54.934 event=wake.partial_results id=19 count=1 firstLength=142 elapsedMs=14923
+2026-12-28 14:13:54.937 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:13:55.153 event=wake.partial_results id=19 count=1 firstLength=148 elapsedMs=15142
+2026-12-28 14:13:55.155 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:13:55.277 event=wake.partial_results id=19 count=1 firstLength=148 elapsedMs=15266
+2026-12-28 14:13:55.278 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:13:55.355 event=wake.partial_results id=19 count=1 firstLength=148 elapsedMs=15345
+2026-12-28 14:13:55.356 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:13:55.491 event=wake.partial_results id=19 count=1 firstLength=153 elapsedMs=15481
+2026-12-28 14:13:55.493 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:13:55.731 event=wake.partial_results id=19 count=1 firstLength=153 elapsedMs=15721
+2026-12-28 14:13:55.733 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:13:56.090 event=wake.partial_results id=19 count=1 firstLength=153 elapsedMs=16079
+2026-12-28 14:13:56.092 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:13:56.737 event=wake.partial_results id=19 count=1 firstLength=158 elapsedMs=16727
+2026-12-28 14:13:56.739 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:13:56.887 event=wake.partial_results id=19 count=1 firstLength=160 elapsedMs=16877
+2026-12-28 14:13:56.890 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:13:57.375 event=wake.partial_results id=19 count=1 firstLength=160 elapsedMs=17364
+2026-12-28 14:13:57.377 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:13:57.533 event=wake.partial_results id=19 count=1 firstLength=160 elapsedMs=17522
+2026-12-28 14:13:57.535 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:13:57.754 event=wake.partial_results id=19 count=1 firstLength=164 elapsedMs=17744
+2026-12-28 14:13:57.756 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:13:57.934 event=wake.partial_results id=19 count=1 firstLength=168 elapsedMs=17923
+2026-12-28 14:13:57.936 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:13:58.332 event=wake.partial_results id=19 count=1 firstLength=168 elapsedMs=18321
+2026-12-28 14:13:58.335 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:13:58.534 event=wake.partial_results id=19 count=1 firstLength=168 elapsedMs=18523
+2026-12-28 14:13:58.537 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:13:58.792 event=wake.partial_results id=19 count=1 firstLength=172 elapsedMs=18781
+2026-12-28 14:13:58.793 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:13:58.877 event=wake.partial_results id=19 count=1 firstLength=174 elapsedMs=18866
+2026-12-28 14:13:58.883 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:13:59.000 event=wake.partial_results id=19 count=1 firstLength=178 elapsedMs=18988
+2026-12-28 14:13:59.006 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:13:59.439 event=wake.partial_results id=19 count=1 firstLength=187 elapsedMs=19427
+2026-12-28 14:13:59.445 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:13:59.464 event=wake.partial_results id=19 count=1 firstLength=187 elapsedMs=19452
+2026-12-28 14:13:59.471 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:13:59.615 event=wake.partial_results id=19 count=1 firstLength=187 elapsedMs=19604
+2026-12-28 14:13:59.618 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:13:59.794 event=wake.end_of_speech id=19 elapsedMs=19784
+2026-12-28 14:13:59.803 event=wake.end_of_speech id=19 elapsedMs=19792
+2026-12-28 14:13:59.938 event=wake.results id=19 count=3 firstLength=187 elapsedMs=19927
+2026-12-28 14:13:59.947 event=wake.final_keyword_check matched=false commandLength=0
+2026-12-28 14:13:59.950 event=wake.restart_scheduled delayMs=2000 followUp=false listening=false
+2026-12-28 14:14:01.962 event=wake.session_start id=20 followUp=false
+2026-12-28 14:14:02.129 event=wake.ready id=20 elapsedMs=170
+2026-12-28 14:14:03.302 event=wake.beginning_of_speech id=20 elapsedMs=1343
+2026-12-28 14:14:03.840 event=wake.partial_results id=20 count=1 firstLength=6 elapsedMs=1880
+2026-12-28 14:14:03.842 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:14:03.843 event=wake.partial_results id=20 count=1 firstLength=9 elapsedMs=1884
+2026-12-28 14:14:03.845 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:14:03.925 event=wake.partial_results id=20 count=1 firstLength=14 elapsedMs=1964
+2026-12-28 14:14:03.931 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:14:03.949 event=wake.partial_results id=20 count=1 firstLength=15 elapsedMs=1987
+2026-12-28 14:14:03.955 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:14:04.067 event=wake.partial_results id=20 count=1 firstLength=15 elapsedMs=2106
+2026-12-28 14:14:04.073 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:14:04.087 event=wake.partial_results id=20 count=1 firstLength=18 elapsedMs=2127
+2026-12-28 14:14:04.093 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:14:04.189 event=wake.partial_results id=20 count=1 firstLength=25 elapsedMs=2228
+2026-12-28 14:14:04.195 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:14:04.267 event=wake.partial_results id=20 count=1 firstLength=25 elapsedMs=2307
+2026-12-28 14:14:04.270 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:14:04.428 event=wake.partial_results id=20 count=1 firstLength=29 elapsedMs=2467
+2026-12-28 14:14:04.435 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:14:04.487 event=wake.partial_results id=20 count=1 firstLength=29 elapsedMs=2525
+2026-12-28 14:14:04.494 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:14:04.588 event=wake.partial_results id=20 count=1 firstLength=29 elapsedMs=2627
+2026-12-28 14:14:04.594 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:14:04.607 event=wake.partial_results id=20 count=1 firstLength=33 elapsedMs=2646
+2026-12-28 14:14:04.614 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:14:04.663 event=wake.partial_results id=20 count=1 firstLength=33 elapsedMs=2703
+2026-12-28 14:14:04.667 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:14:04.819 event=wake.partial_results id=20 count=1 firstLength=36 elapsedMs=2859
+2026-12-28 14:14:04.821 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:14:04.925 event=wake.partial_results id=20 count=1 firstLength=38 elapsedMs=2965
+2026-12-28 14:14:04.926 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:14:05.046 event=wake.partial_results id=20 count=1 firstLength=41 elapsedMs=3086
+2026-12-28 14:14:05.052 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:14:05.269 event=wake.partial_results id=20 count=1 firstLength=41 elapsedMs=3308
+2026-12-28 14:14:05.274 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:14:05.287 event=wake.partial_results id=20 count=1 firstLength=43 elapsedMs=3327
+2026-12-28 14:14:05.294 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:14:05.408 event=wake.partial_results id=20 count=1 firstLength=46 elapsedMs=3447
+2026-12-28 14:14:05.414 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:14:05.506 event=wake.partial_results id=20 count=1 firstLength=48 elapsedMs=3545
+2026-12-28 14:14:05.509 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:14:05.525 event=wake.partial_results id=20 count=1 firstLength=48 elapsedMs=3564
+2026-12-28 14:14:05.531 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:14:05.626 event=wake.partial_results id=20 count=1 firstLength=49 elapsedMs=3665
+2026-12-28 14:14:05.632 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:14:05.646 event=wake.partial_results id=20 count=1 firstLength=49 elapsedMs=3686
+2026-12-28 14:14:05.649 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:14:05.728 event=wake.partial_results id=20 count=1 firstLength=51 elapsedMs=3768
+2026-12-28 14:14:05.734 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:14:05.843 event=wake.partial_results id=20 count=1 firstLength=53 elapsedMs=3883
+2026-12-28 14:14:05.844 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:14:05.886 event=wake.partial_results id=20 count=1 firstLength=53 elapsedMs=3926
+2026-12-28 14:14:05.891 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:14:05.989 event=wake.partial_results id=20 count=1 firstLength=53 elapsedMs=4029
+2026-12-28 14:14:05.992 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:14:06.087 event=wake.partial_results id=20 count=1 firstLength=53 elapsedMs=4126
+2026-12-28 14:14:06.092 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:14:06.169 event=wake.partial_results id=20 count=1 firstLength=53 elapsedMs=4207
+2026-12-28 14:14:06.176 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:14:06.384 event=wake.partial_results id=20 count=1 firstLength=53 elapsedMs=4423
+2026-12-28 14:14:06.389 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:14:06.407 event=wake.partial_results id=20 count=1 firstLength=55 elapsedMs=4447
+2026-12-28 14:14:06.414 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:14:06.418 event=wake.partial_results id=20 count=1 firstLength=55 elapsedMs=4457
+2026-12-28 14:14:06.424 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:14:06.963 event=wake.partial_results id=20 count=1 firstLength=55 elapsedMs=5004
+2026-12-28 14:14:06.966 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:14:07.366 event=wake.partial_results id=20 count=1 firstLength=60 elapsedMs=5405
+2026-12-28 14:14:07.372 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:14:07.386 event=wake.partial_results id=20 count=1 firstLength=61 elapsedMs=5425
+2026-12-28 14:14:07.391 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:14:07.487 event=wake.partial_results id=20 count=1 firstLength=62 elapsedMs=5526
+2026-12-28 14:14:07.494 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:14:07.748 event=wake.partial_results id=20 count=1 firstLength=71 elapsedMs=5788
+2026-12-28 14:14:07.754 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:14:07.982 event=wake.partial_results id=20 count=1 firstLength=71 elapsedMs=6022
+2026-12-28 14:14:07.984 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:14:08.085 event=wake.partial_results id=20 count=1 firstLength=78 elapsedMs=6125
+2026-12-28 14:14:08.091 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:14:08.109 event=wake.partial_results id=20 count=1 firstLength=78 elapsedMs=6148
+2026-12-28 14:14:08.115 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:14:08.329 event=wake.partial_results id=20 count=1 firstLength=78 elapsedMs=6368
+2026-12-28 14:14:08.334 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:14:08.481 event=wake.partial_results id=20 count=1 firstLength=82 elapsedMs=6522
+2026-12-28 14:14:08.484 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:14:08.609 event=wake.partial_results id=20 count=1 firstLength=84 elapsedMs=6648
+2026-12-28 14:14:08.614 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:14:08.627 event=wake.partial_results id=20 count=1 firstLength=85 elapsedMs=6667
+2026-12-28 14:14:08.633 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:14:08.637 event=wake.partial_results id=20 count=1 firstLength=85 elapsedMs=6677
+2026-12-28 14:14:08.644 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:14:08.927 event=wake.partial_results id=20 count=1 firstLength=87 elapsedMs=6966
+2026-12-28 14:14:08.934 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:14:09.106 event=wake.partial_results id=20 count=1 firstLength=87 elapsedMs=7145
+2026-12-28 14:14:09.111 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:14:09.127 event=wake.partial_results id=20 count=1 firstLength=87 elapsedMs=7166
+2026-12-28 14:14:09.133 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:14:09.188 event=wake.partial_results id=20 count=1 firstLength=87 elapsedMs=7227
+2026-12-28 14:14:09.195 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:14:09.505 event=wake.partial_results id=20 count=1 firstLength=87 elapsedMs=7545
+2026-12-28 14:14:09.508 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:14:09.621 event=wake.partial_results id=20 count=1 firstLength=95 elapsedMs=7662
+2026-12-28 14:14:09.624 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:14:09.803 event=wake.partial_results id=20 count=1 firstLength=97 elapsedMs=7843
+2026-12-28 14:14:09.806 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:14:10.070 event=wake.partial_results id=20 count=1 firstLength=99 elapsedMs=8109
+2026-12-28 14:14:10.077 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:14:10.268 event=wake.partial_results id=20 count=1 firstLength=102 elapsedMs=8308
+2026-12-28 14:14:10.274 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:14:10.286 event=wake.partial_results id=20 count=1 firstLength=104 elapsedMs=8326
+2026-12-28 14:14:10.291 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:14:10.386 event=wake.partial_results id=20 count=1 firstLength=106 elapsedMs=8425
+2026-12-28 14:14:10.392 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:14:10.505 event=wake.partial_results id=20 count=1 firstLength=111 elapsedMs=8545
+2026-12-28 14:14:10.509 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:14:10.668 event=wake.partial_results id=20 count=1 firstLength=111 elapsedMs=8707
+2026-12-28 14:14:10.674 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:14:10.803 event=wake.partial_results id=20 count=1 firstLength=111 elapsedMs=8844
+2026-12-28 14:14:10.805 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:14:10.869 event=wake.partial_results id=20 count=1 firstLength=111 elapsedMs=8909
+2026-12-28 14:14:10.871 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:14:11.002 event=wake.partial_results id=20 count=1 firstLength=111 elapsedMs=9043
+2026-12-28 14:14:11.005 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:14:11.124 event=wake.partial_results id=20 count=1 firstLength=111 elapsedMs=9165
+2026-12-28 14:14:11.127 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:14:11.305 event=wake.partial_results id=20 count=1 firstLength=115 elapsedMs=9345
+2026-12-28 14:14:11.311 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:14:11.447 event=wake.partial_results id=20 count=1 firstLength=118 elapsedMs=9486
+2026-12-28 14:14:11.453 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:14:11.689 event=wake.partial_results id=20 count=1 firstLength=126 elapsedMs=9727
+2026-12-28 14:14:11.696 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:14:11.944 event=wake.partial_results id=20 count=1 firstLength=126 elapsedMs=9984
+2026-12-28 14:14:11.946 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:14:12.087 event=wake.end_of_speech id=20 elapsedMs=10127
+2026-12-28 14:14:12.102 event=wake.end_of_speech id=20 elapsedMs=10143
+2026-12-28 14:14:12.104 event=wake.partial_results id=20 count=1 firstLength=126 elapsedMs=10145
+2026-12-28 14:14:12.108 event=wake.partial_keyword_check matched=false commandLength=0
+2026-12-28 14:14:12.222 event=wake.results id=20 count=3 firstLength=126 elapsedMs=10263
+2026-12-28 14:14:12.239 event=wake.final_keyword_check matched=false commandLength=0
+2026-12-28 14:14:12.242 event=wake.restart_scheduled delayMs=2000 followUp=false listening=false
+2026-12-28 14:14:14.252 event=wake.session_start id=21 followUp=false
+2026-12-28 14:14:14.402 event=wake.ready id=21 elapsedMs=151
+2026-12-28 14:14:15.144 event=speech.cancel_ignored_idle session=3
+2026-12-28 14:14:15.840 event=wake.beginning_of_speech id=21 elapsedMs=1589
+
+[ДОПОЛНИТЕЛЬНЫЙ LOGCAT]
+Текст распознанной речи и содержимое команд исключаются.
+
+Подходящих записей logcat не найдено.
+
+[КОНЕЦ ЖУРНАЛА]

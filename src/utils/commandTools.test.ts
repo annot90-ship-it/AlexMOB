@@ -1,11 +1,37 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  findTargetDevice,
+  formatPoliteMessage,
+  formatRussianDuration,
   parseGlobalNavCommand,
   parseOpenOwnChatCommand,
+  parsePeerMessageCommand,
   parseReadChatCommand,
   parseSosCommand,
+  parseTimerCommand,
 } from './commandTools';
+import type { DeviceProfile } from '../types';
+
+const makeDevice = (overrides: Partial<DeviceProfile>): DeviceProfile => ({
+  id: 'dev-1',
+  assistantName: 'Алекс',
+  ownerName: 'Сергей',
+  ownerGreeting: 'Сергей',
+  online: true,
+  allowed: true,
+  avatarKind: 'robot',
+  voice: {
+    presetId: 'male_young',
+    pitch: 1,
+    rate: 1,
+    dayVolume: 0.9,
+    nightFirstVolume: 0.25,
+    nightActiveVolume: 0.5,
+    voiceURI: '',
+  },
+  ...overrides,
+});
 
 describe('commandTools', () => {
   it('recognizes infinitive and imperative app close commands', () => {
@@ -43,5 +69,58 @@ describe('commandTools', () => {
       initialText: 'Мне плохо, срочно нужна помощь',
     });
     assert.equal(parseSosCommand('поставь таймер на 5 минут'), null);
+  });
+
+  it('parses natural Russian timers with descriptions and word durations', () => {
+    assert.deepEqual(parseTimerCommand('поставь таймер на 15 минут описание хлеб'), {
+      durationSec: 900,
+      label: 'Хлеб',
+    });
+    assert.deepEqual(parseTimerCommand('таймер 15 минут тесто подошло'), {
+      durationSec: 900,
+      label: 'Тесто подошло',
+    });
+    assert.deepEqual(parseTimerCommand('засеки полчаса выключить духовку'), {
+      durationSec: 1800,
+      label: 'Выключить духовку',
+    });
+    assert.deepEqual(parseTimerCommand('напомни через полминуты чайник'), {
+      durationSec: 30,
+      label: 'Чайник',
+    });
+    assert.equal(formatRussianDuration(900), '15 минут');
+    assert.equal(formatRussianDuration(30), '30 секунд');
+    assert.equal(formatRussianDuration(5400), '1 час 30 минут');
+  });
+
+  it('matches declined peer names and extracts owner-intended relay messages', () => {
+    const sender = makeDevice({ id: 'dev-alex', assistantName: 'Алекс', ownerName: 'Сергей', ownerGreeting: 'Сергей' });
+    const maxim = makeDevice({ id: 'dev-max', assistantName: 'Максим', ownerName: 'Иван', ownerGreeting: 'Иван' });
+
+    assert.equal(findTargetDevice('напиши Максиму привет', [maxim], sender.id)?.id, 'dev-max');
+
+    const relay = parsePeerMessageCommand(
+      'передай помощнику Максиму, чтобы он своему владельцу сказал, что я его жду в 18:00 дома',
+      [maxim],
+      sender.id
+    );
+    assert.ok(relay);
+    assert.equal(relay.target.id, 'dev-max');
+    assert.equal(relay.forOwner, true);
+    assert.equal(relay.messageBody, 'Я его жду в 18:00 дома');
+
+    const openAndWrite = parsePeerMessageCommand(
+      'открой чат и напиши Максиму, что мне надо купить хлеб',
+      [maxim],
+      sender.id
+    );
+    assert.ok(openAndWrite);
+    assert.equal(openAndWrite.target.id, 'dev-max');
+    assert.equal(openAndWrite.messageBody, 'Мне надо купить хлеб');
+
+    assert.equal(
+      formatPoliteMessage(sender, maxim, relay.messageBody, 'polite'),
+      'Иван, Сергей просит передать: я его жду в 18:00 дома.'
+    );
   });
 });

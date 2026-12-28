@@ -1,3 +1,74 @@
+## Версия 0.20.34 (продолжение) — естественные русские команды, сообщения владельцу, интервал повтора таймера и окно «i» — 2026-12-28
+
+- По согласованию с владельцем улучшена интуитивность русских голосовых команд и переработано окно информации «i» (версия сохранена на `0.20.34`, `android-native/**`, эталон `golden/0.20.24-redmi-confirmed` и резервные ветки не менялись):
+  - **Таймеры (`src/utils/commandTools.ts`, `src/App.tsx`, `src/types.ts`, `src/data/defaults.ts`, `src/components/SettingsView.tsx`):** поддержка фраз «засеки…», «поставь на…», «через…», «полчаса», «полтора часа», «четверть часа», «полминуты», «пару минут», словесных числительных; очистка слов «описание / подпись / название / заметка / пометка / про / что / скажи мне что»; озвучка подтверждения в понятных часах/минутах/секундах (`formatRussianDuration`); новая настройка `timerRepeatIntervalSec` (15 сек / 30 сек / 1 мин / 2 мин, по умолчанию 30 сек).
+  - **Сообщения по Wi-Fi (`src/utils/commandTools.ts`, `src/App.tsx`):** падежи имён контактов в `findTargetDevice` (`Максиму` ↔ `Максим`), разбор связок «открой чат и напиши…», «помощнику», «чтобы он своему владельцу сказал, что…» в `parsePeerMessageCommand`, явная озвучка отправителя для владельца принимающего устройства через `formatPoliteMessage` и `spokenOverride` в `handleSendMessage`.
+  - **Исправление регулярного выражения в `normalizeRussianDurations`:** заменены ASCII-границы `\b` на кириллические границы и callback-подстановки вместо `$130/$12/$11`, чтобы корректно обрабатывались «полчаса», «полминуты» и русские числительные.
+  - **Информационное окно «i» (`src/components/InfoModal.tsx`):** переделано в свёрнутые по умолчанию карточки со стрелками (как в Настройках); содержит все команды по приложениям и функциям + инструкции `OFFLINE_GUIDES`, поиск с авто-раскрытием совпадений и озвучивание примеров.
+  - **Тесты (`src/utils/commandTools.test.ts`):** добавлены тесты таймеров с описаниями и словесными длительностями, `formatRussianDuration`, падежей имён контактов, `parsePeerMessageCommand` и `formatPoliteMessage`.
+- Изменённые файлы: `src/types.ts`, `src/data/defaults.ts`, `src/utils/commandTools.ts`, `src/utils/commandTools.test.ts`, `src/components/SettingsView.tsx`, `src/components/InfoModal.tsx`, `src/App.tsx`, `AI_PROMPT.md`, `HISTORY.md`.
+- Проверки (выполнено в AI Studio): `vite build` — успешно, `tsc --noEmit` — 0 ошибок, `npx --yes tsx --test src/utils/*.test.ts` — **41/41** тестов пройдено. Сборка Android APK в GitHub Actions и тест на физическом Redmi Note 8T в этой среде не выполнялись.
+
+## Аудит и структурирование голосовых команд (версия 0.20.34 без изменений) — 2026-12-28
+
+- Проверены `src/utils/commandTools.ts`, `src/utils/commandTraining.ts`, `src/App.tsx`. Код приложения не изменялся.
+- Выявлены точные причины неудобных формулировок в примерах владельца:
+  - **Таймеры:** не очищаются слова «описание / подпись / название / заметка / пометка»; не распознаются «засеки…» и словесные числа («полчаса»); подтверждение выводит длительность в секундах (`900 сек`).
+  - **Сообщения помощнику по Wi-Fi:** `findTargetDevice` не учитывает русские падежи имён («Максиму» ≠ «Максим»); связки «открой чат и напиши помощнику…», «чтобы он своему владельцу сказал…» не очищаются.
+- Владельцу подготовлена краткая понятная схема всех существующих команд и предложение по их упрощению; правки кода ждут подтверждения.
+- Изменённые файлы: `AI_PROMPT.md`, `HISTORY.md`.
+
+## Версия 0.20.34 — тихий фоновый wake-word (AudioRecord + Silero VAD + sherpa-onnx) и исправление follow-up — 2026-12-28
+
+- По прямому согласию владельца выполнена комплексная замена циклического фонового `SpeechRecognizer` и исправление найденных багов:
+  - **Новый файл `android-native/AlexOfflineWakeDetector.java`:** тихий непрерывный `AudioRecord` (16 кГц, PCM16 mono) + `Silero VAD` (`silero_vad.onnx`) + локальная русская модель `sherpa-onnx-small-zipformer-ru-2024-09-18` (квантизованные `encoder.int8.onnx`, `decoder.onnx`, `joiner.int8.onnx`, `tokens.txt`). Нет системных писков старта/окончания микрофона и постоянной отправки речи в Google; декодирование выполняется локально только на коротких речевых сегментах (`0.22–5.5 с`). Порог VAD подстраивается под `wakeSensitivity`.
+  - **`android-native/AlexWakeWordService.java`:** переключение обычного фонового ожидания на `AlexOfflineWakeDetector` (с резервным fallback только при отсутствии моделей в APK); единый `stopAllListening()`; одноразовый `SpeechRecognizer` только после «Я слушаю» без бесконечного цикла при тишине/пустом результате; исправлен фильтр `followUp` (обычные вопросы больше не отклоняются); подсказка «Говорите — слушаю…» показывается не чаще одного раза за активацию; убраны лишние `scheduleRestart(1500L/1600L)` через возврат `boolean` из `handleWakeActivation(...)`; добавлен допуск «аликс» для имени «алекс»; плавное обновление чувствительности при `ACTION_REFRESH`.
+  - **`android-native/AlexNativeWakeBridge.java`:** в экспортируемый TXT-отчёт добавлены строки доступности офлайн wake-моделей и активности тихого режима.
+  - **`src/App.tsx`:** вместо фиксированной громкости `0.9` в `configureNativeWake(...)` передаётся `nightFirstVolume` (в ночном режиме) или `dayVolume` (в дневном).
+  - **`.github/workflows/build.yml`:** добавлена загрузка и вшивание `silero_vad.onnx` и `sherpa-onnx-small-zipformer-ru-2024-09-18` в `assets/wake-models/`, а также копирование `AlexOfflineWakeDetector.java`.
+  - **Версия:** синхронизирована на `0.20.34` в `package.json`, `src/utils/wifiProtocol.ts`, `src/utils/wifiProtocol.test.ts`.
+- Не менялись: `AlexNativeSpeechBridge`, `AlexAccessibilityService`, офлайн-TTS, LLM, Wi-Fi протокол, звонки, камера, библиотека знаний, эталон `golden/0.20.24-redmi-confirmed` и резервные ветки.
+- Изменённые файлы: `android-native/AlexOfflineWakeDetector.java` (новый), `android-native/AlexWakeWordService.java`, `android-native/AlexNativeWakeBridge.java`, `src/App.tsx`, `.github/workflows/build.yml`, `package.json`, `src/utils/wifiProtocol.ts`, `src/utils/wifiProtocol.test.ts`, `AI_PROMPT.md`, `HISTORY.md`.
+- Проверки: сборка Android APK через GitHub Actions и физический тест на телефоне в AI Studio не выполняются — после отправки в GitHub требуется дождаться успешного `android-apk` job и проверить `AlexMOB-v0.20.34-b<run>.apk` на Redmi Note 8T.
+
+## Разбор диагностического журнала Redmi Note 8T 0.20.33 — 2026-12-28
+
+- Проанализирован файл `public/assets/aistudio/AlexMOB-diagnostics-20261228-141420_f903b56c.txt` (Xiaomi Redmi Note 8T, Android 11 / SDK 30, AlexMOB 0.20.33). Код приложения не изменялся.
+- Подтверждено: `AlexNativeSpeechBridge` (ручная кнопка) и `AlexWakeWordService` (фон) — разные службы, но обе используют системный `SpeechRecognizer`. Во время фонового цикла `14:09:34–14:14:15` активна только `AlexWakeWordService`.
+- Подтверждено: в более ранней части журнала (`12:13–12:45`, `delayMs=500` / `90`) был точно такой же цикл `session_start → ready → beginning_of_speech (~1.3 с) → ERROR_NO_MATCH (~8.5 с) → restart`.
+- Подтверждено: при непрерывной речи фоновый `SpeechRecognizer` записывает и расшифровывает целые предложения (сессии до 23.6 с и 294 символов), затем выдаёт `wake.results` (звук «принял»), проверка имени возвращает `matched=false`, текст отбрасывается, и цикл перезапускается через 2000 мс.
+- Вывод: отключение звука не устранит расход батареи и постоянную расшифровку всей речи; правильное решение — тихий `AudioRecord` + локальный офлайн-детектор имени в фоне (`sherpa-onnx`), с запуском `SpeechRecognizer` только после обнаружения имени.
+- Изменённые файлы: `AI_PROMPT.md`, `HISTORY.md`.
+
+## Аудит циклических звуков фонового прослушивания (версия приложения 0.20.33 без изменений) — 2026-12-28
+
+- Проверены файлы: `android-native/AlexWakeWordService.java`, `android-native/AlexNativeWakeBridge.java`, `android-native/AlexNativeSpeechBridge.java`, `android-native/AlexNativeTtsBridge.java`, `android-native/AlexAccessibilityService.java`, `android-native/MainActivity.java`, `android-native/AlexDiagnosticsLog.java`, `src/utils/wake.ts`, `src/utils/speech.ts`, `src/App.tsx`, `.github/workflows/build.yml`.
+- Код приложения не изменялся (исследовательский этап по запросу владельца).
+- Подтверждено: постоянные звуки включения/окончания микрофона в фоне и во время 30-секундного ожидания команды после «Я слушаю» создаются самим системным `SpeechRecognizer` Android/Google/MIUI из-за циклического `createSpeechRecognizer() → startListening() → error/result → destroyRecognizer() → scheduleRestart(2000L)`.
+- Подтверждено, почему писки прекращаются во время обработки ответа: при `commandProcessing == true` `ensureListeningLoop()` останавливает цикл.
+- Подтверждена дополнительная ошибка в `followUp`: проверка `bestMatch` (`AlexWakeWordService.java:1106-1109`) отклоняет обычные вопросы/фразы, которых нет в `canExecuteCommandFromWake(...)` и пользовательских командах, после чего цикл снова перезапускается и пищит.
+- Также отмечено: `src/App.tsx:690` передаёт в `configureNativeWake(...)` жёстко заданную громкость `0.9`; в `AlexWakeWordService.java:1124,1145` вызывается `scheduleRestart(1500L/1600L)` после `handleWakeActivation(...)`.
+- Установлено, что `sherpa-onnx-1.12.29.aar` уже встроен в сборку APK (`.github/workflows/build.yml:146`), что позволяет заменить фоновый циклический `SpeechRecognizer` на бесшумный `AudioRecord` + локальный офлайн-детектор.
+- Изменённые файлы: `AI_PROMPT.md`, `HISTORY.md`.
+- Следующий шаг: согласовать с владельцем архитектуру настоящего исправления (тихий `AudioRecord` + `sherpa-onnx` в фоне, плюс исправление фильтрации в `followUp`).
+
+## Сворачиваемые разделы настроек (версия приложения 0.20.33 без изменений) — 2026-12-28
+
+- Репозиторий: `annot90-ship-it/AlexMOB`, ветка `main`. Версия приложения сохранена на `0.20.33`. Эталон `golden/0.20.24-redmi-confirmed` и резервные ветки не изменялись.
+- По запросу владельца убрана «сплошная лента» на экране «Настройки»: все крупные блоки сделаны сворачиваемыми по умолчанию со стрелкой раскрытия, при этом **«Имя помощника»** оставлено раскрытым постоянно.
+- В `src/components/SettingsView.tsx` добавлен компонент `CollapsibleSettingsSection` и состояние `openSections`:
+  - свёрнуты по умолчанию: «Голос помощника», «Как помощник слушает», «Пересылка по Wi-Fi: таймер и SOS», «Разрешённый VPN», «Локальная модель Qwen», «Голос поверх TikTok и других приложений», «Синяя плавающая кнопка микрофона», «Фоновый отклик на имя (и на зарядке)», «Команды и обучение», «Образцы внешнего вида и данные», «Диагностика и журналы»;
+  - у **«Синяя плавающая кнопка микрофона»** переключатель включения оставлен в заголовке справа рядом со стрелкой и не разворачивает карточку при нажатии; все нижние настройки (расположение, прозрачность, таймер) скрываются и раскрываются отдельно;
+  - у **«Фоновый отклик на имя (и на зарядке)»** в свёрнутом состоянии отображаются только заголовок и стрелка;
+  - у **«Команды и обучение»** кнопка «Открыть» сохранена в заголовке рядом со стрелкой.
+- В `src/components/KnowledgeLibrarySection.tsx` весь блок **«Библиотека знаний и передача»** сделан сворачиваемым по умолчанию (`isExpanded = false`) с сохранением всей внутренней логики (поиск, редактор словаря, импорт/экспорт, памятка).
+- Также в `AI_PROMPT.md` зафиксировано постоянное правило владельца: общаться и показывать шаги только на русском языке, а все изменения обязательно отражать в `AI_PROMPT.md` и `HISTORY.md`.
+- Ранее в среде AI Studio при адаптации импортированного репозитория удалён лишний lockfile `bun.lock` (оставлен npm).
+- Не менялись: `android-native/**`, `package.json`, `wifiProtocol.ts`, wake-word, SpeechRecognizer, TTS, звонки, камера, Wi-Fi протокол и бизнес-логика настроек.
+- Изменённые файлы: `src/components/SettingsView.tsx`, `src/components/KnowledgeLibrarySection.tsx`, `AI_PROMPT.md`, `HISTORY.md`.
+- Проверки: локально в AI Studio успешно выполнены `vite build` и `tsc --noEmit` (ошибок нет). Сборка Android APK через GitHub Actions и тест на физическом телефоне в этой среде не выполнялись.
+- Следующий шаг: проверить удобство обновлённых настроек и перейти к диагностике основной проблемы wake-word / SpeechRecognizer по указанию владельца.
+
 ## Изолированный wake-word benchmark (версия приложения 0.20.33 без изменений) — 2026-12-28
 
 - Репозиторий: annot90-ship-it/AlexMOB, ветка main. Исходный HEAD: 509f7f2dd90dc227e2089a2f18894bc703990737.

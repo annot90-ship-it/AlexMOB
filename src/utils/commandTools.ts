@@ -34,7 +34,7 @@ export function formatPoliteMessage(
   if (startsWithChtoby) {
     return `${prefix}${sender} просил, ${lowered}.`;
   }
-  return `${prefix}${clean}`;
+  return `${prefix}${sender} просит передать: ${lowered}.`;
 }
 
 export function buildSafeSearchUrl(question: string, trustedDomains: string[]): string {
@@ -111,15 +111,106 @@ export function findOfflineGuide(
   return bestScore > 0 ? best : null;
 }
 
+const RU_NUMBER_WORDS: Record<string, number> = {
+  один: 1,
+  одна: 1,
+  одну: 1,
+  два: 2,
+  две: 2,
+  три: 3,
+  четыре: 4,
+  пять: 5,
+  шесть: 6,
+  семь: 7,
+  восемь: 8,
+  девять: 9,
+  десять: 10,
+  одиннадцать: 11,
+  двенадцать: 12,
+  тринадцать: 13,
+  четырнадцать: 14,
+  пятнадцать: 15,
+  двадцать: 20,
+  тридцать: 30,
+  сорок: 40,
+  пятьдесят: 50,
+  шестьдесят: 60,
+  девяносто: 90,
+};
+
+function pluralRu(n: number, one: string, few: string, many: string): string {
+  const abs = Math.abs(Math.floor(n)) % 100;
+  const last = abs % 10;
+  if (abs >= 11 && abs <= 19) return many;
+  if (last === 1) return one;
+  if (last >= 2 && last <= 4) return few;
+  return many;
+}
+
+export function formatRussianDuration(totalSec: number): string {
+  const safe = Math.max(1, Math.round(totalSec));
+  const hours = Math.floor(safe / 3600);
+  const mins = Math.floor((safe % 3600) / 60);
+  const secs = safe % 60;
+  const parts: string[] = [];
+  if (hours > 0) parts.push(`${hours} ${pluralRu(hours, 'час', 'часа', 'часов')}`);
+  if (mins > 0) parts.push(`${mins} ${pluralRu(mins, 'минуту', 'минуты', 'минут')}`);
+  if (secs > 0 && hours === 0) {
+    parts.push(`${secs} ${pluralRu(secs, 'секунду', 'секунды', 'секунд')}`);
+  }
+  return parts.join(' ') || `${safe} сек`;
+}
+
+function normalizeRussianDurations(input: string): string {
+  const pre = '(^|[^а-яёa-z0-9])';
+  const post = '(?=$|[^а-яёa-z0-9])';
+  let out = input
+    .replace(new RegExp(`${pre}пол\\s*часа${post}`, 'gi'), (_m, lead: string) => `${lead}30 минут`)
+    .replace(new RegExp(`${pre}полтора\\s+часа${post}`, 'gi'), (_m, lead: string) => `${lead}90 минут`)
+    .replace(new RegExp(`${pre}четверть\\s+часа${post}`, 'gi'), (_m, lead: string) => `${lead}15 минут`)
+    .replace(new RegExp(`${pre}пол\\s*минуты${post}`, 'gi'), (_m, lead: string) => `${lead}30 секунд`)
+    .replace(new RegExp(`${pre}пару\\s+минут${post}`, 'gi'), (_m, lead: string) => `${lead}2 минуты`)
+    .replace(new RegExp(`${pre}пару\\s+секунд${post}`, 'gi'), (_m, lead: string) => `${lead}2 секунды`)
+    .replace(new RegExp(`${pre}через\\s+минуту${post}`, 'gi'), (_m, lead: string) => `${lead}через 1 минуту`)
+    .replace(new RegExp(`${pre}на\\s+минуту${post}`, 'gi'), (_m, lead: string) => `${lead}на 1 минуту`)
+    .replace(new RegExp(`${pre}минутку${post}`, 'gi'), (_m, lead: string) => `${lead}1 минуту`)
+    .replace(new RegExp(`${pre}через\\s+час${post}`, 'gi'), (_m, lead: string) => `${lead}через 1 час`)
+    .replace(new RegExp(`${pre}на\\s+час${post}`, 'gi'), (_m, lead: string) => `${lead}на 1 час`);
+
+  // Заменяем простые словесные числительные перед единицами времени
+  const wordAlternation = Object.keys(RU_NUMBER_WORDS).join('|');
+  out = out.replace(
+    new RegExp(
+      `${pre}(${wordAlternation})(?:\\s+(один|одна|одну|два|две|три|четыре|пять|шесть|семь|восемь|девять))?\\s+(?=(?:секунд[а-я]*|сек\\.?|с(?=\\s|$|[,.!?])|минут[а-я]*|мин\\.?|м(?=\\s|$|[,.!?])|час[а-я]*|ч\\.?(?=\\s|$|[,.!?])))`,
+      'gi'
+    ),
+    (_m, lead: string, first: string, second?: string) => {
+      const n1 = RU_NUMBER_WORDS[first.toLowerCase()] ?? 0;
+      const n2 = second ? (RU_NUMBER_WORDS[second.toLowerCase()] ?? 0) : 0;
+      return `${lead}${n1 + n2} `;
+    }
+  );
+  return out;
+}
+
 export function parseTimerCommand(text: string): {
   durationSec: number;
   label: string;
   fallbackTargetName?: string;
 } | null {
-  const lower = text.toLowerCase().replace(/ё/g, 'е');
-  const match = lower.match(
-    /(?:поставь\s+)?(?:таймер|напоминани[а-я]*|напомни|будильник)(?:\s+мне)?\s*(?:на|через)?\s*(\d+)\s*(секунд[а-я]*|сек\.?|с(?=\s|$|[,.!?])|минут[а-я]*|мин\.?|м(?=\s|$|[,.!?])|час[а-я]*|ч\.?(?=\s|$|[,.!?]))?(.*)$/i
+  const prepared = normalizeRussianDurations(
+    text.toLowerCase().replace(/ё/g, 'е').replace(/\s+/g, ' ').trim()
   );
+
+  // Понимаем «поставь таймер на 15 минут ...», «напомни через полчаса ...»,
+  // «засеки 30 секунд ...», «таймер 15 минут хлеб», «через 10 минут выключить плиту».
+  const match =
+    prepared.match(
+      /(?:поставь\s+|заведи\s+|сделай\s+|включи\s+|создай\s+)?(?:таймер|напоминани[а-я]*|напомни|будильник|засеки)(?:\s+(?:мне|пожалуйста|таймер))*\s*(?:на|через)?\s*(\d+)\s*(секунд[а-я]*|сек\.?|с(?=\s|$|[,.!?])|минут[а-я]*|мин\.?|м(?=\s|$|[,.!?])|час[а-я]*|ч\.?(?=\s|$|[,.!?]))?(.*)$/i
+    ) ??
+    prepared.match(
+      /^(?:пожалуйста\s+)?(?:поставь\s+(?:на\s+)?|через\s+)(\d+)\s*(секунд[а-я]*|сек\.?|с(?=\s|$|[,.!?])|минут[а-я]*|мин\.?|м(?=\s|$|[,.!?])|час[а-я]*|ч\.?(?=\s|$|[,.!?]))\s+(.+)$/i
+    );
   if (!match) return null;
 
   const amount = Number(match[1]);
@@ -147,14 +238,19 @@ export function parseTimerCommand(text: string): {
     tail = tail.slice(0, escMatch.index).trim();
   }
 
-  tail = tail
-    .replace(/^[,\s:;.\-—]+/, '')
-    .replace(
-      /^(?:и\s+)?(?:скажи(?:\s+мне)?(?:\s+что)?|напомни(?:\s+мне)?(?:\s+что)?|чтобы|чтоб|сказать|про|о\s+том\s+что|что)\s+/i,
-      ''
-    )
-    .replace(/[,.;\s]+$/, '')
-    .trim();
+  // Повторно срезаем вводные слова вроде «описание:», «с подписью», «название», «про», «что»
+  for (let i = 0; i < 3; i++) {
+    const next = tail
+      .replace(/^[,\s:;.\-—]+/, '')
+      .replace(
+        /^(?:и\s+)?(?:с\s+)?(?:описани[а-я]*|подпис[а-я]*|названи[а-я]*|заметк[а-я]*|пометк[а-я]*|комментари[а-я]*|текст(?:ом)?|на\s+тему|про|об|о\s+том\s+что|чтобы|чтоб|что|скажи(?:\s+мне)?(?:\s+что)?|напомни(?:\s+мне)?(?:\s+что)?|сказать)\s*[:\-—,]?\s*/i,
+        ''
+      )
+      .replace(/[,.;\s]+$/, '')
+      .trim();
+    if (next === tail) break;
+    tail = next;
+  }
 
   return {
     durationSec,
@@ -163,30 +259,145 @@ export function parseTimerCommand(text: string): {
   };
 }
 
+function buildRussianNameVariants(rawName: string): string[] {
+  const clean = rawName
+    .toLowerCase()
+    .replace(/ё/g, 'е')
+    .replace(/[!?.…,;:«»"()]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (clean.length < 2) return [];
+  const variants = new Set<string>([clean]);
+  // Склоняем только последнее слово (или единственное имя): Максим -> Максиму/Максима/Максиме/Максимом
+  const words = clean.split(' ');
+  const lastWord = words[words.length - 1];
+  const prefix = words.length > 1 ? `${words.slice(0, -1).join(' ')} ` : '';
+  if (lastWord.length >= 3) {
+    const last = lastWord[lastWord.length - 1];
+    let stem = lastWord;
+    let endings: string[] = [];
+    if (last === 'а') {
+      stem = lastWord.slice(0, -1);
+      endings = ['а', 'у', 'е', 'ой', 'ою', 'ы', 'и'];
+    } else if (last === 'я') {
+      stem = lastWord.slice(0, -1);
+      endings = ['я', 'ю', 'е', 'ей', 'и'];
+    } else if (last === 'й' || last === 'ь') {
+      stem = lastWord.slice(0, -1);
+      endings = ['й', 'ь', 'я', 'ю', 'е', 'ем', 'ей', 'и'];
+    } else if (/[бвгджзклмнпрстфхцчшщ]/.test(last)) {
+      endings = ['а', 'у', 'е', 'ом', 'ем', 'ы', 'и'];
+    }
+    for (const end of endings) {
+      variants.add(`${prefix}${stem}${end}`);
+    }
+  }
+  return Array.from(variants);
+}
+
+function matchDeviceNameInText(textLower: string, device: DeviceProfile): string | null {
+  const rawNames = [device.ownerName, device.assistantName, device.ownerGreeting]
+    .map((s) => s.trim())
+    .filter((s) => s.length >= 2)
+    .sort((a, b) => b.length - a.length);
+
+  for (const name of rawNames) {
+    const variants = buildRussianNameVariants(name).sort((a, b) => b.length - a.length);
+    for (const variant of variants) {
+      const escaped = variant.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      const re = new RegExp(`(^|[^a-zа-яё0-9])(${escaped})($|[^a-zа-яё0-9])`, 'i');
+      const match = textLower.match(re);
+      if (match) return match[2];
+    }
+  }
+  return null;
+}
+
 export function findTargetDevice(
   text: string,
   devices: DeviceProfile[],
   activeDeviceId: string
 ): DeviceProfile | null {
-  const lower = text.toLowerCase();
+  const lower = text.toLowerCase().replace(/ё/g, 'е');
   for (const device of devices) {
     if (device.id === activeDeviceId || !device.allowed) continue;
-    const checks = [
-      device.assistantName.toLowerCase(),
-      device.ownerName.toLowerCase(),
-      device.ownerGreeting.toLowerCase(),
-    ].filter((s) => s.length >= 2);
-    if (
-      checks.some((name) => {
-        const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-        const re = new RegExp(`(^|[^a-zа-яё0-9])${escaped}($|[^a-zа-яё0-9])`, 'i');
-        return re.test(lower);
-      })
-    ) {
+    if (matchDeviceNameInText(lower, device)) {
       return device;
     }
   }
   return null;
+}
+
+/**
+ * Разбирает естественные голосовые просьбы передать сообщение другому помощнику для его владельца:
+ * - «напиши Максиму: я жду тебя дома в 18:00»
+ * - «передай помощнику Максиму, чтобы он своему владельцу сказал, что я его жду в 18:00 дома»
+ * - «открой чат и скажи Максиму, что мне надо купить хлеб»
+ */
+export function parsePeerMessageCommand(
+  text: string,
+  devices: DeviceProfile[],
+  activeDeviceId: string
+): { target: DeviceProfile; messageBody: string; forOwner: boolean } | null {
+  const cleaned = text.trim();
+  if (!cleaned) return null;
+  const normalized = cleaned
+    .replace(/^(?:(?:алекс|эй|слушай|пожалуйста)\s*[,.:!?\-]?\s*)+/i, '')
+    .replace(
+      /^(?:(?:открой|зайди\s+в|перейди\s+в)\s+(?:свой\s+|мой\s+)?(?:чат|переписку)\s+и\s+|в\s+чате\s+|по\s+(?:wi-?fi|вай\s*фа[а-я]*)\s+)/i,
+      ''
+    )
+    .trim();
+
+  const verbMatch = normalized.match(
+    /^(?:передай|передать|скажи|сказать|напиши|написать|отправь|отправить|сообщи|сообщить|оповести|предупреди|попроси)(?:\s+(?:сообщение|текст|заметку))?(?:\s+(?:для|к|в))?\s+(.+)$/i
+  );
+  if (!verbMatch) return null;
+
+  const afterVerb = verbMatch[1].trim();
+  const target = findTargetDevice(afterVerb, devices, activeDeviceId);
+  if (!target) return null;
+
+  const afterVerbLower = afterVerb.toLowerCase().replace(/ё/g, 'е');
+  const matchedVariant = matchDeviceNameInText(afterVerbLower, target);
+  if (!matchedVariant) return null;
+
+  const escapedVariant = matchedVariant.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const nameRe = new RegExp(
+    `^(?:(?:его|ее|её|другому|нашему|моему|своему)?\\s*(?:помощнику|помощника|ассистенту|ассистента|контакту|устройству|телефону|владельцу|хозяину)?\\s*)*${escapedVariant}[\\s,.:!\\-—]*`,
+    'i'
+  );
+
+  let body = afterVerb.replace(nameRe, '').trim();
+  if (body === afterVerb) {
+    // Если имя встретилось чуть позже в короткой вводной части, аккуратно отрезаем до конца имени
+    const idx = afterVerbLower.indexOf(matchedVariant);
+    if (idx >= 0 && idx <= 28) {
+      body = afterVerb.slice(idx + matchedVariant.length).replace(/^[\s,.:!\-—]+/, '').trim();
+    }
+  }
+
+  let forOwner = false;
+  const relayPatterns = [
+    /^(?:чтобы|чтоб)\s+(?:он|она|помощник|ассистент)?\s*(?:своему\s+|своей\s+)?(?:владельцу|владелице|хозяину|хозяйке|человеку|ему|ей)\s+(?:сказал[ао]?|передал[ао]?|сообщил[ао]?|написал[ао]?|оповестил[ао]?|напомнил[ао]?)(?:\s*[,.:;\-—]?\s*(?:что|чтобы|чтоб))?[\s,.:;\-—]*/i,
+    /^(?:чтобы|чтоб)\s+(?:он|она|помощник)?\s*(?:сказал[ао]?|передал[ао]?|сообщил[ао]?|написал[ао]?)(?:\s+(?:своему\s+|своей\s+)?(?:владельцу|хозяину|хозяйке|ему|ей))?(?:\s*[,.:;\-—]?\s*(?:что|чтобы|чтоб))?[\s,.:;\-—]*/i,
+    /^(?:передай|скажи|сообщи|напиши)\s+(?:своему\s+|своей\s+)?(?:владельцу|хозяину|хозяйке|ему|ей)(?:\s*[,.:;\-—]?\s*(?:что|чтобы|чтоб))?[\s,.:;\-—]*/i,
+    /^(?:для\s+)?(?:его|ее|её|своего|своей)?\s*(?:владельца|хозяина|хозяйки)[\s,.:;\-—]*/i,
+  ];
+  for (const re of relayPatterns) {
+    if (re.test(body)) {
+      forOwner = true;
+      body = body.replace(re, '').trim();
+    }
+  }
+  body = body
+    .replace(/^(?:что|чтобы|чтоб|будто)\s+/i, '')
+    .replace(/^[\s,.:;\-—]+/, '')
+    .trim();
+
+  if (!body || body.length < 2) return null;
+  const formattedBody = body.charAt(0).toUpperCase() + body.slice(1);
+  return { target, messageBody: formattedBody, forOwner };
 }
 
 export function matchSmallTalkReply(

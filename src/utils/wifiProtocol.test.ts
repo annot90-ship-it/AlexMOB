@@ -17,8 +17,8 @@ import {
 } from './wifiProtocol';
 
 describe('wifiProtocol', () => {
-  it('sets version 0.20.33, non-ephemeral ports, and unlimited ALEXFILE framing', () => {
-    assert.equal(ALEX_APP_VERSION, '0.20.33');
+  it('sets version 0.20.34, non-ephemeral ports, and unlimited ALEXFILE framing', () => {
+    assert.equal(ALEX_APP_VERSION, '0.20.34');
     assert.equal(ALEX_WIFI_DEFAULT_PORT, 8089);
     assert.equal(ALEX_WIFI_FALLBACK_PORT, 21210);
     assert.equal(isWifiDirectIp('192.168.49.1'), true);

@@ -1,9 +1,10 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
 import {
   AlertTriangle,
   BellRing,
   BookOpen,
   Check,
+  ChevronDown,
   Mic,
   Play,
   Search,
@@ -112,6 +113,82 @@ const REFERENCE_SAMPLES = [
 const MAX_VOICE_SAMPLES = 8;
 const MAX_SAMPLE_MS = 4000;
 
+interface CollapsibleSettingsSectionProps {
+  id: string;
+  title: string;
+  icon?: ReactNode;
+  summary?: string;
+  headerRight?: ReactNode;
+  isOpen: boolean;
+  onToggle: () => void;
+  children: ReactNode;
+}
+
+function CollapsibleSettingsSection({
+  id,
+  title,
+  icon,
+  summary,
+  headerRight,
+  isOpen,
+  onToggle,
+  children,
+}: CollapsibleSettingsSectionProps) {
+  const panelId = `settings-section-${id}`;
+  return (
+    <section className="rounded-[2rem] border border-[#DCEBFF] bg-white shadow-[0_8px_28px_rgba(14,96,204,0.05)]">
+      <div className="flex items-center justify-between gap-3 px-5 py-4 sm:px-6 sm:py-5">
+        <button
+          type="button"
+          onClick={onToggle}
+          aria-expanded={isOpen}
+          aria-controls={panelId}
+          className="flex min-h-[44px] min-w-0 flex-1 items-center gap-3 text-left"
+        >
+          {icon && <span className="shrink-0">{icon}</span>}
+          <span className="min-w-0 flex-1">
+            <span className="block text-base font-bold text-[#0B2242]">
+              {title}
+            </span>
+            {summary && !isOpen && (
+              <span className="mt-0.5 block truncate text-xs text-[#6B85A6]">
+                {summary}
+              </span>
+            )}
+          </span>
+        </button>
+
+        <div className="flex shrink-0 items-center gap-2.5">
+          {headerRight}
+          <button
+            type="button"
+            onClick={onToggle}
+            aria-expanded={isOpen}
+            aria-controls={panelId}
+            aria-label={isOpen ? `Свернуть раздел «${title}»` : `Развернуть раздел «${title}»`}
+            className="flex h-10 w-10 items-center justify-center rounded-full bg-[#EAF3FF] text-[#0E7BFF] transition-colors hover:bg-[#D5E9FF]"
+          >
+            <ChevronDown
+              className={`h-5 w-5 transition-transform duration-200 ${
+                isOpen ? 'rotate-180' : ''
+              }`}
+            />
+          </button>
+        </div>
+      </div>
+
+      {isOpen && (
+        <div
+          id={panelId}
+          className="border-t border-[#E6F0FF] px-5 pt-4 pb-5 sm:px-6 sm:pb-6"
+        >
+          {children}
+        </div>
+      )}
+    </section>
+  );
+}
+
 export function SettingsView({
   devices,
   peers = [],
@@ -138,6 +215,10 @@ export function SettingsView({
   const [showSamples, setShowSamples] = useState(false);
   const [showCommandTraining, setShowCommandTraining] = useState(false);
   const [showFloatingPositioner, setShowFloatingPositioner] = useState(false);
+  const [openSections, setOpenSections] = useState<Record<string, boolean>>({});
+  const toggleSection = (sectionId: string) => {
+    setOpenSections((prev) => ({ ...prev, [sectionId]: !prev[sectionId] }));
+  };
   const [llmProgress, setLlmProgress] = useState<number | null>(null);
   const [llmStatus, setLlmStatus] = useState('Проверка локальной модели…');
   const [accessibilityEnabled, setAccessibilityEnabled] = useState(false);
@@ -577,11 +658,17 @@ export function SettingsView({
       </section>
 
       {/* 4 спокойных варианта голоса */}
-      <section className="rounded-[2rem] border border-[#DCEBFF] bg-white p-6 shadow-[0_8px_28px_rgba(14,96,204,0.05)]">
-        <h2 className="text-base font-bold text-[#0B2242]">
-          Голос помощника
-        </h2>
-        <p className="mt-1 text-xs leading-relaxed text-[#4A6B94]">
+      <CollapsibleSettingsSection
+        id="voice"
+        title="Голос помощника"
+        summary={
+          VOICE_PRESETS.find((p) => p.id === device.voice.presetId)?.label ??
+          'Подбор голоса, тон и громкость'
+        }
+        isOpen={Boolean(openSections.voice)}
+        onToggle={() => toggleSection('voice')}
+      >
+        <p className="text-xs leading-relaxed text-[#4A6B94]">
           {isNativeOfflineTtsReady()
             ? 'Активен встроенный офлайн-движок (sherpa-onnx): живые русские голоса Dmitri, Ruslan и Irina работают прямо из APK без интернета.'
             : 'В APK при автосборке вшиваются офлайн-голоса Dmitri, Ruslan и Irina (sherpa-onnx / Piper VITS) — на телефоне интернет не требуется. В браузерном предпросмотре временно звучит системный голос.'}
@@ -755,14 +842,21 @@ export function SettingsView({
             Прослушать ночной
           </button>
         </div>
-      </section>
+      </CollapsibleSettingsSection>
 
       {/* Понятные подписи режима работы */}
-      <section className="rounded-[2rem] border border-[#DCEBFF] bg-white p-6 shadow-[0_8px_28px_rgba(14,96,204,0.05)]">
-        <h2 className="text-base font-bold text-[#0B2242]">
-          Как помощник слушает
-        </h2>
-        <div className="mt-4 space-y-3">
+      <CollapsibleSettingsSection
+        id="listening"
+        title="Как помощник слушает"
+        summary={
+          settings.activationMode === 'auto'
+            ? 'Отзываться на имя помощника'
+            : 'Слушать только по нажатию кнопки'
+        }
+        isOpen={Boolean(openSections.listening)}
+        onToggle={() => toggleSection('listening')}
+      >
+        <div className="space-y-3">
           <label className="flex cursor-pointer items-start justify-between gap-4 rounded-2xl bg-[#F5F9FF] px-4 py-3.5">
             <div>
               <p className="text-sm font-bold text-[#0B2242]">
@@ -869,17 +963,20 @@ export function SettingsView({
             />
           </div>
         </div>
-      </section>
+      </CollapsibleSettingsSection>
 
       {/* Пересылка по Wi-Fi: неотвеченный таймер (по умолчанию) и экстренная команда SOS */}
-      <section className="rounded-[2rem] border border-[#DCEBFF] bg-white p-6 shadow-[0_8px_28px_rgba(14,96,204,0.05)]">
-        <div className="flex items-center gap-2">
-          <Wifi className="h-5 w-5 text-[#0E7BFF]" />
-          <h2 className="text-base font-bold text-[#0B2242]">
-            Пересылка по Wi-Fi: таймер и SOS
-          </h2>
-        </div>
-        <p className="mt-1 text-xs leading-relaxed text-[#4A6B94]">
+      <CollapsibleSettingsSection
+        id="wifi-forwarding"
+        title="Пересылка по Wi-Fi: таймер и SOS"
+        icon={<Wifi className="h-5 w-5 text-[#0E7BFF]" />}
+        summary={`Таймер: ${settings.timerForwardEnabled ? 'вкл' : 'выкл'} · SOS: ${
+          settings.sosEnabled !== false ? 'вкл' : 'выкл'
+        }`}
+        isOpen={Boolean(openSections['wifi-forwarding'])}
+        onToggle={() => toggleSection('wifi-forwarding')}
+      >
+        <p className="text-xs leading-relaxed text-[#4A6B94]">
           Выберите подключённых помощников из раздела «Чаты». Им можно автоматически
           перенаправлять неотвеченный таймер и экстренный сигнал SOS.
         </p>
@@ -942,8 +1039,24 @@ export function SettingsView({
               <option value={300}>5 минут (по умолчанию)</option>
             </select>
           </div>
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-white px-3 py-2 text-xs text-[#31527A]">
+            <span>Повторять напоминание каждые:</span>
+            <select
+              aria-label="Интервал повтора голосового напоминания"
+              value={settings.timerRepeatIntervalSec ?? 30}
+              onChange={(e) =>
+                onUpdateSettings({ timerRepeatIntervalSec: Number(e.target.value) })
+              }
+              className="rounded-lg border border-[#C9E0FF] bg-[#F5F9FF] px-2.5 py-1.5 font-semibold text-[#0B2242] focus:border-[#0E7BFF] focus:outline-none"
+            >
+              <option value={15}>15 секунд</option>
+              <option value={30}>30 секунд (по умолчанию)</option>
+              <option value={60}>1 минута</option>
+              <option value={120}>2 минуты</option>
+            </select>
+          </div>
           <p className="text-[11px] leading-relaxed text-[#4A6B94]">
-            Повтор каждые 30 секунд прекращается по окончании выбранного времени. Настройка ожидания ответа выше управляет только пересылкой помощнику.
+            Голос будет повторяться с выбранным интервалом в течение указанной продолжительности. Настройка ожидания ответа выше управляет только пересылкой помощнику.
           </p>
 
           {peers.length === 0 ? (
@@ -1066,17 +1179,18 @@ export function SettingsView({
             </div>
           )}
         </div>
-      </section>
+      </CollapsibleSettingsSection>
 
       {/* Выбор реально установленного VPN-приложения */}
-      <section className="rounded-[2rem] border border-[#DCEBFF] bg-white p-6 shadow-[0_8px_28px_rgba(14,96,204,0.05)]">
-        <div className="flex items-center gap-2">
-          <Shield className="h-5 w-5 text-[#0E7BFF]" />
-          <h2 className="text-base font-bold text-[#0B2242]">
-            Разрешённый VPN
-          </h2>
-        </div>
-        <p className="mt-1 text-xs leading-relaxed text-[#4A6B94]">
+      <CollapsibleSettingsSection
+        id="vpn"
+        title="Разрешённый VPN"
+        icon={<Shield className="h-5 w-5 text-[#0E7BFF]" />}
+        summary={selectedAppLabel || 'Не выбрано'}
+        isOpen={Boolean(openSections.vpn)}
+        onToggle={() => toggleSection('vpn')}
+      >
+        <p className="text-xs leading-relaxed text-[#4A6B94]">
           {nativeAppsAvailable
             ? 'Нажмите «Выбрать VPN», чтобы открыть список реально установленных программ на этом телефоне.'
             : 'В браузере список программ телефона недоступен — реальный список откроется в установленном Android APK.'}
@@ -1106,12 +1220,16 @@ export function SettingsView({
             )}
           </div>
         </div>
-      </section>
+      </CollapsibleSettingsSection>
 
-
-      <section className="rounded-[2rem] border border-[#DCEBFF] bg-white p-6 shadow-[0_8px_28px_rgba(14,96,204,0.05)]">
-        <h2 className="text-base font-bold text-[#0B2242]">Локальная модель Qwen</h2>
-        <p className="mt-1 text-xs leading-relaxed text-[#4A6B94]">Файл около 398 МБ сохраняется во внутреннюю память приложения. Java проверяет SHA-256 и записывает файл чанками 64 КБ; WebView не загружает файл в память.</p>
+      <CollapsibleSettingsSection
+        id="qwen-model"
+        title="Локальная модель Qwen"
+        summary={llmStatus}
+        isOpen={Boolean(openSections['qwen-model'])}
+        onToggle={() => toggleSection('qwen-model')}
+      >
+        <p className="text-xs leading-relaxed text-[#4A6B94]">Файл около 398 МБ сохраняется во внутреннюю память приложения. Java проверяет SHA-256 и записывает файл чанками 64 КБ; WebView не загружает файл в память.</p>
         <p className="mt-3 text-sm font-semibold text-[#0B2242]">{llmStatus}</p>
         {llmProgress !== null && <div className="mt-2"><div className="h-2 overflow-hidden rounded-full bg-[#E6F1FF]"><div className="h-full rounded-full bg-[#0E7BFF]" style={{ width: `${llmProgress}%` }} /></div><p className="mt-1 text-right text-xs text-[#4A6B94]">{llmProgress}%</p></div>}
         <label className="mt-4 block text-xs font-semibold text-[#4A6B94]">SHA-256 контрольная сумма</label>
@@ -1133,13 +1251,16 @@ export function SettingsView({
           }} className="min-h-[44px] rounded-xl border border-[#C9E0FF] bg-white px-4 text-sm font-semibold text-[#4A6B94]">Выгрузить из ОЗУ</button>
         </div>
         <p className="mt-2 text-[11px] leading-relaxed text-[#6B85A6]">При импорте с другого телефона выберите файл .gguf и укажите его SHA-256. Для загрузки используется файл Q4_K_M из репозитория bartowski.</p>
-      </section>
+      </CollapsibleSettingsSection>
 
-      <section className="rounded-[2rem] border border-[#DCEBFF] bg-white p-6 shadow-[0_8px_28px_rgba(14,96,204,0.05)]">
-        <h2 className="text-base font-bold text-[#0B2242]">
-          Голос поверх TikTok и других приложений
-        </h2>
-        <p className="mt-1.5 text-xs leading-relaxed text-[#4A6B94]">
+      <CollapsibleSettingsSection
+        id="accessibility"
+        title="Голос поверх TikTok и других приложений"
+        summary={accessibilityEnabled ? 'Служба включена' : 'Служба выключена'}
+        isOpen={Boolean(openSections.accessibility)}
+        onToggle={() => toggleSection('accessibility')}
+      >
+        <p className="text-xs leading-relaxed text-[#4A6B94]">
           {accessibilityEnabled
             ? 'Служба включена! Когда вы выходите из Алекса в TikTok или другую программу, сбоку экрана появляется маленькая синяя кнопка микрофона. Нажмите на неё один раз и говорите: «пролистни», «назад», «нажми настройки», «домой» или «открой телеграм».'
             : 'Чтобы листать TikTok и нажимать кнопки голосом прямо поверх других программ, один раз включите службу «Алекс — управление экраном». После этого сбоку экрана появится удобная синяя кнопка микрофона.'}
@@ -1174,19 +1295,15 @@ export function SettingsView({
             В браузере служба недоступна — она включается в установленном Android APK (версия {ALEX_APP_VERSION}).
           </p>
         )}
-      </section>
+      </CollapsibleSettingsSection>
 
       {/* Отдельный раздел: Настройки синей плавающей кнопки микрофона */}
-      <section className="rounded-[2rem] border border-[#DCEBFF] bg-white p-6 shadow-[0_8px_28px_rgba(14,96,204,0.05)]">
-        <div className="flex flex-wrap items-start justify-between gap-3">
-          <div className="min-w-0 flex-1">
-            <h2 className="text-base font-bold text-[#0B2242]">
-              Синяя плавающая кнопка микрофона
-            </h2>
-            <p className="mt-1 text-xs leading-relaxed text-[#4A6B94]">
-              Точное место на экране без прилипания к краю, прозрачность в покое и таймер ухода в прозрачность. Теперь кнопка не отключается сама при паузе прослушки или сворачивании окна.
-            </p>
-          </div>
+      <CollapsibleSettingsSection
+        id="floating-mic"
+        title="Синяя плавающая кнопка микрофона"
+        isOpen={Boolean(openSections['floating-mic'])}
+        onToggle={() => toggleSection('floating-mic')}
+        headerRight={
           <ToggleSwitch
             size="lg"
             checked={floatingMicOn}
@@ -1199,7 +1316,11 @@ export function SettingsView({
               onUpdateSettings({ floatingButton: next });
             }}
           />
-        </div>
+        }
+      >
+        <p className="text-xs leading-relaxed text-[#4A6B94]">
+          Точное место на экране без прилипания к краю, прозрачность в покое и таймер ухода в прозрачность. Теперь кнопка не отключается сама при паузе прослушки или сворачивании окна.
+        </p>
 
         <div className="mt-4 space-y-4">
           {/* Положение на экране */}
@@ -1291,13 +1412,15 @@ export function SettingsView({
             </div>
           </div>
         </div>
-      </section>
+      </CollapsibleSettingsSection>
 
-      <section className="rounded-[2rem] border border-[#DCEBFF] bg-white p-6 shadow-[0_8px_28px_rgba(14,96,204,0.05)]">
-        <h2 className="text-base font-bold text-[#0B2242]">
-          Фоновый отклик на имя (и на зарядке)
-        </h2>
-        <p className="mt-1.5 text-xs leading-relaxed text-[#4A6B94]">
+      <CollapsibleSettingsSection
+        id="background-wake"
+        title="Фоновый отклик на имя (и на зарядке)"
+        isOpen={Boolean(openSections['background-wake'])}
+        onToggle={() => toggleSection('background-wake')}
+      >
+        <p className="text-xs leading-relaxed text-[#4A6B94]">
           {wakeRunning
             ? `Служба работает в фоне и ждёт имя «${device.assistantName || 'Алекс'}». В шторке уведомлений есть кнопка «Пауза». Также можно сказать голосом «останови модель» или «прекрати работу».`
             : `Когда включён режим «По имени помощника», Алекс держит фоновую службу и слушает имя «${device.assistantName || 'Алекс'}» даже при заблокированном экране и на зарядке.`}
@@ -1383,55 +1506,55 @@ export function SettingsView({
         <p className="mt-2.5 text-[11px] leading-relaxed text-[#6B85A6]">
           Честное замечание: используется системное распознавание речи Android в цикле (не аппаратный чип «Окей, Google»). На Xiaomi / MIUI 12.5 для работы при заблокированном экране включите для Алекса «Автозапуск» и «Без ограничений» в контроле активности. Записанные выше образцы вашего голоса пока сохраняются локально для будущей персональной модели пробуждения.
         </p>
-      </section>
+      </CollapsibleSettingsSection>
 
       {/* Отдельный раздел: Команды и обучение (проводник папок + микрофон на каждой команде) */}
-      <section className="rounded-[2rem] border border-[#DCEBFF] bg-white p-6 shadow-[0_8px_28px_rgba(14,96,204,0.05)]">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="min-w-0 flex-1">
-            <h2 className="text-base font-bold text-[#0B2242]">
-              Команды и обучение
-            </h2>
-            <p className="mt-1 text-xs leading-relaxed text-[#5B779B]">
-              Удобный проводник по папкам TikTok, YouTube, система и справка. Можно посмотреть все фразы и добавить свои — клавиатурой или микрофоном.
-            </p>
-          </div>
+      <CollapsibleSettingsSection
+        id="commands-training"
+        title="Команды и обучение"
+        isOpen={Boolean(openSections['commands-training'])}
+        onToggle={() => toggleSection('commands-training')}
+        headerRight={
           <button
             type="button"
             onClick={() => setShowCommandTraining(true)}
-            className="inline-flex min-h-[44px] shrink-0 items-center gap-2 rounded-2xl bg-[#0E7BFF] px-4 text-sm font-semibold text-white shadow-xs transition-colors hover:bg-[#0066E6]"
+            className="inline-flex min-h-[40px] shrink-0 items-center gap-1.5 rounded-2xl bg-[#0E7BFF] px-3.5 text-xs font-semibold text-white shadow-xs transition-colors hover:bg-[#0066E6]"
           >
             <BookOpen className="h-4 w-4" />
             Открыть{customCommandPhrases.length > 0 ? ` (${customCommandPhrases.length})` : ''}
           </button>
-        </div>
-      </section>
+        }
+      >
+        <p className="text-xs leading-relaxed text-[#5B779B]">
+          Удобный проводник по папкам TikTok, YouTube, система и справка. Можно посмотреть все фразы и добавить свои — клавиатурой или микрофоном.
+        </p>
+      </CollapsibleSettingsSection>
 
       {/* Отдельный раздел: Библиотека знаний, обучение и кнопка «Передать библиотеку» */}
       <KnowledgeLibrarySection onEntriesChanged={onKnowledgeChanged} />
 
       {/* Образцы внешнего вида + сброс */}
-      <section className="rounded-[2rem] border border-[#DCEBFF] bg-white p-6 shadow-[0_8px_28px_rgba(14,96,204,0.05)]">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <h2 className="text-base font-bold text-[#0B2242]">
-            Образцы внешнего вида и данные
-          </h2>
-          <div className="flex gap-2">
-            <button
-              type="button"
-              onClick={() => setShowSamples((v) => !v)}
-              className="min-h-[40px] rounded-2xl bg-[#EEF5FF] px-4 text-xs font-semibold text-[#0E7BFF] hover:bg-[#DCEBFF]"
-            >
-              {showSamples ? 'Скрыть образцы' : 'Показать образцы'}
-            </button>
-            <button
-              type="button"
-              onClick={onResetAllData}
-              className="min-h-[40px] rounded-2xl border border-[#FECACA] bg-[#FEF2F2] px-4 text-xs font-semibold text-[#B91C1C]"
-            >
-              Сбросить данные
-            </button>
-          </div>
+      <CollapsibleSettingsSection
+        id="samples-data"
+        title="Образцы внешнего вида и данные"
+        isOpen={Boolean(openSections['samples-data'])}
+        onToggle={() => toggleSection('samples-data')}
+      >
+        <div className="flex flex-wrap gap-2">
+          <button
+            type="button"
+            onClick={() => setShowSamples((v) => !v)}
+            className="min-h-[40px] rounded-2xl bg-[#EEF5FF] px-4 text-xs font-semibold text-[#0E7BFF] hover:bg-[#DCEBFF]"
+          >
+            {showSamples ? 'Скрыть образцы' : 'Показать образцы'}
+          </button>
+          <button
+            type="button"
+            onClick={onResetAllData}
+            className="min-h-[40px] rounded-2xl border border-[#FECACA] bg-[#FEF2F2] px-4 text-xs font-semibold text-[#B91C1C]"
+          >
+            Сбросить данные
+          </button>
         </div>
 
         {showSamples && (
@@ -1454,14 +1577,16 @@ export function SettingsView({
             ))}
           </div>
         )}
-      </section>
+      </CollapsibleSettingsSection>
 
       {/* Диагностика — последний пункт настроек */}
-      <section className="rounded-[2rem] border border-[#DCEBFF] bg-white p-6 shadow-[0_8px_28px_rgba(14,96,204,0.05)]">
-        <h2 className="text-base font-bold text-[#0B2242]">
-          Диагностика и журналы
-        </h2>
-        <p className="mt-1 text-xs leading-relaxed text-[#4A6B94]">
+      <CollapsibleSettingsSection
+        id="diagnostics"
+        title="Диагностика и журналы"
+        isOpen={Boolean(openSections.diagnostics)}
+        onToggle={() => toggleSection('diagnostics')}
+      >
+        <p className="text-xs leading-relaxed text-[#4A6B94]">
           Сохраняет сведения об Android и версии приложения, разрешениях, фоновой службе,
           доступности распознавания речи, состоянии сети и диагностические ошибки AlexMOB.
           Текст разговоров и аудиозаписи в файл не добавляются.
@@ -1490,7 +1615,7 @@ export function SettingsView({
           Журнал формируется на телефоне. Перед отправкой можно проверить файл.
           Не публикуй его в открытом репозитории: он предназначен для личной передачи в чат.
         </p>
-      </section>
+      </CollapsibleSettingsSection>
 
       <p className="pb-2 text-center text-xs font-medium text-[#6B85A6]">
         Алекс · версия {ALEX_APP_VERSION}

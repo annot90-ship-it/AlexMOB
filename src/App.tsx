@@ -125,6 +125,8 @@ import {
   findInstalledAppByQuery,
   findOfflineGuide,
   findTargetDevice,
+  formatPoliteMessage,
+  formatRussianDuration,
   isExplicitGuideRequest,
   isUnmatchedPhoneControlCommand,
   matchSmallTalkReply,
@@ -133,6 +135,7 @@ import {
   parseCloseAndOpenAppCommand,
   parseOpenAppCommand,
   parseOpenOwnChatCommand,
+  parsePeerMessageCommand,
   parsePowerCommand,
   parseReadChatCommand,
   parseScreenClickCommand,
@@ -682,20 +685,26 @@ export function App() {
       state.settings.listeningEnabled &&
       state.settings.micEnabled;
     const chargingOnly = isNativeWakeChargingOnly();
+    const effectiveWakeVolume = state.settings.nightMode
+      ? activeDevice.voice.nightFirstVolume
+      : activeDevice.voice.dayVolume;
     configureNativeWake(
       shouldListenWake,
       activeDevice.assistantName.trim() || 'Алекс',
       chargingOnly,
       activeDevice.voice.presetId,
-      0.9,
+      effectiveWakeVolume,
       state.settings.wakeSensitivity
     );
   }, [
     state.settings.activationMode,
     state.settings.listeningEnabled,
     state.settings.micEnabled,
+    state.settings.nightMode,
     activeDevice.assistantName,
     activeDevice.voice.presetId,
+    activeDevice.voice.nightFirstVolume,
+    activeDevice.voice.dayVolume,
     state.settings.wakeSensitivity,
   ]);
 
@@ -2245,13 +2254,17 @@ export function App() {
       politeness: PolitenessLevel,
       attachment?: MediaAttachment,
       explicitKind?: ChatMessage['kind'],
-      rawBlob?: Blob
+      rawBlob?: Blob,
+      spokenOverride?: string
     ) => {
       const target = state.peers.find((d) => d.id === toDeviceId);
       if (!target || !target.allowed) return;
 
       const cleanRawText = rawText.trim();
-      const spokenText = explicitKind === 'voice_note' ? 'Голосовое сообщение' : cleanRawText;
+      const spokenText =
+        explicitKind === 'voice_note'
+          ? 'Голосовое сообщение'
+          : (spokenOverride?.trim() || cleanRawText);
 
       const kind: ChatMessage['kind'] =
         explicitKind ??
@@ -3562,46 +3575,29 @@ export function App() {
         }
       }
 
-      // Передача сообщения в чат
-      if (
-        lower.startsWith('передай') ||
-        lower.startsWith('скажи') ||
-        lower.startsWith('напиши') ||
-        lower.startsWith('отправь')
-      ) {
-        const target = findTargetDevice(cleaned, state.peers, activeDevice.id);
-        if (target) {
-          let messageBody = cleaned.replace(
-            /^(передай|скажи|напиши|отправь)\s+(?:для\s+)?/i,
-            ''
-          );
-          const nameCandidates = [
-            target.ownerName.trim(),
-            target.assistantName.trim(),
-            target.ownerGreeting.trim(),
-          ]
-            .filter((n) => n.length >= 2)
-            .sort((a, b) => b.length - a.length);
-          let strippedName = false;
-          for (const candidate of nameCandidates) {
-            const escaped = candidate.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-            const nameRegex = new RegExp(`^${escaped}[\\s,:-]*`, 'i');
-            if (nameRegex.test(messageBody)) {
-              messageBody = messageBody.replace(nameRegex, '');
-              strippedName = true;
-              break;
-            }
-          }
-          if (!strippedName) {
-            messageBody = messageBody.replace(/^\S+[\s,:-]*/, '');
-          }
-          messageBody = messageBody.trim();
-          if (messageBody) {
-            handleSendMessage(target.id, messageBody, state.settings.politenessDefault);
-            setActiveTab('chat');
-            return;
-          }
-        }
+      // Передача сообщения в чат другому помощнику (понимает падежи имён и фразы «чтобы он своему владельцу сказал»)
+      const peerMsgCmd = parsePeerMessageCommand(cleaned, state.peers, activeDevice.id);
+      if (peerMsgCmd) {
+        const { target, messageBody } = peerMsgCmd;
+        const ownerSpoken = formatPoliteMessage(
+          activeDevice,
+          target,
+          messageBody,
+          state.settings.politenessDefault
+        );
+        handleSendMessage(
+          target.id,
+          messageBody,
+          state.settings.politenessDefault,
+          undefined,
+          undefined,
+          undefined,
+          ownerSpoken
+        );
+        setActiveTab('chat');
+        const targetLabel = target.ownerName.trim() || target.assistantName;
+        reply(`Передал для ${targetLabel}: «${messageBody}».`);
+        return;
       }
 
       // Экстренная команда SOS: сразу шлём тревогу выбранным помощникам и не выключаем микрофон 60 сек
@@ -3624,6 +3620,8 @@ export function App() {
           : [];
         const delaySec = state.settings.timerForwardDelaySec ?? 300;
         const ringDurationSec = state.settings.timerRingDurationSec ?? 300;
+        const repeatIntervalSec = state.settings.timerRepeatIntervalSec ?? 30;
+        const durationLabel = formatRussianDuration(parsedTimer.durationSec);
         const timer: TimerItem = {
           id: `timer-${Date.now()}`,
           label: parsedTimer.label,
@@ -3631,10 +3629,10 @@ export function App() {
           remainingSec: parsedTimer.durationSec,
           status: 'running',
           repeatStep: 0,
-          repeatIntervalSec: 30,
+          repeatIntervalSec,
           ringDurationSec,
           forwardDelaySec: delaySec,
-          nextRepeatInSec: 30,
+          nextRepeatInSec: repeatIntervalSec,
           createdAt: Date.now(),
           ...(parsedTimer.fallbackTargetName
             ? {
@@ -3655,19 +3653,19 @@ export function App() {
         if (parsedTimer.fallbackTargetName) {
           reply(
             matchedFallbackPeer
-              ? `Поставил напоминание через ${parsedTimer.durationSec} сек: ${parsedTimer.label}. Если не откликнетесь за ${Math.round(delaySec / 60)} мин, отправлю срочный таймер помощнику «${
+              ? `Поставил таймер на ${durationLabel}: ${parsedTimer.label}. Если не откликнетесь за ${formatRussianDuration(delaySec)}, отправлю срочный таймер помощнику «${
                   matchedFallbackPeer.ownerName ||
                   matchedFallbackPeer.assistantName ||
                   parsedTimer.fallbackTargetName
                 }».`
-              : `Поставил напоминание через ${parsedTimer.durationSec} сек: ${parsedTimer.label}. Внимание: контакт «${parsedTimer.fallbackTargetName}» пока не добавлен в список устройств по домашнему Wi-Fi.`
+              : `Поставил таймер на ${durationLabel}: ${parsedTimer.label}. Внимание: контакт «${parsedTimer.fallbackTargetName}» пока не добавлен в список устройств по домашнему Wi-Fi.`
           );
         } else if (defaultForwardIds.length > 0) {
           reply(
-            `Поставил таймер: ${parsedTimer.label}. Если не откликнетесь за ${Math.round(delaySec / 60)} мин, перешлю его помощникам по умолчанию.`
+            `Поставил таймер на ${durationLabel}: ${parsedTimer.label}. Если не откликнетесь за ${formatRussianDuration(delaySec)}, перешлю его помощникам по умолчанию.`
           );
         } else {
-          reply(`Поставил таймер: ${parsedTimer.label}. Озвучу голосом.`);
+          reply(`Поставил таймер на ${durationLabel}: ${parsedTimer.label}. Озвучу голосом.`);
         }
         return;
       }
@@ -4141,6 +4139,7 @@ export function App() {
       state.settings.timerForwardPeerIds,
       state.settings.timerForwardDelaySec,
       state.settings.timerRingDurationSec,
+      state.settings.timerRepeatIntervalSec,
       state.timers,
       state.peers,
       state.messages,
