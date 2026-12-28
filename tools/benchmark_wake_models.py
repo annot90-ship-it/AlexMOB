@@ -146,8 +146,12 @@ def detect_kws(spotter, audio: np.ndarray):
             break
     return detected, time.perf_counter() - start
 
-def vad_segments(vad_path: Path, audio: np.ndarray):
+def make_vad_session(vad_path: Path):
+    start = time.perf_counter()
     session = ort.InferenceSession(str(vad_path), providers=["CPUExecutionProvider"])
+    return session, time.perf_counter() - start
+
+def vad_segments(session, audio: np.ndarray):
     state_info = next((x for x in session.get_inputs() if x.name == "state"), None)
     shape = state_info.shape if state_info else [2, 1, 128]
     state = np.zeros([int(v) if isinstance(v, int) else 1 for v in shape], dtype=np.float32)
@@ -226,6 +230,7 @@ def main():
     recognizer = make_asr(asr_dir, a.threads)
     asr_init = time.perf_counter() - t0
     asr_rss = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+    vad_session, vad_init = make_vad_session(vad)
 
     rows, counts = [], defaultdict(lambda: dict(TP=0, FN=0, FP=0, TN=0))
     for item in records:
@@ -233,7 +238,9 @@ def main():
         if rate != 16000 or audio.ndim != 1:
             raise ValueError(f"Expected mono 16 kHz benchmark file: {item['path']}")
         kws_hit, kws_time = detect_kws(spotter, audio)
-        segments = vad_segments(vad, audio) or [audio]
+        vad_start = time.perf_counter()
+        segments = vad_segments(vad_session, audio) or [audio]
+        vad_time = time.perf_counter() - vad_start
         transcript, asr_time = transcribe(recognizer, segments)
         asr_hit = has_name(transcript)
         expected = item["label"] == "positive"
@@ -242,9 +249,11 @@ def main():
         row.update(file=str(item["path"]), kws_detected=kws_hit, asr_detected=asr_hit,
                    asr_text=transcript, vad_segments=len(segments),
                    duration_seconds=round(duration, 3),
-                   kws_seconds=round(kws_time, 4), asr_seconds=round(asr_time, 4),
+                   kws_seconds=round(kws_time, 4), vad_seconds=round(vad_time, 4),
+                   asr_seconds=round(asr_time, 4),
                    kws_rtf=round(kws_time / max(duration, 1e-9), 4),
-                   asr_rtf=round(asr_time / max(duration, 1e-9), 4))
+                   asr_rtf=round(asr_time / max(duration, 1e-9), 4),
+                   vad_asr_rtf=round((vad_time + asr_time) / max(duration, 1e-9), 4))
         rows.append(row)
         for model, hit in (("kws", kws_hit), ("vad_asr", asr_hit)):
             key = f"{item['source']}/{item['group']}/{model}"
