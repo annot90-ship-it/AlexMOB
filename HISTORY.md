@@ -7,8 +7,13 @@
 - Отчёт содержит TP/FN/FP/TN, recall, false-positive rate, per-file CSV, RTF, время обработки, инициализацию, RSS процесса и размеры файлов моделей. GitHub Actions x86 показатели не являются показателями Redmi Note 8T.
 - Важно: sherpa-onnx документирует GigaSpeech KWS как English-only. Русский на этой модели — out-of-domain стресс-тест, не подтверждение поддержки русского. Русский Zipformer тестируется как VAD+ASR.
 - Android исходники, APK workflow, package.json и версия 0.20.33 не менялись. Эталон и резервные ветки не затрагивались.
-- Статус: стенд добавлен, Actions ещё не запускался; метрики и совместимость API пока не подтверждены. Реальные записи пользователя ещё не предоставлены.
-- Следующий шаг: запустить workflow, скачать artifact alexmob-wake-model-benchmark, проверить отчёт и логи. Затем добавить WAV в две папки и повторить запуск. Приложение не менять до анализа.
+- Первый полный прогон: Actions run 52288703566, commit 256a3c35419fc12922ea632ca8edfb14332d8dd7, завершён success. Artifact alexmob-wake-model-benchmark (artifact ID 18047995735).
+- На 45 Piper WAV: VAD+ASR — 11 TP / 4 FN / 0 FP / 30 TN (recall 73.3%, FPR 0% только на этой синтетической выборке). По голосам: dmitri 2/5 TP, ruslan 4/5, irina 5/5. KWS — 1 TP / 14 FN / 0 FP / 30 TN; модель English-only, русский тест out-of-domain.
+- Инициализация на x86_64 runner: KWS 0.398 с; ASR 0.774 с. ru_maxrss процесса после KWS 204840 KiB, после ASR 273832 KiB; это пиковая память всего процесса на runner, не отдельная память модели и не показатели телефона.
+- Выбранные файлы ASR: encoder.int8.onnx 25,090,964 B, decoder.onnx 2,093,080 B, joiner.int8.onnx 259,572 B; Silero VAD 643,854 B. KWS INT8 encoder 4,807,159 B, decoder 277,985 B, joiner 163,380 B. Полные размеры всех файлов записаны в JSON artifact.
+- CI исправления по фактическим логам: удалён setup-python cache=pip без requirements/pyproject; Silero VAD адаптирован к фактическим входам x/h/c (с сохранением совместимости input/state); KWS result API приведён к строковому результату и добавлены tail padding/input_finished.
+- Реальные записи пользователя и открытый русский датасет в первом прогоне отсутствовали. Синтетические метрики не являются оценкой реальной точности.
+- Следующий шаг: в workflow_dispatch передать real_samples_zip_url — HTTPS ZIP с positive/*.wav и negative/*.wav, формат PCM16 mono 16 кГц; затем сравнить human metrics отдельно. Не загружать личные голосовые записи в публичные папки репозитория. Приложение не менять до анализа.
 - Изменённые файлы: tools/benchmark_wake_models.py, .github/workflows/benchmark-wake-models.yml, tools/wake_word_samples/real/positive/.gitkeep, tools/wake_word_samples/real/negative/.gitkeep, HISTORY.md, AI_PROMPT.md.
 
 ## Версия 0.20.33 — исправление повторных сигналов в follow-up wake-listener (2026-12-28)
