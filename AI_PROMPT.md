@@ -25,7 +25,7 @@
 
 ### Дальнейшие шаги
 1. Запустить Actions workflow «Benchmark Russian wake-word models (isolated)».
-2. Первый полный CI run 52288703566 подтвердил установку зависимостей, загрузку моделей, Piper synthesis, KWS, Silero VAD и Zipformer inference. Follow-up run 52288947597 проверяет workflow с новым real_samples_zip_url input; проверить его итог.
+2. CI run 52288703566 подтвердил загрузку моделей и работу Piper/KWS/VAD/ASR. Follow-up run 52288947597 после добавления real_samples_zip_url завершился success. ZIP не передавался, поэтому условная ветка download/extract пользовательских WAV ещё не тестировалась.
 3. Скачать artifact alexmob-wake-model-benchmark; изучить benchmark_report.json и sample_results.csv.
 4. Повторить запуск с реальными WAV и оценивать human метрики отдельно от Piper.
 5. При ошибке исправлять только benchmark script/workflow. Не менять app source без нового отдельного разрешения.
@@ -33,7 +33,7 @@
 
 ### Состояние
 - Добавлены отдельный script/workflow и две папки для пользовательских WAV.
-- Полный CI run 52288703566 завершился success, artifact ID 18047995735. 45 Piper samples: VAD+ASR 11 TP / 4 FN / 0 FP / 30 TN (73.3% recall); KWS 1 TP / 14 FN / 0 FP / 30 TN. Human samples отсутствовали, поэтому реальная точность не оценена.
+- CI run 52288703566 завершился success, artifact ID 18047995735; follow-up run 52288947597 после изменения workflow input также success, artifact ID 18046583143. 45 Piper samples: VAD+ASR 11 TP / 4 FN / 0 FP / 30 TN (73.3% recall); KWS 1 TP / 14 FN / 0 FP / 30 TN. Human samples отсутствовали, поэтому реальная точность не оценена.
 - Инициализация x86_64: KWS 0.398 s, ASR 0.774 s; процесс peak RSS 204840 KiB / 273832 KiB соответственно. Не трактовать как размер модели или Redmi measurements.
 - Исправлены реальные CI ошибки: setup-python pip cache без dependency manifest; несовпадение Silero ONNX inputs (реальный signature x/h/c); sherpa KWS get_result string API. Следующий run после добавления real_samples_zip_url проверяет workflow input для пользовательского ZIP.
 - Android исходники и версия приложения 0.20.33 должны оставаться неизменными.
