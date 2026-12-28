@@ -151,20 +151,38 @@ def make_vad_session(vad_path: Path):
     return session, time.perf_counter() - start
 
 def vad_segments(session, audio: np.ndarray):
-    state_info = next((x for x in session.get_inputs() if x.name == "state"), None)
-    shape = state_info.shape if state_info else [2, 1, 128]
-    state = np.zeros([int(v) if isinstance(v, int) else 1 for v in shape], dtype=np.float32)
-    names = {x.name for x in session.get_inputs()}
+    inputs = {item.name: item for item in session.get_inputs()}
+    outputs = [item.name for item in session.get_outputs()]
+    recurrent = {}
+    for name in ("state", "h", "c"):
+        if name in inputs:
+            shape = inputs[name].shape
+            recurrent[name] = np.zeros(
+                [int(value) if isinstance(value, int) else 1 for value in shape],
+                dtype=np.float32,
+            )
     voiced = []
     for offset in range(0, len(audio) - 511, 512):
         frame = audio[offset:offset + 512].astype(np.float32, copy=False)
-        feed = {"input": frame.reshape(1, -1), "state": state}
-        if "sr" in names:
+        feed = {}
+        for name in ("input", "x"):
+            if name in inputs:
+                feed[name] = frame.reshape(1, -1)
+        feed.update(recurrent)
+        if "sr" in inputs:
             feed["sr"] = np.asarray(16000, dtype=np.int64)
-        output = session.run(None, feed)
-        voiced.append(float(np.asarray(output[0]).reshape(-1)[0]) >= 0.5)
-        if len(output) > 1:
-            state = output[1]
+        result = session.run(None, feed)
+        output_map = dict(zip(outputs, result))
+        voiced.append(float(np.asarray(result[0]).reshape(-1)[0]) >= 0.5)
+        if "state" in recurrent:
+            state_output = next((value for name, value in output_map.items()
+                                 if name.lower().startswith("staten")), None)
+            if state_output is not None:
+                recurrent["state"] = state_output
+        if "h" in recurrent and "hn" in output_map:
+            recurrent["h"] = output_map["hn"]
+        if "c" in recurrent and "cn" in output_map:
+            recurrent["c"] = output_map["cn"]
     segments, begin = [], None
     for i, active in enumerate(voiced + [False]):
         if active and begin is None:
