@@ -77,19 +77,23 @@ public final class AlexWakeWordService extends Service {
     private static final int NOTIFICATION_ID = 4208;
     private static final int LOCK_ALERT_NOTIFICATION_ID = 4209;
     private static final long PENDING_UNLOCK_TTL_MS = 90_000L;
-    private static final long RESTART_NORMAL_MS = 500L;
+    private static final long RESTART_NORMAL_MS = 2000L;
     private static final long RESTART_BUSY_MS = 1600L;
     private static final long RESTART_ERROR_MS = 2600L;
     private static final long YIELD_CHECK_MS = 1200L;
     private static final long FOLLOW_UP_WINDOW_MS = 30_000L;
     private static final long FOLLOW_UP_RESTART_MS = 90L;
     private static final long TTS_SAFETY_MS = 15000L;
-    private static final long POST_TTS_COOLDOWN_MS = 80L;
+    private static final long POST_TTS_COOLDOWN_MS = 900L;
+    private static final long COMMAND_PROCESSING_SAFETY_MS = 120_000L;
+    private static final long COMMAND_PROCESSING_RESTART_MS = 1000L;
+    private static final long REFRESH_DEBOUNCE_MS = 1200L;
     private static final long APP_LAUNCH_REDUCED_LOAD_MS = 15_000L;
     private static final long APP_LAUNCH_RESTART_DELAY_MS = 1_800L;
 
     private static volatile boolean running = false;
     private static volatile long reducedLoadUntilMs = 0L;
+    private static long lastRefreshRequestAtMs = 0L;
 
     private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private SpeechRecognizer recognizer;
@@ -105,6 +109,7 @@ public final class AlexWakeWordService extends Service {
     private boolean ttsInitializing = false;
     private Runnable pendingTtsReadyCallback;
     private volatile boolean awaitingTts = false;
+    private volatile boolean commandProcessing = false;
     private long followUpUntilMs = 0L;
     private String pendingUnlockCommand = null;
     private long pendingUnlockUntilMs = 0L;
@@ -115,6 +120,16 @@ public final class AlexWakeWordService extends Service {
     private long recognizerSessionSequence = 0L;
 
     private final Runnable restartRunnable = this::ensureListeningLoop;
+    private final Runnable commandProcessingTimeoutRunnable = () -> {
+        if (!commandProcessing) return;
+        commandProcessing = false;
+        AlexDiagnosticsLog.record(this, "wake.command_processing_timeout", "");
+        if (running && isEnabled(this) && !awaitingTts
+                && !AlexNativeTtsBridge.isAnySpeaking()
+                && !AlexNativeSpeechBridge.isForegroundListening()) {
+            scheduleRestart(COMMAND_PROCESSING_RESTART_MS);
+        }
+    };
 
     private final BroadcastReceiver powerReceiver = new BroadcastReceiver() {
         @Override
@@ -224,14 +239,46 @@ public final class AlexWakeWordService extends Service {
         }
     }
 
-    public static void refreshServiceCompat(Context context) {
-        if (!running) return;
+    public static synchronized void refreshServiceCompat(Context context) {
+        if (!running || context == null) return;
+        long now = System.currentTimeMillis();
+        long elapsed = now - lastRefreshRequestAtMs;
+        if (lastRefreshRequestAtMs > 0L && elapsed < REFRESH_DEBOUNCE_MS) {
+            AlexDiagnosticsLog.record(context, "wake.refresh_ignored_duplicate", "elapsedMs=" + elapsed);
+            return;
+        }
+        lastRefreshRequestAtMs = now;
         try {
             Intent intent = new Intent(context, AlexWakeWordService.class);
             intent.setAction(ACTION_REFRESH);
             context.startService(intent);
         } catch (Throwable t) {
             appendWakeLog(context, "", "Android отклонил обновление фоновой службы: " + t.getClass().getSimpleName(), "wake");
+        }
+    }
+
+    public static void setCommandProcessing(boolean processing) {
+        AlexWakeWordService service = activeInstance;
+        if (service == null) return;
+        service.mainHandler.post(() -> service.updateCommandProcessing(processing));
+    }
+
+    private void updateCommandProcessing(boolean processing) {
+        if (commandProcessing == processing) return;
+        commandProcessing = processing;
+        mainHandler.removeCallbacks(commandProcessingTimeoutRunnable);
+        if (processing) {
+            mainHandler.removeCallbacks(restartRunnable);
+            destroyRecognizer();
+            AlexDiagnosticsLog.record(this, "wake.command_processing_started", "");
+            mainHandler.postDelayed(commandProcessingTimeoutRunnable, COMMAND_PROCESSING_SAFETY_MS);
+            return;
+        }
+        AlexDiagnosticsLog.record(this, "wake.command_processing_finished", "");
+        if (running && isEnabled(this) && !awaitingTts
+                && !AlexNativeTtsBridge.isAnySpeaking()
+                && !AlexNativeSpeechBridge.isForegroundListening()) {
+            scheduleRestart(COMMAND_PROCESSING_RESTART_MS);
         }
     }
 
@@ -390,6 +437,15 @@ public final class AlexWakeWordService extends Service {
             return START_NOT_STICKY;
         }
         updateNotificationAndWakeLock();
+        if (ACTION_REFRESH.equals(action)
+                && (isListening || awaitingTts || commandProcessing
+                || AlexNativeSpeechBridge.isForegroundListening()
+                || AlexNativeTtsBridge.isAnySpeaking())) {
+            AlexDiagnosticsLog.record(this, "wake.refresh_ignored_busy",
+                    "listening=" + isListening + " awaitingTts=" + awaitingTts
+                            + " commandProcessing=" + commandProcessing);
+            return START_STICKY;
+        }
         scheduleRestart(250L);
         return START_STICKY;
     }
@@ -417,6 +473,7 @@ public final class AlexWakeWordService extends Service {
         if (activeInstance == this) activeInstance = null;
         AlexAccessibilityService.requestOverlaySync();
         awaitingTts = false;
+        commandProcessing = false;
         followUpUntilMs = 0L;
         pendingUnlockCommand = null;
         pendingUnlockUntilMs = 0L;
@@ -700,7 +757,7 @@ public final class AlexWakeWordService extends Service {
     }
 
     private void scheduleRestart(long delayMs) {
-        if (!running || !isEnabled(this)) return;
+        if (!running || !isEnabled(this) || commandProcessing) return;
         if (System.currentTimeMillis() < reducedLoadUntilMs) {
             delayMs = Math.max(delayMs, APP_LAUNCH_RESTART_DELAY_MS);
         }
@@ -725,6 +782,10 @@ public final class AlexWakeWordService extends Service {
             destroyRecognizer();
             return;
         }
+        if (commandProcessing) {
+            destroyRecognizer();
+            return;
+        }
         // Не мешаем активной кнопке микрофона внутри Алекса или плавающей кнопке!
         if (AlexNativeSpeechBridge.isForegroundListening()
                 || AlexAccessibilityService.isOverlayListening()) {
@@ -739,7 +800,6 @@ public final class AlexWakeWordService extends Service {
         }
         if (awaitingTts || AlexNativeTtsBridge.isAnySpeaking()) {
             destroyRecognizer();
-            if (AlexNativeTtsBridge.isAnySpeaking()) scheduleRestart(500L);
             return;
         }
         if (followUpUntilMs > 0L && !isInFollowUp()) {
@@ -1455,6 +1515,7 @@ public final class AlexWakeWordService extends Service {
         if (!safeCmd.isEmpty()) {
             appendWakeLog(this, safeCmd, "Открыто в главном окне Алекса", "wake");
             AlexAccessibilityService.showOverlayHint("Принял", 1500L);
+            updateCommandProcessing(true);
             speakAckAndThen("Принял", () -> openMainActivity(false, safeCmd));
             return;
         }
@@ -1501,7 +1562,9 @@ public final class AlexWakeWordService extends Service {
                 service.destroyRecognizer();
             } else {
                 if (!service.awaitingTts && !service.isInFollowUp()) service.releaseAudioFocus();
-                if (!service.awaitingTts && service.running && isEnabled(service)) {
+                if (!service.awaitingTts && !service.commandProcessing
+                        && service.running && isEnabled(service)) {
+                    service.mainHandler.removeCallbacks(service.restartRunnable);
                     service.mainHandler.postDelayed(service.restartRunnable, POST_TTS_COOLDOWN_MS);
                 }
             }

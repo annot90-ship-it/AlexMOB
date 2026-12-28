@@ -10,6 +10,7 @@ interface NativeWakeBridge {
   getCustomCommands?: () => string;
   saveDiagnosticsToDownloads?: () => string;
   recordDiagnosticEvent?: (event: string) => void;
+  setCommandProcessing?: (processing: boolean) => void;
   configure?: (enabled: boolean, wakeWord: string, chargingOnly: boolean, voiceId: string, voiceVolume: number, wakeSensitivity: number) => boolean;
   enterStandby?: () => void;
 }
@@ -70,6 +71,14 @@ export function enterNativeStandby(): void {
     getNativeWakeBridge()?.enterStandby?.();
   } catch {
     // На веб-версии нативного режима ожидания нет.
+  }
+}
+
+export function setNativeWakeCommandProcessing(processing: boolean): void {
+  try {
+    getNativeWakeBridge()?.setCommandProcessing?.(processing);
+  } catch {
+    // Координация фонового прослушивания не должна ломать обработку команды.
   }
 }
 

@@ -115,6 +115,7 @@ import {
   isNativeWakeAvailable,
   isNativeWakeChargingOnly,
   recordNativeDiagnosticEvent,
+  setNativeWakeCommandProcessing,
   subscribeWakeEvents,
   type NativeWakeLogItem,
 } from './utils/wake';
@@ -705,7 +706,11 @@ export function App() {
       refreshWakeLog();
       if (type === 'command' && command.trim()) {
         recordNativeDiagnosticEvent('web.wake_command_forwarded');
-        handleCommandRef.current(command);
+        setNativeWakeCommandProcessing(true);
+        void handleCommandRef.current(command).finally(() => {
+          recordNativeDiagnosticEvent('web.wake_command_processing_finished');
+          setNativeWakeCommandProcessing(false);
+        });
         return;
       }
       if (type === 'wake') {

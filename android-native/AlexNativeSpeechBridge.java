@@ -108,10 +108,16 @@ public class AlexNativeSpeechBridge {
         final long cancelSession = sessionSeq.incrementAndGet();
         mainHandler.post(() -> {
             if (sessionSeq.get() != cancelSession) return;
+            boolean hadActiveSession = foregroundListening || recognizer != null
+                    || pendingMode != null || pendingStartRunnable != null;
             pendingMode = null;
             cancelPendingStart();
             destroyRecognizer();
-            dispatch("end", "", cancelSession);
+            if (hadActiveSession) {
+                dispatch("end", "", cancelSession);
+            } else {
+                AlexDiagnosticsLog.record(activity, "speech.cancel_ignored_idle", "session=" + cancelSession);
+            }
         });
     }
 

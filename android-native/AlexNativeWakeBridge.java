@@ -67,6 +67,11 @@ public final class AlexNativeWakeBridge {
     }
 
     @JavascriptInterface
+    public void setCommandProcessing(boolean processing) {
+        AlexWakeWordService.setCommandProcessing(processing);
+    }
+
+    @JavascriptInterface
     public boolean isChargingOnly() {
         Activity activity = activityRef.get();
         return activity != null && AlexWakeWordService.isChargingOnly(activity);
