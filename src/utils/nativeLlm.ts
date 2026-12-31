@@ -2,7 +2,7 @@ import type { KnowledgeScope } from '../types';
 
 interface NativeLlmBridge {
   isModelAvailable?: () => boolean;
-  generate: (prompt: string, systemPrompt: string, historyJson: string, requestId: string) => boolean;
+  generate: (prompt: string, systemPrompt: string, historyJson: string, requestId: string, cpuThreads: number, maxTokens: number) => boolean;
   unloadModel?: () => void;
 }
 
@@ -23,13 +23,16 @@ interface LocalReplyInput {
   assistantName: string;
   ragContext: Array<{ query: string; answer: string; scope: KnowledgeScope }>;
   history: Array<{ role: 'user' | 'assistant'; content: string }>;
+  thinkingSeconds: number;
+  cpuThreads: number;
+  maxTokens: number;
 }
 
 function isAnswerRelated(answer: string): boolean {
   const response = answer.trim();
   const systemGarbage = /<\|(?:im_start|im_end|endoftext|fim_suffix|fim_prefix|fim_middle)\|>/i;
   return response.length > 0
-    && response.length <= 900
+    && response.length <= 1800
     && /[а-яё]/i.test(response)
     && !systemGarbage.test(response);
 }
@@ -85,14 +88,16 @@ export function generateLocalReply(input: LocalReplyInput): Promise<LocalReplyRe
       else if (!isAnswerRelated(answer)) finish({ status: 'filtered' });
       else finish({ status: 'success', text: answer });
     };
-    const timeout = window.setTimeout(() => finish({ status: 'timeout' }), 35000);
+    const timeout = window.setTimeout(() => finish({ status: 'timeout' }), Math.max(35, input.thinkingSeconds) * 1000);
     window.addEventListener('alex-llm-result', onResult);
     try {
       const started = bridge.generate(
         input.prompt,
         systemPrompt,
         JSON.stringify(input.history.slice(-2)),
-        requestId
+        requestId,
+        input.cpuThreads,
+        input.maxTokens
       );
       if (!started) finish({ status: 'error', message: 'Нативный движок не принял запрос.' });
     } catch {
