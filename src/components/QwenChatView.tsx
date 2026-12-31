@@ -53,10 +53,10 @@ export function QwenChatView({ isThinking, onAsk, onSpeak, onDictate, onStopDict
     const next = [...turns, userTurn];
     setTurns(prev => [...prev, userTurn]);
     setStatus('Обрабатываю голосовой запрос…');
-    const memory = corrections.length ? 'Пользовательские исправления и факты, сохранённые в памяти приложения (используй как контекст, но проверяй противоречия):\\n' + corrections.join('\\n') : '';
-    const fileContext = files.filter(f => f.text).map(f => 'Файл ' + f.name + ':\\n' + f.text).join('\\n\\n');
+    const memory = corrections.length ? 'Пользовательские исправления и факты, сохранённые в памяти приложения (используй как контекст, но проверяй противоречия):\n' + corrections.join('\n') : '';
+    const fileContext = files.filter(f => f.text).map(f => 'Файл ' + f.name + ':\n' + f.text).join('\n\n');
     const webNotice = webEnabled ? 'Внешний доступ не выполняется автоматически. Википедия доступна только после отдельного подтверждения пользователем.' : 'Интернет отключён настройкой пользователя; не запрашивай веб-ресурсы.';
-    const contextPrompt = [memory, fileContext, webNotice, prompt].filter(Boolean).join('\\n\\n');
+    const contextPrompt = [memory, fileContext, webNotice, prompt].filter(Boolean).join('\n\n');
     let answer: string;
     try {
       answer = await onAsk(contextPrompt, next.slice(-12).map(t => ({ role: t.role, content: t.text })));
