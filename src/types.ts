@@ -217,6 +217,9 @@ export interface AppSettings {
   timerForwardDelaySec?: number; // Через сколько секунд пересылать (по умолчанию 300 = 5 мин)
   timerRingDurationSec?: number; // Сколько минут повторять локальное голосовое напоминание (по умолчанию 300 = 5 мин)
   timerRepeatIntervalSec?: number; // Как часто повторять голосовое напоминание (по умолчанию 30 сек)
+  qwenThinkingSeconds?: number; // Максимальное ожидание ответа Qwen: 35 сек или 1–10 мин
+  qwenCpuThreads?: number; // Количество CPU-потоков Qwen: 3 / 4 / 5
+  qwenOnlyMode?: boolean; // Голосовой режим напрямую в Qwen без библиотеки и маршрутизации
   sosEnabled?: boolean; // Голосовая команда SOS
   sosPeerIds?: string[]; // Фиксированные Wi-Fi помощники для тревоги SOS
 }
