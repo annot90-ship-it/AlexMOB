@@ -1230,6 +1230,20 @@ export function SettingsView({
         onToggle={() => toggleSection('qwen-model')}
       >
         <p className="text-xs leading-relaxed text-[#4A6B94]">Файл около 398 МБ сохраняется во внутреннюю память приложения. Java проверяет SHA-256 и записывает файл чанками 64 КБ; WebView не загружает файл в память.</p>
+        <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2">
+          <label className="text-xs font-semibold text-[#4A6B94]">Время обдумывания Qwen
+            <select value={settings.qwenThinkingSeconds ?? 35} onChange={(event) => onUpdateSettings({ qwenThinkingSeconds: Number(event.target.value) })} className="mt-1 min-h-[44px] w-full rounded-xl border border-[#C9E0FF] bg-[#F8FBFF] px-3 text-sm text-[#0B2242]">
+              <option value={35}>35 секунд</option>
+              {Array.from({ length: 10 }, (_, index) => (index + 1) * 60).map((seconds) => <option key={seconds} value={seconds}>{seconds / 60} мин.</option>)}
+            </select>
+          </label>
+          <label className="text-xs font-semibold text-[#4A6B94]">CPU-потоки Qwen
+            <select value={settings.qwenCpuThreads ?? 3} onChange={(event) => onUpdateSettings({ qwenCpuThreads: Number(event.target.value) })} className="mt-1 min-h-[44px] w-full rounded-xl border border-[#C9E0FF] bg-[#F8FBFF] px-3 text-sm text-[#0B2242]">
+              <option value={3}>3 потока</option><option value={4}>4 потока</option><option value={5}>5 потоков</option>
+            </select>
+          </label>
+        </div>
+        <p className="mt-2 text-[11px] leading-relaxed text-[#6B85A6]">При смене числа CPU-потоков модель будет выгружена и загружена заново с выбранным значением.</p>
         <p className="mt-3 text-sm font-semibold text-[#0B2242]">{llmStatus}</p>
         {llmProgress !== null && <div className="mt-2"><div className="h-2 overflow-hidden rounded-full bg-[#E6F1FF]"><div className="h-full rounded-full bg-[#0E7BFF]" style={{ width: `${llmProgress}%` }} /></div><p className="mt-1 text-right text-xs text-[#4A6B94]">{llmProgress}%</p></div>}
         <label className="mt-4 block text-xs font-semibold text-[#4A6B94]">SHA-256 контрольная сумма</label>
