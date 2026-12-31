@@ -1243,7 +1243,7 @@ export function SettingsView({
             </select>
           </label>
         </div>
-        <p className="mt-2 text-[11px] leading-relaxed text-[#6B85A6]">При смене числа CPU-потоков модель будет выгружена и загружена заново с выбранным значением.</p>
+        <p className="mt-2 text-[11px] leading-relaxed text-[#6B85A6]">При следующем запросе модель автоматически перезагрузится с выбранным числом CPU-потоков.</p>
         <p className="mt-3 text-sm font-semibold text-[#0B2242]">{llmStatus}</p>
         {llmProgress !== null && <div className="mt-2"><div className="h-2 overflow-hidden rounded-full bg-[#E6F1FF]"><div className="h-full rounded-full bg-[#0E7BFF]" style={{ width: `${llmProgress}%` }} /></div><p className="mt-1 text-right text-xs text-[#4A6B94]">{llmProgress}%</p></div>}
         <label className="mt-4 block text-xs font-semibold text-[#4A6B94]">SHA-256 контрольная сумма</label>
