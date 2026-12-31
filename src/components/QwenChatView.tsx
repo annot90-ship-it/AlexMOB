@@ -1,12 +1,14 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
-import { Check, Copy, FilePlus2, Mic, Send, ThumbsDown, ThumbsUp, Volume2, Trash2, Globe, Brain } from 'lucide-react';
+import { Check, Copy, FilePlus2, Mic, MicOff, Send, ThumbsDown, ThumbsUp, Volume2, Trash2, Globe, Brain } from 'lucide-react';
 import type { ConversationEntry } from '../types';
 
 interface QwenChatViewProps {
   isThinking: boolean;
   onAsk: (prompt: string, history: Array<{ role: 'user' | 'assistant'; content: string }>) => Promise<string>;
-  onSpeak: (text: string) => void;
+  onSpeak: (text: string, onEnd?: () => void) => void;
   onDictate: (onResult: (text: string) => void) => void;
+  onStopDictate: () => void;
+  onStopSpeak: () => void;
 }
 
 interface ChatTurn { id: string; role: 'user' | 'assistant'; text: string; createdAt: number; }
@@ -22,7 +24,7 @@ function readJson<T>(key: string, fallback: T): T {
   catch { return fallback; }
 }
 
-export function QwenChatView({ isThinking, onAsk, onSpeak, onDictate }: QwenChatViewProps) {
+export function QwenChatView({ isThinking, onAsk, onSpeak, onDictate, onStopDictate, onStopSpeak }: QwenChatViewProps) {
   const [turns, setTurns] = useState<ChatTurn[]>(() => readJson(CHAT_KEY, []));
   const [files, setFiles] = useState<LocalFile[]>(() => readJson(FILE_KEY, []));
   const [corrections, setCorrections] = useState<string[]>(() => readJson(MEMORY_KEY, []));
@@ -30,6 +32,10 @@ export function QwenChatView({ isThinking, onAsk, onSpeak, onDictate }: QwenChat
   const [showSettings, setShowSettings] = useState(false);
   const [input, setInput] = useState('');
   const [status, setStatus] = useState('');
+  const [voiceMode, setVoiceMode] = useState(false);
+  const voiceModeRef = useRef(false);
+  const voiceSessionRef = useRef(0);
+  const voiceBusyRef = useRef(false);
   const fileInput = useRef<HTMLInputElement>(null);
   const bottom = useRef<HTMLDivElement>(null);
 
@@ -38,6 +44,67 @@ export function QwenChatView({ isThinking, onAsk, onSpeak, onDictate }: QwenChat
   useEffect(() => { localStorage.setItem(MEMORY_KEY, JSON.stringify(corrections.slice(-100))); }, [corrections]);
   useEffect(() => { localStorage.setItem(WEB_KEY, JSON.stringify(webEnabled)); }, [webEnabled]);
   useEffect(() => { bottom.current?.scrollIntoView({ behavior: 'smooth' }); }, [turns]);
+
+  async function processVoiceTurn(prompt: string) {
+    const session = voiceSessionRef.current;
+    if (!voiceModeRef.current || voiceBusyRef.current) return;
+    voiceBusyRef.current = true;
+    const userTurn: ChatTurn = { id: crypto.randomUUID(), role: 'user', text: prompt, createdAt: Date.now() };
+    const next = [...turns, userTurn];
+    setTurns(prev => [...prev, userTurn]);
+    setStatus('Обрабатываю голосовой запрос…');
+    const memory = corrections.length ? 'Пользовательские исправления и факты, сохранённые в памяти приложения (используй как контекст, но проверяй противоречия):\\n' + corrections.join('\\n') : '';
+    const fileContext = files.filter(f => f.text).map(f => 'Файл ' + f.name + ':\\n' + f.text).join('\\n\\n');
+    const webNotice = webEnabled ? 'Внешний доступ не выполняется автоматически. Википедия доступна только после отдельного подтверждения пользователем.' : 'Интернет отключён настройкой пользователя; не запрашивай веб-ресурсы.';
+    const contextPrompt = [memory, fileContext, webNotice, prompt].filter(Boolean).join('\\n\\n');
+    let answer: string;
+    try {
+      answer = await onAsk(contextPrompt, next.slice(-12).map(t => ({ role: t.role, content: t.text })));
+    } catch {
+      answer = 'Не удалось получить ответ от локальной Qwen. Проверьте установку модели и журнал диагностики.';
+    }
+    setTurns(prev => [...prev, { id: crypto.randomUUID(), role: 'assistant', text: answer, createdAt: Date.now() }]);
+    if (session !== voiceSessionRef.current || !voiceModeRef.current) return;
+    setStatus('Qwen отвечает голосом…');
+    onSpeak(answer, () => {
+      if (session !== voiceSessionRef.current || !voiceModeRef.current) return;
+      voiceBusyRef.current = false;
+      startVoiceListening();
+    });
+  }
+
+  function startVoiceListening() {
+    if (!voiceModeRef.current || voiceBusyRef.current) return;
+    setStatus('Слушаю вас. Говорите после сигнала микрофона.');
+    onDictate((recognizedText) => {
+      if (!voiceModeRef.current || voiceBusyRef.current) return;
+      const prompt = recognizedText.trim();
+      if (!prompt) {
+        startVoiceListening();
+        return;
+      }
+      void processVoiceTurn(prompt);
+    });
+  }
+
+  function toggleVoiceMode() {
+    if (voiceModeRef.current) {
+      voiceSessionRef.current += 1;
+      voiceModeRef.current = false;
+      voiceBusyRef.current = false;
+      setVoiceMode(false);
+      onStopDictate();
+      onStopSpeak();
+      setStatus('Голосовой диалог завершён.');
+      return;
+    }
+    if (isThinking) return;
+    voiceSessionRef.current += 1;
+    voiceBusyRef.current = false;
+    voiceModeRef.current = true;
+    setVoiceMode(true);
+    startVoiceListening();
+  }
 
   const send = async (event?: FormEvent) => {
     event?.preventDefault();
@@ -84,7 +151,13 @@ export function QwenChatView({ isThinking, onAsk, onSpeak, onDictate }: QwenChat
   return <section className="mx-auto flex h-[calc(100dvh-96px)] max-w-4xl flex-col overflow-hidden rounded-2xl border border-[#DCEBFF] bg-white shadow-sm">
     <header className="flex items-center justify-between border-b border-[#DCEBFF] bg-[#F5F9FF] px-4 py-3">
       <div><h2 className="font-bold text-[#0B2242]">Чат с Qwen</h2><p className="text-xs text-[#5B779B]">Локальный ИИ · переписка сохраняется на устройстве</p></div>
-      <button type="button" onClick={() => setShowSettings(v => !v)} className="rounded-xl border border-[#C9E0FF] px-3 py-2 text-xs font-semibold text-[#0E7BFF]">Настройки ИИ</button>
+      <div className="flex items-center gap-2">
+        <button type="button" onClick={toggleVoiceMode} disabled={!voiceMode && isThinking} className={voiceMode ? 'rounded-xl bg-[#0E7BFF] px-3 py-2 text-xs font-semibold text-white' : 'rounded-xl border border-[#C9E0FF] px-3 py-2 text-xs font-semibold text-[#0E7BFF] disabled:opacity-50'}>
+          {voiceMode ? <MicOff className="mr-1 inline h-3.5 w-3.5"/> : <Mic className="mr-1 inline h-3.5 w-3.5"/>}
+          {voiceMode ? 'Завершить диалог' : 'Голосовой диалог'}
+        </button>
+        <button type="button" onClick={() => setShowSettings(v => !v)} className="rounded-xl border border-[#C9E0FF] px-3 py-2 text-xs font-semibold text-[#0E7BFF]">Настройки ИИ</button>
+      </div>
     </header>
     {showSettings && <div className="space-y-3 border-b border-[#DCEBFF] bg-[#FAFCFF] p-4">
       <label className="flex items-center gap-2 text-sm text-[#0B2242]"><input type="checkbox" checked={webEnabled} onChange={e => setWebEnabled(e.target.checked)} /> Разрешить запрос Википедии (по умолчанию выключено)</label>
