@@ -3336,14 +3336,19 @@ export function App() {
     const query = rawInput.trim();
     if (!query) return;
     setLastUserQuery(query);
-    const previousTurns = conversationHistoryRef.current.slice(0, 2).reverse().map((entry) => ({ role: entry.role, content: entry.text }));
+    const previousTurns = conversationHistoryRef.current.slice(0, 8).reverse().map((entry) => ({ role: entry.role, content: entry.text }));
     appendHistory({ role: 'user', speakerName: activeDevice.ownerName.trim() || 'Вы', text: query, source: 'local' });
     setIsThinking(true);
     try {
+      const knowledgeMatches = await findKnowledgeMatches(query, { limit: 5, minScore: 0.3 }).catch(() => []);
       const result = await generateLocalReply({
         prompt: query,
         assistantName: activeDevice.assistantName,
-        ragContext: [],
+        ragContext: knowledgeMatches.map((match) => ({
+          query: match.entry.query,
+          answer: match.entry.answer,
+          scope: match.entry.scope,
+        })),
         history: previousTurns,
         thinkingSeconds: state.settings.qwenThinkingSeconds ?? 35,
         cpuThreads: state.settings.qwenCpuThreads ?? 3,
@@ -4493,11 +4498,17 @@ export function App() {
   const handleAiChatAsk = useCallback(async (prompt: string, history: Array<{ role: 'user' | 'assistant'; content: string }>) => {
     setIsThinking(true);
     try {
+      const knowledgeMatches = await findKnowledgeMatches(prompt, { limit: 5, minScore: 0.3 }).catch(() => []);
+      const sharedHistory = conversationHistoryRef.current.slice(0, 8).reverse().map((entry) => ({ role: entry.role, content: entry.text }));
       const result = await generateLocalReply({
         prompt,
         assistantName: activeDevice.assistantName,
-        ragContext: [],
-        history: history.slice(-8),
+        ragContext: knowledgeMatches.map((match) => ({
+          query: match.entry.query,
+          answer: match.entry.answer,
+          scope: match.entry.scope,
+        })),
+        history: sharedHistory.length ? sharedHistory : history.slice(-8),
         thinkingSeconds: state.settings.qwenThinkingSeconds ?? 35,
         cpuThreads: state.settings.qwenCpuThreads ?? 3,
         maxTokens: 240,
@@ -4688,6 +4699,13 @@ export function App() {
             onDictate={(onResult) => handleStartDictation(onResult)}
             onStopDictate={handleStopDictation}
             onStopSpeak={stopSpeaking}
+            onSaveKnowledge={(query, answer) => handleSaveKnowledge(query, answer, 'private')}
+            onConversationTurn={(role, text) => appendHistory({
+              role,
+              speakerName: role === 'user' ? activeDevice.ownerName.trim() || 'Вы' : activeDevice.assistantName,
+              text,
+              source: 'local',
+            })}
           />
         )}
 
