@@ -130,7 +130,7 @@ export function AiChatView({ assistantName, onSpeakText }: { assistantName: stri
         <button className="p-2 text-slate-500" aria-label="Удалить чат" onClick={() => setThreads((prev) => prev.filter((item) => item.id !== thread.id))}><Trash2 size={18} /></button>
       </div>)}
     </div> : <div className="flex-1 space-y-3 overflow-y-auto p-3">
-      {activeThread.messages.map((message) => <div key={message.id} className={message.role === 'user' ? 'ml-auto max-w-[88%] rounded-2xl bg-blue-600 p-3 text-white' : 'mr-auto max-w-[92%] whitespace-pre-wrap rounded-2xl bg-slate-100 p-3'}>{message.text}{message.role === 'assistant' && <button className="ml-2 text-xs text-blue-600" onClick={() => onSpeakText(message.text)}>Озвучить</button>}</div>)}
+      {activeThread.messages.map((message) => <div key={message.id} className={message.role === 'user' ? 'ml-auto max-w-[88%] rounded-2xl bg-blue-600 p-3 text-white' : 'mr-auto max-w-[92%] whitespace-pre-wrap rounded-2xl bg-slate-100 p-3'}>{message.text}{message.role === 'assistant' && <div className="mt-2 flex gap-3 text-xs"><button className="text-blue-600" onClick={() => onSpeakText(message.text)}>Озвучить</button><button className="text-blue-600" onClick={() => setDraft('Исправление к ответу: «' + message.text.slice(0, 500) + '»\nПравильный ответ: ')}>Исправить ответ</button></div>}</div>)}
       {busy && <div className="rounded-xl bg-slate-100 p-3 text-sm">Qwen формирует ответ…</div>}
     </div>}
     {activeThread && <div className="border-t border-[#DCEBFF] p-3">
