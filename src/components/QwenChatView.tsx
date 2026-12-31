@@ -9,6 +9,8 @@ interface QwenChatViewProps {
   onDictate: (onResult: (text: string) => void) => void;
   onStopDictate: () => void;
   onStopSpeak: () => void;
+  onSaveKnowledge: (query: string, answer: string) => Promise<void>;
+  onConversationTurn: (role: 'user' | 'assistant', text: string) => void;
 }
 
 interface ChatTurn { id: string; role: 'user' | 'assistant'; text: string; createdAt: number; }
@@ -24,7 +26,7 @@ function readJson<T>(key: string, fallback: T): T {
   catch { return fallback; }
 }
 
-export function QwenChatView({ isThinking, onAsk, onSpeak, onDictate, onStopDictate, onStopSpeak }: QwenChatViewProps) {
+export function QwenChatView({ isThinking, onAsk, onSpeak, onDictate, onStopDictate, onStopSpeak, onSaveKnowledge, onConversationTurn }: QwenChatViewProps) {
   const [turns, setTurns] = useState<ChatTurn[]>(() => readJson(CHAT_KEY, []));
   const [files, setFiles] = useState<LocalFile[]>(() => readJson(FILE_KEY, []));
   const [corrections, setCorrections] = useState<string[]>(() => readJson(MEMORY_KEY, []));
@@ -54,6 +56,7 @@ export function QwenChatView({ isThinking, onAsk, onSpeak, onDictate, onStopDict
     const userTurn: ChatTurn = { id: crypto.randomUUID(), role: 'user', text: prompt, createdAt: Date.now() };
     const next = [...turns, userTurn];
     setTurns(prev => [...prev, userTurn]);
+    onConversationTurn('user', prompt);
     setStatus('Обрабатываю голосовой запрос…');
     const memory = corrections.length ? 'Пользовательские исправления и факты, сохранённые в памяти приложения (используй как контекст, но проверяй противоречия):\n' + corrections.join('\n') : '';
     const fileContext = files.filter(f => f.text).map(f => 'Файл ' + f.name + ':\n' + f.text).join('\n\n');
@@ -66,6 +69,7 @@ export function QwenChatView({ isThinking, onAsk, onSpeak, onDictate, onStopDict
       answer = 'Не удалось получить ответ от локальной Qwen. Проверьте установку модели и журнал диагностики.';
     }
     setTurns(prev => [...prev, { id: crypto.randomUUID(), role: 'assistant', text: answer, createdAt: Date.now() }]);
+    onConversationTurn('assistant', answer);
     if (session !== voiceSessionRef.current || !voiceModeRef.current) return;
     setStatus('Qwen отвечает голосом…');
     onSpeak(answer, () => {
@@ -119,6 +123,7 @@ export function QwenChatView({ isThinking, onAsk, onSpeak, onDictate, onStopDict
     const userTurn: ChatTurn = { id: crypto.randomUUID(), role: 'user', text: prompt, createdAt: Date.now() };
     const next = [...turns, userTurn];
     setTurns(next);
+    onConversationTurn('user', prompt);
     const memory = corrections.length ? 'Пользовательские исправления и факты, сохранённые в памяти приложения (используй как контекст, но проверяй противоречия):\n' + corrections.join('\n') : '';
     const fileContext = files.filter(f => f.text).map(f => 'Файл ' + f.name + ':\n' + f.text).join('\n\n');
     const webNotice = webEnabled ? 'Внешний доступ не выполняется автоматически. Википедия доступна только после отдельного подтверждения пользователем.' : 'Интернет отключён настройкой пользователя; не запрашивай веб-ресурсы.';
@@ -126,16 +131,21 @@ export function QwenChatView({ isThinking, onAsk, onSpeak, onDictate, onStopDict
     try {
       const answer = await onAsk(contextPrompt, next.slice(-12).map(t => ({ role: t.role, content: t.text })));
       setTurns(prev => [...prev, { id: crypto.randomUUID(), role: 'assistant', text: answer, createdAt: Date.now() }]);
+      onConversationTurn('assistant', answer);
     } catch {
       setTurns(prev => [...prev, { id: crypto.randomUUID(), role: 'assistant', text: 'Не удалось получить ответ от локальной Qwen. Проверьте установку модели и журнал диагностики.', createdAt: Date.now() }]);
     }
   };
 
-  const addCorrection = (answer: string) => {
+  const addCorrection = (answer: string, question: string) => {
     const correction = window.prompt('Введите правильный ответ или факт для локальной памяти:');
     if (!correction?.trim()) return;
-    setCorrections(prev => [...prev, 'На вопрос/ответ «' + answer.slice(0, 350) + '» пользователь уточнил: ' + correction.trim()].slice(-100));
-    setStatus('Исправление сохранено в локальной памяти AlexMOB и будет добавляться к контексту следующих запросов. Веса GGUF не переобучаются.');
+    const cleanCorrection = correction.trim();
+    setCorrections(prev => [...prev, 'На вопрос/ответ «' + answer.slice(0, 350) + '» пользователь уточнил: ' + cleanCorrection].slice(-100));
+    void onSaveKnowledge(question || answer.slice(0, 350), cleanCorrection).catch(() => {
+      setStatus('Исправление осталось в локальной памяти чата, но не удалось записать его в общую базу знаний.');
+    });
+    setStatus('Исправление сохранено в общей памяти Alex и Qwen как пара вопрос–правильный ответ. Эти примеры также можно использовать для отдельного дообучения весов; сами GGUF-веса сейчас не меняются.');
   };
 
   const addFiles = async (list: FileList | null) => {
@@ -181,7 +191,7 @@ export function QwenChatView({ isThinking, onAsk, onSpeak, onDictate, onStopDict
           <button title="Скопировать" onClick={() => { void navigator.clipboard?.writeText(turn.text); setStatus('Ответ скопирован.'); }} className="rounded-lg p-2 text-[#5B779B] hover:bg-[#F1F6FC]"><Copy className="h-4 w-4"/></button>
           <button title="Озвучить" onClick={() => onSpeak(turn.text)} className="rounded-lg p-2 text-[#5B779B] hover:bg-[#F1F6FC]"><Volume2 className="h-4 w-4"/></button>
           <button title="Полезно" onClick={() => setStatus('Оценка сохранена локально как положительная обратная связь.')} className="rounded-lg p-2 text-[#5B779B] hover:bg-[#F1F6FC]"><ThumbsUp className="h-4 w-4"/></button>
-          <button title="Не полезно / исправить" onClick={() => addCorrection(turn.text)} className="rounded-lg p-2 text-[#5B779B] hover:bg-[#F1F6FC]"><ThumbsDown className="h-4 w-4"/></button>
+          <button title="Не полезно / исправить" onClick={() => addCorrection(turn.text, turns.slice(0, turns.indexOf(turn)).reverse().find(item => item.role === 'user')?.text ?? '')} className="rounded-lg p-2 text-[#5B779B] hover:bg-[#F1F6FC]"><ThumbsDown className="h-4 w-4"/></button>
         </div>}
       </article>)}
       {isThinking && <p className="text-xs text-[#5B779B]">Qwen обдумывает ответ…</p>}
