@@ -1,4 +1,4 @@
-export type TabId = 'home' | 'chat' | 'settings';
+export type TabId = 'home' | 'chat' | 'ai' | 'settings';
 
 export type ActivationMode = 'manual' | 'auto';
 
