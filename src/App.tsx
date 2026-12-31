@@ -4684,8 +4684,10 @@ export function App() {
           <QwenChatView
             isThinking={isThinking}
             onAsk={handleAiChatAsk}
-            onSpeak={(text) => speakForDevice(activeDevice, text)}
+            onSpeak={(text, onEnd) => speakForDevice(activeDevice, text, true, onEnd)}
             onDictate={(onResult) => handleStartDictation(onResult)}
+            onStopDictate={handleStopDictation}
+            onStopSpeak={stopSpeaking}
           />
         )}
 
