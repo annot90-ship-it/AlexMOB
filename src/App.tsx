@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Home, MessageCircle, Settings } from 'lucide-react';
+import { Home, MessageCircle, Settings, BrainCircuit } from 'lucide-react';
+import { AiChatView } from './components/AiChatView';
 import { CallOverlay } from './components/CallOverlay';
 import { ChatView } from './components/ChatView';
 import { HomeView, type RecentCommandItem } from './components/HomeView';
@@ -180,6 +181,7 @@ import { loadAppState, saveAppState } from './utils/storage';
 
 const NAV_ITEMS: { id: TabId; label: string; icon: typeof Home }[] = [
   { id: 'home', label: 'Главная', icon: Home },
+  { id: 'ai', label: 'ИИ', icon: BrainCircuit },
   { id: 'chat', label: 'Чат', icon: MessageCircle },
   { id: 'settings', label: 'Настройки', icon: Settings },
 ];
@@ -4773,6 +4775,13 @@ export function App() {
             onActiveThreadChange={(peerId) => {
               openChatThreadIdRef.current = peerId;
             }}
+          />
+        )}
+
+        {activeTab === 'ai' && (
+          <AiChatView
+            assistantName={activeDevice.assistantName}
+            onSpeakText={(text) => speakForDevice(activeDevice, text)}
           />
         )}
 
