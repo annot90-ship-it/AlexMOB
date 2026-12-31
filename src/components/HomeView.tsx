@@ -66,6 +66,8 @@ interface HomeViewProps {
   onChangeActivationMode: (mode: ActivationMode) => void;
   onStartVoice: () => void;
   onStopVoice: () => void;
+  qwenOnlyMode?: boolean;
+  onToggleQwenOnlyMode?: (enabled: boolean) => void;
   onStartDictation: (
     onResult: (text: string) => void,
     onPartial?: (text: string) => void
@@ -107,6 +109,8 @@ export function HomeView({
   onChangeActivationMode,
   onStartVoice,
   onStopVoice,
+  qwenOnlyMode = false,
+  onToggleQwenOnlyMode,
   onStartDictation,
   onStopDictation,
   onSubmitCommand,
@@ -257,6 +261,14 @@ export function HomeView({
             По имени помощника
           </button>
         </div>
+
+        <button
+          type="button"
+          onClick={() => onToggleQwenOnlyMode?.(!qwenOnlyMode)}
+          className={`mt-3 min-h-[42px] w-full max-w-md rounded-xl border px-4 text-sm font-semibold ${qwenOnlyMode ? 'border-[#0E7BFF] bg-[#0E7BFF] text-white' : 'border-[#C9E0FF] bg-white text-[#4A6B94]'}`}
+        >
+          {qwenOnlyMode ? 'Только Qwen · включено' : 'Только Qwen · напрямую без библиотеки'}
+        </button>
 
         {/* Активная запись SOS: микрофон остаётся открытым 60 секунд */}
         {activeSosCapture && (
