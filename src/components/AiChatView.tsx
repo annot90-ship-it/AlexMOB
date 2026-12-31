@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { ArrowLeft, FilePlus2, MessageSquarePlus, Mic, Send, Trash2 } from 'lucide-react';
+import { ArrowLeft, BookOpen, FilePlus2, MessageSquarePlus, Mic, Send, Trash2 } from 'lucide-react';
 import { generateLocalReply } from '../utils/nativeLlm';
 
 type AiMessage = { id: string; role: 'user' | 'assistant'; text: string; createdAt: number };
@@ -22,6 +22,8 @@ export function AiChatView({ assistantName, onSpeakText }: { assistantName: stri
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState('');
   const [fileText, setFileText] = useState('');
+  const [wikiQuery, setWikiQuery] = useState('');
+  const [wikiContext, setWikiContext] = useState('');
   const inputRef = useRef<HTMLInputElement>(null);
   const activeThread = threads.find((thread) => thread.id === activeId) ?? null;
 
@@ -38,7 +40,7 @@ export function AiChatView({ assistantName, onSpeakText }: { assistantName: stri
   };
 
   const send = async () => {
-    const text = [draft.trim(), fileText.trim() ? 'Содержимое прикреплённого файла:\n' + fileText.trim() : ''].filter(Boolean).join('\n\n');
+    const text = [draft.trim(), fileText.trim() ? 'Содержимое прикреплённого файла:\n' + fileText.trim() : '', wikiContext.trim() ? 'Справка из русской Википедии (проверяй её и учитывай как источник):\n' + wikiContext.trim() : ''].filter(Boolean).join('\n\n');
     if (!text || busy) return;
     let thread = activeThread;
     if (!thread) {
@@ -79,6 +81,29 @@ export function AiChatView({ assistantName, onSpeakText }: { assistantName: stri
     catch { setNotice('Не удалось прочитать файл.'); }
   };
 
+  const lookupWikipedia = async () => {
+    const query = (wikiQuery.trim() || draft.trim()).trim();
+    if (!query) { setNotice('Введите термин или вопрос для поиска в Википедии.'); return; }
+    setNotice('Ищу в русской Википедии…');
+    try {
+      const searchUrl = 'https://ru.wikipedia.org/w/api.php?action=query&list=search&srsearch=' + encodeURIComponent(query) + '&srlimit=1&format=json&origin=*';
+      const searchResponse = await fetch(searchUrl);
+      if (!searchResponse.ok) throw new Error('search');
+      const searchData = await searchResponse.json();
+      const title = searchData.query?.search?.[0]?.title;
+      if (!title) { setNotice('В русской Википедии ничего не найдено.'); return; }
+      const summaryResponse = await fetch('https://ru.wikipedia.org/api/rest_v1/page/summary/' + encodeURIComponent(title.replaceAll(' ', '_')));
+      if (!summaryResponse.ok) throw new Error('summary');
+      const summaryData = await summaryResponse.json();
+      const extract = String(summaryData.extract || '').trim();
+      if (!extract) { setNotice('Статья найдена, но краткое описание недоступно.'); return; }
+      setWikiContext('Статья: ' + title + '\n' + extract);
+      setNotice('Справка загружена из русской Википедии и будет передана модели с сообщением.');
+    } catch {
+      setNotice('Не удалось подключиться к Википедии. Проверьте интернет и доступ WebView.');
+    }
+  };
+
   const startVoice = () => {
     const SpeechRecognition = (window as unknown as { SpeechRecognition?: new () => any; webkitSpeechRecognition?: new () => any }).SpeechRecognition
       || (window as unknown as { webkitSpeechRecognition?: new () => any }).webkitSpeechRecognition;
@@ -110,11 +135,14 @@ export function AiChatView({ assistantName, onSpeakText }: { assistantName: stri
     </div>}
     {activeThread && <div className="border-t border-[#DCEBFF] p-3">
       {fileText && <div className="mb-2 rounded-lg bg-slate-100 p-2 text-xs">Текст файла добавлен ({fileText.length} символов) <button onClick={() => setFileText('')}>Убрать</button></div>}
+      {wikiContext && <div className="mb-2 rounded-lg bg-slate-100 p-2 text-xs">Справка Википедии добавлена <button onClick={() => setWikiContext('')}>Убрать</button></div>}
       {notice && <div className="mb-2 text-xs text-slate-500">{notice}</div>}
+      <div className="mb-2 flex gap-2"><input className="min-w-0 flex-1 rounded-xl border border-slate-300 px-3 py-2 text-xs" placeholder="Термин для русской Википедии (или поиск по сообщению)" value={wikiQuery} onChange={(event) => setWikiQuery(event.target.value)} /><button className="rounded-xl border border-slate-300 px-3 text-xs" onClick={() => void lookupWikipedia()}>Найти</button></div>
       <div className="flex items-end gap-2">
         <button className="rounded-xl p-2" onClick={() => inputRef.current?.click()} aria-label="Прикрепить файл"><FilePlus2 /></button>
         <input ref={inputRef} hidden type="file" accept=".txt,.md,.json,.csv,.log,text/*" onChange={(event) => void pickFile(event.target.files?.[0])} />
         <button className="rounded-xl p-2" onClick={startVoice} aria-label="Надиктовать"><Mic /></button>
+        <button className="rounded-xl p-2" onClick={() => void lookupWikipedia()} aria-label="Поиск в Википедии"><BookOpen /></button>
         <textarea className="max-h-32 min-h-11 flex-1 resize-y rounded-2xl border border-slate-300 p-3 text-sm" placeholder="Напишите сообщение…" value={draft} onChange={(event) => setDraft(event.target.value)} />
         <button className="rounded-xl bg-blue-600 p-3 text-white disabled:opacity-40" disabled={busy || (!draft.trim() && !fileText)} onClick={() => void send()} aria-label="Отправить"><Send size={18} /></button>
       </div>
