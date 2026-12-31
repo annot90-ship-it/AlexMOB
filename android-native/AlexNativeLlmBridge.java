@@ -51,8 +51,8 @@ public final class AlexNativeLlmBridge {
     private static final long MAX_MODEL_BYTES = 1024L * 1024L * 1024L;
     private static final long MIN_FREE_SPACE_MARGIN_BYTES = 64L * 1024L * 1024L;
     private static final int CONTEXT_SIZE = 1024;
-    private static final int CPU_THREADS = 3;
-    private static final int MAX_TOKENS = 120;
+    private static final int DEFAULT_CPU_THREADS = 3;
+    private static final int MAX_TOKENS = 240;
     private static final long IDLE_TIMEOUT_SECONDS = 90L;
 
     private final WeakReference<Activity> activityRef;
@@ -68,6 +68,7 @@ public final class AlexNativeLlmBridge {
     private static volatile AlexNativeLlmBridge activeInstance;
     // Accessed by the single worker thread, except cancellation under timerLock.
     private LlamaModel model;
+    private int loadedCpuThreads = -1;
     private ScheduledFuture<?> idleUnloadFuture;
     private final Object timerLock = new Object();
     private volatile String pendingImportSha256;
@@ -261,6 +262,7 @@ public final class AlexNativeLlmBridge {
             throw new IllegalStateException("Не удалось заменить старую модель.");
         if (!part.renameTo(modelFile)) throw new IllegalStateException("Не удалось сохранить проверенную модель.");
         modelLoaded.set(false);
+        loadedCpuThreads = -1;
     }
 
     private boolean isArm64Supported() {
@@ -336,7 +338,9 @@ public final class AlexNativeLlmBridge {
             String prompt,
             String systemPrompt,
             String historyJson,
-            String requestId
+            String requestId,
+            int cpuThreads,
+            int maxTokens
     ) {
         if (destroyed.get() || prompt == null || prompt.trim().isEmpty()) {
             return false;
@@ -346,16 +350,21 @@ public final class AlexNativeLlmBridge {
             return false;
         }
 
+        final int requestedThreads = cpuThreads == 4 || cpuThreads == 5 ? cpuThreads : DEFAULT_CPU_THREADS;
+        final int requestedTokens = Math.max(120, Math.min(MAX_TOKENS, maxTokens));
         cancelIdleUnload();
         try {
             worker.execute(() -> {
                 String answer = "";
                 String error = null;
                 try {
+                    if (model != null && model.isLoaded() && loadedCpuThreads != requestedThreads) {
+                        releaseCurrentModel();
+                    }
                     if (model == null || !model.isLoaded()) {
                         LlamaConfig config = new LlamaConfig(
                                 CONTEXT_SIZE,
-                                CPU_THREADS,
+                                requestedThreads,
                                 0,
                                 0.7f,
                                 0.9f,
@@ -364,6 +373,7 @@ public final class AlexNativeLlmBridge {
                         );
                         model = awaitModelLoad(modelFile.getAbsolutePath(), config);
                         modelLoaded.set(model != null && model.isLoaded());
+                        loadedCpuThreads = modelLoaded.get() ? requestedThreads : -1;
                     }
 
                     if (model == null || !model.isLoaded()) {
@@ -378,7 +388,7 @@ public final class AlexNativeLlmBridge {
                             model,
                             prompt.trim(),
                             fullSystemPrompt,
-                            MAX_TOKENS
+                            requestedTokens
                     );
                     answer = result != null ? result.getText() : "";
                     if (answer.trim().isEmpty()) {
