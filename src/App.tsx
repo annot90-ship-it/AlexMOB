@@ -479,7 +479,7 @@ export function App() {
 
   const recognizerRef = useRef<SpeechRecognitionLike | null>(null);
   const dictRecognizerRef = useRef<SpeechRecognitionLike | null>(null);
-  const speechModeRef = useRef<'command' | 'dictation' | null>(null);
+  const speechModeRef = useRef<'command' | 'dictation' | 'qwen-only' | null>(null);
   const speechTimeoutRef = useRef<number | null>(null);
   const noticeTimeoutRef = useRef<number | null>(null);
   const dictCallbacksRef = useRef<{
@@ -487,6 +487,7 @@ export function App() {
     onPartial?: (text: string) => void;
   } | null>(null);
   const handleCommandRef = useRef<(rawInput: string) => Promise<void>>(async () => {});
+  const handleQwenOnlyQueryRef = useRef<(rawInput: string) => Promise<void>>(async () => {});
   const conversationHistoryRef = useRef<ConversationEntry[]>(state.history);
   const lastCommandReplyRef = useRef<string | null>(null);
   const startVoiceRef = useRef<() => void>(() => {});
@@ -658,6 +659,8 @@ export function App() {
         clearSpeechTimeout();
         if (mode === 'dictation' && value) {
           dictCallbacksRef.current?.onResult(value);
+        } else if (mode === 'qwen-only' && value) {
+          void handleQwenOnlyQueryRef.current(value);
         } else if (mode === 'command' && value) {
           handleCommandRef.current(value);
         }
@@ -717,7 +720,7 @@ export function App() {
       if (type === 'command' && command.trim()) {
         recordNativeDiagnosticEvent('web.wake_command_forwarded');
         setNativeWakeCommandProcessing(true);
-        void handleCommandRef.current(command).finally(() => {
+        void (settingsRef.current.qwenOnlyMode ? handleQwenOnlyQueryRef.current(command) : handleCommandRef.current(command)).finally(() => {
           recordNativeDiagnosticEvent('web.wake_command_processing_finished');
           setNativeWakeCommandProcessing(false);
         });
@@ -3326,6 +3329,42 @@ export function App() {
     [activeDevice, speakForDevice]
   );
 
+  // Прямой голосовой запрос в Qwen без библиотеки знаний и обработчиков команд.
+  const handleQwenOnlyQuery = useCallback(async (rawInput: string) => {
+    const query = rawInput.trim();
+    if (!query) return;
+    setLastUserQuery(query);
+    const previousTurns = conversationHistoryRef.current.slice(0, 2).reverse().map((entry) => ({ role: entry.role, content: entry.text }));
+    appendHistory({ role: 'user', speakerName: activeDevice.ownerName.trim() || 'Вы', text: query, source: 'local' });
+    setIsThinking(true);
+    try {
+      const result = await generateLocalReply({
+        prompt: query,
+        assistantName: activeDevice.assistantName,
+        ragContext: [],
+        history: previousTurns,
+        thinkingSeconds: state.settings.qwenThinkingSeconds ?? 35,
+        cpuThreads: state.settings.qwenCpuThreads ?? 3,
+        maxTokens: 240,
+      });
+      const answer = result.status === 'success'
+        ? result.text
+        : result.status === 'not_available'
+          ? 'Локальная модель Qwen не установлена. Откройте «Настройки» → «Локальная модель Qwen» и установите GGUF-файл.'
+          : result.status === 'timeout'
+            ? `Qwen не успела ответить за ${state.settings.qwenThinkingSeconds ?? 35} секунд. Можно увеличить время обдумывания в настройках.`
+            : result.message || 'Не удалось получить ответ от Qwen.';
+      appendHistory({ role: 'assistant', speakerName: activeDevice.assistantName, text: answer, source: 'local', nightPhase: state.settings.nightMode ? 'quiet_reply' : 'day' });
+      if (state.settings.speakerEnabled) speakForDevice(activeDevice, answer);
+    } finally {
+      setIsThinking(false);
+    }
+  }, [activeDevice, appendHistory, speakForDevice, state.settings.qwenThinkingSeconds, state.settings.qwenCpuThreads, state.settings.nightMode, state.settings.speakerEnabled]);
+
+  useEffect(() => {
+    handleQwenOnlyQueryRef.current = handleQwenOnlyQuery;
+  }, [handleQwenOnlyQuery]);
+
   // Обработка команд голосом и текстом через AssistantEngine
   const handleCommand = useCallback(
     async (rawInput: string) => {
@@ -4139,6 +4178,9 @@ export function App() {
             scope: match.entry.scope,
           })),
           history: recentTurns,
+          thinkingSeconds: state.settings.qwenThinkingSeconds ?? 35,
+          cpuThreads: state.settings.qwenCpuThreads ?? 3,
+          maxTokens: 240,
         }).catch(() => ({ status: 'error' as const }));
         if (llmResult.status === 'success') {
           reply(llmResult.text, 'local');
@@ -4152,7 +4194,7 @@ export function App() {
         const llmNotice = llmResult.status === 'not_available'
           ? 'Локальная модель Qwen не установлена. Откройте «Настройки» → «Локальная модель Qwen» и скачайте или импортируйте GGUF-файл.'
           : llmResult.status === 'timeout'
-            ? 'Qwen не успела ответить за 35 секунд. Попробуйте повторить запрос.'
+            ? `Qwen не успела ответить за ${state.settings.qwenThinkingSeconds ?? 35} секунд. Попробуйте повторить запрос.`
             : llmResult.status === 'filtered'
               ? 'Ответ Qwen не прошёл проверку. Попробуйте уточнить или переформулировать вопрос.'
               : 'Не удалось получить ответ от Qwen. Проверьте состояние модели в «Настройки» → «Локальная модель Qwen».';
@@ -4172,6 +4214,8 @@ export function App() {
       state.settings.timerForwardDelaySec,
       state.settings.timerRingDurationSec,
       state.settings.timerRepeatIntervalSec,
+      state.settings.qwenThinkingSeconds,
+      state.settings.qwenCpuThreads,
       state.timers,
       state.peers,
       state.messages,
@@ -4211,8 +4255,23 @@ export function App() {
 
     // В Android APK используем нативный SpeechRecognizer (с системным запросом разрешения микрофона)
     if (nativeReady) {
-      speechModeRef.current = 'command';
+      speechModeRef.current = state.settings.qwenOnlyMode ? 'qwen-only' : 'command';
       setIsRecognizing(true);
+      if (state.settings.qwenOnlyMode) {
+        speakForDevice(activeDevice, 'Я вас слушаю.', true, () => {
+          const started = startNativeSpeech('command');
+          recordNativeDiagnosticEvent('web.native_speech_start_result_' + started);
+          if (!started) {
+            speechModeRef.current = null;
+            setIsRecognizing(false);
+            showSpeechNotice('Не удалось запустить микрофон. Проверьте разрешение.');
+            return;
+          }
+          clearSpeechTimeout();
+          speechTimeoutRef.current = window.setTimeout(() => resetAllSpeech(true), 20000);
+        });
+        return;
+      }
       const started = startNativeSpeech('command');
       recordNativeDiagnosticEvent('web.native_speech_start_result_' + started);
       if (!started) {
@@ -4239,7 +4298,8 @@ export function App() {
     recognizer.onresult = (event) => {
       const transcript = event.results[0]?.[0]?.transcript;
       if (transcript) {
-        handleCommand(transcript);
+        if (state.settings.qwenOnlyMode) void handleQwenOnlyQueryRef.current(transcript);
+        else handleCommand(transcript);
       }
     };
     recognizer.onerror = (ev) => {
@@ -4272,10 +4332,14 @@ export function App() {
   }, [
     state.settings.listeningEnabled,
     state.settings.micEnabled,
+    state.settings.qwenOnlyMode,
+    state.settings.qwenThinkingSeconds,
     resetAllSpeech,
     clearSpeechTimeout,
     showSpeechNotice,
     handleCommand,
+    speakForDevice,
+    activeDevice,
   ]);
 
   useEffect(() => {
@@ -4577,9 +4641,11 @@ export function App() {
             }
             onStartVoice={handleStartVoice}
             onStopVoice={handleStopVoice}
+            qwenOnlyMode={Boolean(state.settings.qwenOnlyMode)}
+            onToggleQwenOnlyMode={(enabled) => handleUpdateSettings({ qwenOnlyMode: enabled })}
             onStartDictation={handleStartDictation}
             onStopDictation={handleStopDictation}
-            onSubmitCommand={handleCommand}
+            onSubmitCommand={(text) => state.settings.qwenOnlyMode ? void handleQwenOnlyQueryRef.current(text) : void handleCommand(text)}
             onAckTimer={handleAckTimer}
             onForwardTimerNow={handleForwardTimerNow}
             activeSosCapture={activeSosCapture}
