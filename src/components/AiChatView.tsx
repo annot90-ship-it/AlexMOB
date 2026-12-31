@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { ArrowLeft, FilePlus2, MessageSquarePlus, Mic, Send, Trash2 } from 'lucide-react';
 import { generateLocalReply } from '../utils/nativeLlm';
 
