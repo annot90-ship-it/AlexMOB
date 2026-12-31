@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Home, MessageCircle, Settings } from 'lucide-react';
+import { Brain, Home, MessageCircle, Settings } from 'lucide-react';
+import { QwenChatView } from './components/QwenChatView';
 import { CallOverlay } from './components/CallOverlay';
 import { ChatView } from './components/ChatView';
 import { HomeView, type RecentCommandItem } from './components/HomeView';
@@ -181,6 +182,7 @@ import { loadAppState, saveAppState } from './utils/storage';
 const NAV_ITEMS: { id: TabId; label: string; icon: typeof Home }[] = [
   { id: 'home', label: 'Главная', icon: Home },
   { id: 'chat', label: 'Чат', icon: MessageCircle },
+  { id: 'ai-chat', label: 'ИИ-чат', icon: Brain },
   { id: 'settings', label: 'Настройки', icon: Settings },
 ];
 
@@ -4488,6 +4490,27 @@ export function App() {
     setState(createInitialState());
   }, []);
 
+  const handleAiChatAsk = useCallback(async (prompt: string, history: Array<{ role: 'user' | 'assistant'; content: string }>) => {
+    setIsThinking(true);
+    try {
+      const result = await generateLocalReply({
+        prompt,
+        assistantName: activeDevice.assistantName,
+        ragContext: [],
+        history: history.slice(-8),
+        thinkingSeconds: state.settings.qwenThinkingSeconds ?? 35,
+        cpuThreads: state.settings.qwenCpuThreads ?? 3,
+        maxTokens: 240,
+      });
+      if (result.status === 'success') return result.text;
+      if (result.status === 'not_available') return 'Локальная модель Qwen не установлена. Откройте Настройки → Локальная модель Qwen и импортируйте GGUF.';
+      if (result.status === 'timeout') return 'Qwen не успела ответить. Увеличьте время обдумывания в настройках.';
+      return result.message || 'Ошибка генерации ответа Qwen.';
+    } finally {
+      setIsThinking(false);
+    }
+  }, [activeDevice.assistantName, state.settings.qwenThinkingSeconds, state.settings.qwenCpuThreads]);
+
   const lastAssistantEntry = state.history.find((h) => h.role === 'assistant');
 
   const recentCommands = useMemo<RecentCommandItem[]>(() => {
@@ -4654,6 +4677,15 @@ export function App() {
             onStopSpeak={stopSpeaking}
             onOpenInfo={() => setShowInfo(true)}
             onSaveKnowledge={handleSaveKnowledge}
+          />
+        )}
+
+        {activeTab === 'ai-chat' && (
+          <QwenChatView
+            isThinking={isThinking}
+            onAsk={handleAiChatAsk}
+            onSpeak={(text) => speakForDevice(activeDevice, text)}
+            onDictate={(onResult) => handleStartDictation(onResult)}
           />
         )}
 
