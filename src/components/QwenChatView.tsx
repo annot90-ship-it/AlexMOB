@@ -36,6 +36,8 @@ export function QwenChatView({ isThinking, onAsk, onSpeak, onDictate, onStopDict
   const voiceModeRef = useRef(false);
   const voiceSessionRef = useRef(0);
   const voiceBusyRef = useRef(false);
+  const processVoiceTurnRef = useRef<(prompt: string) => void>(() => {});
+  const startVoiceListeningRef = useRef<() => void>(() => {});
   const fileInput = useRef<HTMLInputElement>(null);
   const bottom = useRef<HTMLDivElement>(null);
 
@@ -69,7 +71,7 @@ export function QwenChatView({ isThinking, onAsk, onSpeak, onDictate, onStopDict
     onSpeak(answer, () => {
       if (session !== voiceSessionRef.current || !voiceModeRef.current) return;
       voiceBusyRef.current = false;
-      startVoiceListening();
+      startVoiceListeningRef.current();
     });
   }
 
@@ -83,7 +85,7 @@ export function QwenChatView({ isThinking, onAsk, onSpeak, onDictate, onStopDict
         startVoiceListening();
         return;
       }
-      void processVoiceTurn(prompt);
+      void processVoiceTurnRef.current(prompt);
     });
   }
 
@@ -105,6 +107,9 @@ export function QwenChatView({ isThinking, onAsk, onSpeak, onDictate, onStopDict
     setVoiceMode(true);
     startVoiceListening();
   }
+
+  processVoiceTurnRef.current = processVoiceTurn;
+  startVoiceListeningRef.current = startVoiceListening;
 
   const send = async (event?: FormEvent) => {
     event?.preventDefault();
